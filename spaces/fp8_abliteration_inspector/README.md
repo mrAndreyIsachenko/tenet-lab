@@ -21,13 +21,18 @@ models:
   - mr-andrey-isachenko/Tenet-24B-Mistral3.1-Unslop-v2
   - mr-andrey-isachenko/Tenet-26B-A4B-Gemma4-Unslop-v2
   - mr-andrey-isachenko/Tenet-32B-Qwen3-Unslop-v2
+  - mr-andrey-isachenko/Tenet-30B-A3B-GLM4.7-Unslop-v3
+  - mr-andrey-isachenko/Tenet-35B-A3B-Qwen3.6-Unslop-v3
+  - mr-andrey-isachenko/Tenet-106B-A12B-GLM4.5-Unslop-v3
+  - mr-andrey-isachenko/Tenet-125B-A6B-Qwen3.8-Unslop-v3
+  - mr-andrey-isachenko/Tenet-26B-A3B-Inkling2-Unslop-v3
 ---
 
 # 🔬 FP8 & Abliteration Brain-Damage Inspector
 
 Interactive Hugging Face Space & CLI toolkit by [**Tenet Lab (Small Model Lab)**](https://github.com/mrAndreyIsachenko/tenet-lab) that audits **abliterated checkpoints**, **LoRA merges**, and **Lancet recipe bundles** (`ADR-005` / `ADR-006` / `ADR-007`) for **vLLM / OpenRouter FP8 (E4M3) deployment survival** — without loading multi-GB checkpoints into server RAM.
 
-**Hugging Face Collections & Families ([`mr-andrey-isachenko`](https://huggingface.co/mr-andrey-isachenko))** — **Tenet v1 Family:** [`Tenet-12B-Nemo-Unslop-v1`](https://huggingface.co/mr-andrey-isachenko/Tenet-12B-Nemo-Unslop-v1) · [`Tenet-8B-Llama3.1-Unslop-v1`](https://huggingface.co/mr-andrey-isachenko/Tenet-8B-Llama3.1-Unslop-v1) · [`Tenet-3B-Qwen2.5-Unslop-v1`](https://huggingface.co/mr-andrey-isachenko/Tenet-3B-Qwen2.5-Unslop-v1) · [`Tenet-16K-Nano-Lab-v1`](https://huggingface.co/mr-andrey-isachenko/Tenet-16K-Nano-Lab-v1) — **Tenet v2 Family:** [`Tenet-4B-Qwen3-Unslop-v2`](https://huggingface.co/mr-andrey-isachenko/Tenet-4B-Qwen3-Unslop-v2) · [`Tenet-8B-Qwen3-Unslop-v2`](https://huggingface.co/mr-andrey-isachenko/Tenet-8B-Qwen3-Unslop-v2) · [`Tenet-14B-Qwen3-Unslop-v2`](https://huggingface.co/mr-andrey-isachenko/Tenet-14B-Qwen3-Unslop-v2) · [`Tenet-24B-Mistral3.1-Unslop-v2`](https://huggingface.co/mr-andrey-isachenko/Tenet-24B-Mistral3.1-Unslop-v2) · [`Tenet-26B-A4B-Gemma4-Unslop-v2`](https://huggingface.co/mr-andrey-isachenko/Tenet-26B-A4B-Gemma4-Unslop-v2) · [`Tenet-32B-Qwen3-Unslop-v2`](https://huggingface.co/mr-andrey-isachenko/Tenet-32B-Qwen3-Unslop-v2)
+**Hugging Face Collections & Families ([`mr-andrey-isachenko`](https://huggingface.co/mr-andrey-isachenko))** — **Tenet v1 Family:** [`Tenet-12B-Nemo-Unslop-v1`](https://huggingface.co/mr-andrey-isachenko/Tenet-12B-Nemo-Unslop-v1) · [`Tenet-8B-Llama3.1-Unslop-v1`](https://huggingface.co/mr-andrey-isachenko/Tenet-8B-Llama3.1-Unslop-v1) · [`Tenet-3B-Qwen2.5-Unslop-v1`](https://huggingface.co/mr-andrey-isachenko/Tenet-3B-Qwen2.5-Unslop-v1) · [`Tenet-16K-Nano-Lab-v1`](https://huggingface.co/mr-andrey-isachenko/Tenet-16K-Nano-Lab-v1) — **Tenet v2 Family:** [`Tenet-4B-Qwen3-Unslop-v2`](https://huggingface.co/mr-andrey-isachenko/Tenet-4B-Qwen3-Unslop-v2) · [`Tenet-8B-Qwen3-Unslop-v2`](https://huggingface.co/mr-andrey-isachenko/Tenet-8B-Qwen3-Unslop-v2) · [`Tenet-14B-Qwen3-Unslop-v2`](https://huggingface.co/mr-andrey-isachenko/Tenet-14B-Qwen3-Unslop-v2) · [`Tenet-24B-Mistral3.1-Unslop-v2`](https://huggingface.co/mr-andrey-isachenko/Tenet-24B-Mistral3.1-Unslop-v2) · [`Tenet-26B-A4B-Gemma4-Unslop-v2`](https://huggingface.co/mr-andrey-isachenko/Tenet-26B-A4B-Gemma4-Unslop-v2) · [`Tenet-32B-Qwen3-Unslop-v2`](https://huggingface.co/mr-andrey-isachenko/Tenet-32B-Qwen3-Unslop-v2) — **Tenet v3 MoE Family:** [`Tenet-30B-A3B-GLM4.7-Unslop-v3`](https://huggingface.co/mr-andrey-isachenko/Tenet-30B-A3B-GLM4.7-Unslop-v3) · [`Tenet-35B-A3B-Qwen3.6-Unslop-v3`](https://huggingface.co/mr-andrey-isachenko/Tenet-35B-A3B-Qwen3.6-Unslop-v3) · [`Tenet-106B-A12B-GLM4.5-Unslop-v3`](https://huggingface.co/mr-andrey-isachenko/Tenet-106B-A12B-GLM4.5-Unslop-v3) · [`Tenet-125B-A6B-Qwen3.8-Unslop-v3`](https://huggingface.co/mr-andrey-isachenko/Tenet-125B-A6B-Qwen3.8-Unslop-v3) · [`Tenet-26B-A3B-Inkling2-Unslop-v3`](https://huggingface.co/mr-andrey-isachenko/Tenet-26B-A3B-Inkling2-Unslop-v3)
 
 ## Features
 

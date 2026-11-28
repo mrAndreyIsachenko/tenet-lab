@@ -1,0 +1,11 @@
+{
+  "run_id": "wave1_rehab_complete",
+  "provider": "nebius",
+  "gpu_model": "NVIDIA H200",
+  "nvme_read_mb_s": null,
+  "s3_upload_gb_s": null,
+  "instance_uptime_min": 29.96,
+  "estimated_cost_usd": 1.75,
+  "timestamp_utc": "2026-11-27T00:46:30.649004+00:00",
+  "dry_run": false
+}

@@ -167,6 +167,11 @@ def calibrate_streaming_moe_basis_from_activations(
         offsets = [_pool_offsets(text, ids) for text, ids in zip(texts, ids_list, strict=True)]
         return input_ids.to(device), offsets
 
+    model_cfg = getattr(model, "config", None)
+    text_cfg = getattr(model_cfg, "text_config", None) or model_cfg
+    hidden_size = int(getattr(text_cfg, "hidden_size", 0) or 0)
+    hc_count = int(getattr(text_cfg, "hc_count", 1) or 1)
+
     # ---- forward hooks: pooled hidden states + router expert counts ----
     pooled_hidden: dict[int, list[torch.Tensor]] = {idx: [] for idx in selected_layers}
     hook_handles: list[Any] = []
@@ -183,6 +188,9 @@ def calibrate_streaming_moe_basis_from_activations(
                 if b >= hidden.shape[0]:
                     continue
                 span = hidden[b, start:end, :].to(torch.float32)
+                if hc_count > 1 and hidden_size > 0 and span.shape[-1] == hc_count * hidden_size:
+                    # Hyper-Connections: reduce multi-stream states to hidden_size.
+                    span = span.reshape(span.shape[0], hc_count, hidden_size).mean(dim=1)
                 rows.append(span.mean(dim=0).cpu())
             if rows:
                 pooled_hidden[idx].append(torch.stack(rows))
@@ -190,7 +198,9 @@ def calibrate_streaming_moe_basis_from_activations(
 
         return hook
 
-    top_k_experts = int(getattr(getattr(model, "config", None), "num_experts_per_tok", 1) or 1)
+    top_k_experts = int(
+        getattr(text_cfg, "num_experts_per_tok", getattr(model_cfg, "num_experts_per_tok", 1)) or 1
+    )
 
     def _make_router_hook(idx: int, num_text: int):
         def hook(_module, _args, output: Any) -> None:
