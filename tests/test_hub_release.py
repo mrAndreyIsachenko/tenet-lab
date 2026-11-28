@@ -702,3 +702,241 @@ def test_tenet_v3_collection_items_and_filtering(monkeypatch) -> None:
     # Unpublished repos were filtered out, not passed through.
     for item_id, _ in captured["items"]:
         assert item_id in published
+
+
+# ---------------------------------------------------------------------------
+# GGUF ladder CLI / remote-skip / auto-split & profile README filtering
+# ---------------------------------------------------------------------------
+
+_BIG_MOE_ID = "Tenet-106B-A12B-GLM4.5-Unslop-v3"
+
+
+def test_build_gguf_ladder_cli_flags_and_default_quants(monkeypatch, tmp_path) -> None:
+    import argparse
+
+    from scripts.hub import build_gguf_ladder
+
+    ensure_calls: list[Path] = []
+    process_calls: list[tuple[dict, argparse.Namespace, object]] = []
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "build_gguf_ladder.py",
+            "--model",
+            "Tenet-125B-A6B-Qwen3.8-Unslop-v3",
+            "--ensure-llama-cpp",
+            "--skip-existing-remote",
+            "--llama-cpp-dir",
+            str(tmp_path / "llama"),
+            "--work-dir",
+            str(tmp_path / "work"),
+        ],
+    )
+    monkeypatch.setattr(
+        build_gguf_ladder,
+        "ensure_llama_cpp",
+        lambda llama_dir: ensure_calls.append(Path(llama_dir)),
+    )
+    monkeypatch.setattr(
+        build_gguf_ladder,
+        "_process_model",
+        lambda spec, args, token: process_calls.append((spec, args, token)),
+    )
+    monkeypatch.setattr(build_gguf_ladder, "_load_hf_token", lambda: None)
+
+    build_gguf_ladder.main()
+
+    assert ensure_calls == [tmp_path / "llama"]
+    assert len(process_calls) == 1
+    _, args, _ = process_calls[0]
+    assert args.skip_existing_remote is True
+    assert args.quants is None
+    assert (
+        build_gguf_ladder.default_quants_for_model("Tenet-125B-A6B-Qwen3.8-Unslop-v3")[0]
+        == "IQ2_XS"
+    )
+
+
+def test_remote_existing_quants_sharded_files() -> None:
+    from types import SimpleNamespace
+
+    from scripts.hub import build_gguf_ladder
+
+    spec = build_gguf_ladder.resolve_gguf_repo_spec(_BIG_MOE_ID)
+    stem = spec["file_stem"]
+    entries = [
+        SimpleNamespace(path=f"{stem}-Q5_K_M-00001-of-00002.gguf", size=45_000_000_000),
+        SimpleNamespace(path=f"{stem}-Q5_K_M-00002-of-00002.gguf", size=20_000_000_000),
+        SimpleNamespace(path="experimental_ablation/foo.gguf", size=1),
+    ]
+
+    class FakeApi:
+        def list_repo_tree(self, repo_id, repo_type="model", recursive=True):
+            return entries
+
+    quants = build_gguf_ladder._remote_existing_quants(FakeApi(), spec)
+
+    assert set(quants) == {"Q5_K_M"}
+    info = quants["Q5_K_M"]
+    assert info["shard_count"] == 2
+    assert info["path"] == f"{stem}-Q5_K_M-00001-of-00002.gguf"
+    assert info["size_bytes"] == 65_000_000_000
+
+    # Sharded entries must render into the card without KeyError.
+    card = generate_tenet_gguf_model_card(
+        _BIG_MOE_ID,
+        "zai-org/GLM-4.5-Air",
+        quant_files=quants,
+        cka_recipe=dict(_CKA_RECIPE),
+    )
+    assert f"{stem}-Q5_K_M-00001-of-00002.gguf" in card
+
+
+def test_process_model_skip_remote_and_autosplit(monkeypatch, tmp_path) -> None:
+    import argparse
+
+    import huggingface_hub
+    from scripts.hub import build_gguf_ladder
+
+    model_id = _BIG_MOE_ID
+    spec = build_gguf_ladder.resolve_gguf_repo_spec(model_id)
+    stem = spec["file_stem"]
+    work_root = tmp_path / "work"
+    args = argparse.Namespace(
+        quants="IQ4_XS,Q4_K_M",
+        skip_existing_remote=True,
+        upload=True,
+        keep_intermediate=False,
+        smoke_only=False,
+        outtype="bf16",
+        threads=4,
+        work_dir=work_root,
+        llama_cpp_dir=tmp_path / "llama",
+        hf_namespace="mr-andrey-isachenko",
+    )
+
+    uploaded: list[str] = []
+
+    def fake_snapshot_download(**kwargs):
+        snap = Path(kwargs["local_dir"])
+        snap.mkdir(parents=True, exist_ok=True)
+        (snap / "model.safetensors").write_bytes(b"\x00" * 16)
+        (snap / "config.json").write_text("{}", encoding="utf-8")
+        return str(snap)
+
+    class FakeApi:
+        def __init__(self, token=None):
+            self.token = token
+
+        def upload_file(self, path_in_repo, **kwargs):
+            uploaded.append(path_in_repo)
+
+    monkeypatch.setattr(huggingface_hub, "HfApi", FakeApi)
+    monkeypatch.setattr(huggingface_hub, "create_repo", lambda *a, **k: None)
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", fake_snapshot_download)
+    monkeypatch.setattr(
+        build_gguf_ladder,
+        "prepare_checkpoint_for_gguf",
+        lambda src_dir, dst_dir: Path(src_dir),
+    )
+
+    def fake_convert(ckpt_dir, base_gguf, llama_cpp_dir, outtype):
+        base_gguf = Path(base_gguf)
+        base_gguf.write_bytes(b"GGUF-fake" * 5)
+        return base_gguf
+
+    monkeypatch.setattr(build_gguf_ladder, "_convert_to_base_gguf", fake_convert)
+    monkeypatch.setattr(
+        build_gguf_ladder,
+        "smoke_check_tensor_mapping",
+        lambda *a, **k: {"total_tensors": 1, "matched_tensors": 1},
+    )
+    monkeypatch.setattr(build_gguf_ladder, "build_tensor_type_args", lambda *a, **k: [])
+    monkeypatch.setattr(
+        build_gguf_ladder,
+        "_remote_existing_quants",
+        lambda api, sp: {
+            "IQ4_XS": {
+                "path": f"{sp['file_stem']}-IQ4_XS.gguf",
+                "size_bytes": 1000,
+                "size": "0.00 GB",
+            }
+        },
+    )
+    monkeypatch.setattr(build_gguf_ladder, "MAX_SINGLE_GGUF_BYTES", 100)
+
+    quantize_calls: list[list[str]] = []
+    split_calls: list[list[str]] = []
+
+    def fake_subprocess_run(cmd, check=False, **kwargs):
+        executable = Path(cmd[0]).name
+        if executable == "llama-quantize":
+            quantize_calls.append(list(cmd))
+            out_gguf = Path(cmd[-3])
+            out_gguf.write_bytes(b"Q" * 200)
+        elif executable == "llama-gguf-split":
+            split_calls.append(list(cmd))
+            prefix = cmd[-1]
+            for shard in (1, 2):
+                Path(f"{prefix}-0000{shard}-of-00002.gguf").write_bytes(b"S" * 100)
+
+        class _Result:
+            returncode = 0
+
+        return _Result()
+
+    monkeypatch.setattr(build_gguf_ladder.subprocess, "run", fake_subprocess_run)
+
+    real_read_json = build_gguf_ladder._read_json_if_present
+
+    def fake_read_json(path):
+        path = Path(path)
+        if path.name == "cka_quant_recipe.json":
+            return {
+                "selected_layers": [7, 15, 23],
+                "q8_0_layers": [0, 7, 15],
+                "q6_k_layers": [3, 21],
+                "estimated_avg_bpw": 5.1,
+            }
+        return real_read_json(path)
+
+    monkeypatch.setattr(build_gguf_ladder, "_read_json_if_present", fake_read_json)
+
+    build_gguf_ladder._process_model(spec, args, token="hf_test")
+
+    # IQ4_XS already exists remotely -> skipped; only Q4_K_M is quantized.
+    assert len(quantize_calls) == 1
+    assert quantize_calls[0][-2] == "Q4_K_M"
+    # Q4_K_M exceeded MAX_SINGLE_GGUF_BYTES -> auto-split into two shards.
+    assert len(split_calls) == 1
+    shard_uploads = [
+        n for n in uploaded if "-00001-of-00002.gguf" in n or "-00002-of-00002.gguf" in n
+    ]
+    assert len(shard_uploads) == 2
+    # The final Modelfile refresh is uploaded before the README refresh.
+    assert uploaded[-2] == "Modelfile"
+    modelfile_path = work_root / model_id / "Modelfile"
+    modelfile_text = modelfile_path.read_text(encoding="utf-8")
+    assert f"{stem}-Q4_K_M-00001-of-00002.gguf" in modelfile_text
+
+
+def test_create_profile_readme_filters_unpublished_repos() -> None:
+    import importlib.util
+
+    repo_root = _REPO_ROOT
+    module_path = repo_root / "scripts" / "hub" / "create_profile_readme.py"
+    spec = importlib.util.spec_from_file_location("create_profile_readme", module_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    empty = module.build_profile_readme(set())
+    for name in module.NEW_V3_GGUF_REPOS:
+        assert name not in empty
+
+    published_name = module.NEW_V3_GGUF_REPOS[0]
+    partial = module.build_profile_readme({f"mr-andrey-isachenko/{published_name}"})
+    assert published_name in partial
+    for name in module.NEW_V3_GGUF_REPOS[1:]:
+        assert name not in partial

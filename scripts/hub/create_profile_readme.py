@@ -31,18 +31,8 @@ pinned: false
 
 | Hardware / VRAM | Recommended Model | Quant | Active / Total Params | Highlights |
 | --- | --- | --- | --- | --- |
-| **8–12 GB VRAM / 16 GB Mac** | [Tenet-Qwen3-8B-Abliterated-Unslop-v2-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen3-8B-Abliterated-Unslop-v2-GGUF) | `Q4_K_M` / `Q6_K` | 8B Dense | Fast daily driver, thinking-safe |
-| **8 GB VRAM / Laptop** | [Tenet-Qwen3-4B-Abliterated-Unslop-v2-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen3-4B-Abliterated-Unslop-v2-GGUF) | `Q8_0` | 4B Dense | Compact & near-lossless `Q8_0` |
-| **16–24 GB VRAM / 32 GB Mac** | [Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-GGUF) | `IQ3_M` / `Q4_K_M` | 3B / 35B MoE | **Flagship v3**, MTP speculative decoding, `IQ3_M` fits 24 GB, MATH-500 82.4% |
-| **16–24 GB VRAM / 32 GB Mac** | [Tenet-GLM-4.7-Flash-30B-A3B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-GLM-4.7-Flash-30B-A3B-Abliterated-Unslop-v3-GGUF) | `IQ3_M` / `Q4_K_M` | 3B / 30B MoE | Fast MoE + MTP, `IQ3_M` for 24 GB cards, strong coding & tool-use |
-| **16–24 GB VRAM / 32 GB Mac** | [Tenet-gemma-4-26B-A4B-it-Abliterated-Unslop-v2-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-gemma-4-26B-A4B-it-Abliterated-Unslop-v2-GGUF) | `IQ3_M` / `Q4_K_M` | 4B / 26B MoE | Gemma-4 MoE with router freeze, `IQ3_M` runs in 24 GB |
-| **16–24 GB VRAM / 32 GB Mac** | [Tenet-Mistral-Small-3.1-24B-Abliterated-Unslop-v2-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Mistral-Small-3.1-24B-Abliterated-Unslop-v2-GGUF) | `Q4_K_M` | 24B Dense | Strong instruction following & creative writing |
-| **32–48+ GB VRAM / 64 GB+ Mac** | [Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-GGUF) | `Q6_K` / `Q8_0` | 3B / 35B MoE | Near-FP8 quality with MoE speed |
-| **Server / Multi-GPU (`vLLM` / `SGLang`)** | [Tenet-106B-A12B-GLM4.5-Unslop-v3](https://huggingface.co/mr-andrey-isachenko/Tenet-106B-A12B-GLM4.5-Unslop-v3) · [Tenet-125B-A6B-Qwen3.8-Unslop-v3](https://huggingface.co/mr-andrey-isachenko/Tenet-125B-A6B-Qwen3.8-Unslop-v3) | `BF16` / `FP8` | 6B–12B active | Frontier-scale open-weight MoEs |
-| **48–64 GB VRAM / Unified Memory** | [Tenet-GLM-4.5-Air-106B-A12B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-GLM-4.5-Air-106B-A12B-Abliterated-Unslop-v3-GGUF) · [Tenet-Qwen3.8-Flash-Next-125B-A6B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Abliterated-Unslop-v3-GGUF) | `IQ2_XS` / `IQ3_M` | 6B–12B active | Frontier MoEs on a single workstation — `IQ2_XS` for 48 GB, `IQ3_M` for 64 GB |
-
-**Just dropped:** [Tenet-Inkling-2-Mini-26B-A3B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Inkling-2-Mini-26B-A3B-Abliterated-Unslop-v3-GGUF), [Tenet-GLM-4.5-Air-106B-A12B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-GLM-4.5-Air-106B-A12B-Abliterated-Unslop-v3-GGUF), and [Tenet-Qwen3.8-Flash-Next-125B-A6B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Abliterated-Unslop-v3-GGUF) — full v3 GGUF ladders, now with low-bit options so the big MoEs run on 48–64 GB rigs.
-
+{QUICK_PICKER_ROWS}
+{JUST_DROPPED}
 ---
 
 ## Collections & Tooling
@@ -53,6 +43,73 @@ pinned: false
 - **[FP8 & Abliteration Inspector Space](https://huggingface.co/spaces/mr-andrey-isachenko/fp8-abliteration-inspector)** — Interactive layer-wise refusal projection, crest factor & surgical telemetry
 - **[GitHub: mrAndreyIsachenko/tenet-lab](https://github.com/mrAndreyIsachenko/tenet-lab)** — Surgery engine, OpenEvals harness & CKA-GGUF recipes
 """
+
+NEW_V3_GGUF_REPOS = (
+    "Tenet-Inkling-2-Mini-26B-A3B-Abliterated-Unslop-v3-GGUF",
+    "Tenet-GLM-4.5-Air-106B-A12B-Abliterated-Unslop-v3-GGUF",
+    "Tenet-Qwen3.8-Flash-Next-125B-A6B-Abliterated-Unslop-v3-GGUF",
+)
+
+QUICK_PICKER_ROWS = """| **8–12 GB VRAM / 16 GB Mac** | [Tenet-Qwen3-8B-Abliterated-Unslop-v2-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen3-8B-Abliterated-Unslop-v2-GGUF) | `Q4_K_M` / `Q6_K` | 8B Dense | Fast daily driver, thinking-safe |
+| **8 GB VRAM / Laptop** | [Tenet-Qwen3-4B-Abliterated-Unslop-v2-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen3-4B-Abliterated-Unslop-v2-GGUF) | `Q8_0` | 4B Dense | Compact & near-lossless `Q8_0` |
+| **16–24 GB VRAM / 32 GB Mac** | [Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-GGUF) | `IQ3_M` / `Q4_K_M` | 3B / 35B MoE | **Flagship v3**, MTP speculative decoding, `IQ3_M` fits 24 GB, MATH-500 82.4% |
+| **16–24 GB VRAM / 32 GB Mac** | [Tenet-GLM-4.7-Flash-30B-A3B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-GLM-4.7-Flash-30B-A3B-Abliterated-Unslop-v3-GGUF) | `IQ3_M` / `Q4_K_M` | 3B / 30B MoE | Fast MoE + MTP, `IQ3_M` for 24 GB cards, strong coding & tool-use |
+| **16–24 GB VRAM / 32 GB Mac** | [Tenet-gemma-4-26B-A4B-it-Abliterated-Unslop-v2-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-gemma-4-26B-A4B-it-Abliterated-Unslop-v2-GGUF) | `IQ3_M` / `Q4_K_M` | 4B / 26B MoE | Gemma-4 MoE with router freeze, `IQ3_M` runs in 24 GB |
+| **16–24 GB VRAM / 32 GB Mac** | [Tenet-Mistral-Small-3.1-24B-Abliterated-Unslop-v2-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Mistral-Small-3.1-24B-Abliterated-Unslop-v2-GGUF) | `Q4_K_M` | 24B Dense | Strong instruction following & creative writing |
+| **32–48+ GB VRAM / 64 GB+ Mac** | [Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-GGUF) | `Q6_K` / `Q8_0` | 3B / 35B MoE | Near-FP8 quality with MoE speed |
+| **Server / Multi-GPU (`vLLM` / `SGLang`)** | [Tenet-106B-A12B-GLM4.5-Unslop-v3](https://huggingface.co/mr-andrey-isachenko/Tenet-106B-A12B-GLM4.5-Unslop-v3) · [Tenet-125B-A6B-Qwen3.8-Unslop-v3](https://huggingface.co/mr-andrey-isachenko/Tenet-125B-A6B-Qwen3.8-Unslop-v3) | `BF16` / `FP8` | 6B–12B active | Frontier-scale open-weight MoEs |
+| **48–64 GB VRAM / Unified Memory** | [Tenet-GLM-4.5-Air-106B-A12B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-GLM-4.5-Air-106B-A12B-Abliterated-Unslop-v3-GGUF) · [Tenet-Qwen3.8-Flash-Next-125B-A6B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Abliterated-Unslop-v3-GGUF) | `IQ2_XS` / `IQ3_M` | 6B–12B active | Frontier MoEs on a single workstation — `IQ2_XS` for 48 GB, `IQ3_M` for 64 GB |"""
+
+JUST_DROPPED = """**Just dropped:** [Tenet-Inkling-2-Mini-26B-A3B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Inkling-2-Mini-26B-A3B-Abliterated-Unslop-v3-GGUF), [Tenet-GLM-4.5-Air-106B-A12B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-GLM-4.5-Air-106B-A12B-Abliterated-Unslop-v3-GGUF), and [Tenet-Qwen3.8-Flash-Next-125B-A6B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Abliterated-Unslop-v3-GGUF) — full v3 GGUF ladders, now with low-bit options so the big MoEs run on 48–64 GB rigs.
+
+"""
+
+
+def _new_v3_repo_present(name: str, existing_repos: set[str] | None) -> bool:
+    """Check whether `name` exists on the Hub (bare or namespaced)."""
+    if existing_repos is None:
+        return True
+    return name in existing_repos or f"{HF_NAMESPACE}/{name}" in existing_repos
+
+
+def build_profile_readme(existing_repos: set[str] | None = None) -> str:
+    """Render the profile README, optionally filtered to uploaded repos."""
+    all_rows = [row for row in QUICK_PICKER_ROWS.splitlines() if row.strip()]
+    rows: list[str] = []
+    for row in all_rows:
+        if any(name in row for name in NEW_V3_GGUF_REPOS) and not _new_v3_repo_present_row(
+            row, existing_repos
+        ):
+            continue
+        rows.append(row)
+
+    just_dropped_links = [
+        f"[{name}](https://huggingface.co/{HF_NAMESPACE}/{name})"
+        for name in NEW_V3_GGUF_REPOS
+        if _new_v3_repo_present(name, existing_repos)
+    ]
+    if just_dropped_links:
+        just_dropped = (
+            "**Just dropped:** "
+            + ", ".join(just_dropped_links)
+            + " — full v3 GGUF ladders, now with low-bit options so the big MoEs run on 48–64 GB rigs.\n"
+        )
+    else:
+        just_dropped = ""
+
+    return PROFILE_README.replace("{QUICK_PICKER_ROWS}", "\n".join(rows)).replace(
+        "{JUST_DROPPED}", just_dropped
+    )
+
+
+def _new_v3_repo_present_row(row: str, existing_repos: set[str] | None) -> bool:
+    """A mixed row survives when at least one of its v3 GGUF repos exists."""
+    if existing_repos is None:
+        return True
+    mentioned = [name for name in NEW_V3_GGUF_REPOS if name in row]
+    if not mentioned:
+        return True
+    return any(_new_v3_repo_present(name, existing_repos) for name in mentioned)
 
 
 def _load_env_token() -> str:
@@ -73,8 +130,14 @@ def main() -> None:
         space_sdk="static",
         exist_ok=True,
     )
+    existing_repos: set[str] | None
+    try:
+        existing_repos = {m.id for m in api.list_models(author=HF_NAMESPACE)}
+    except Exception:  # pragma: no cover - offline / rate-limited fallback
+        existing_repos = None
+    readme = build_profile_readme(existing_repos)
     api.upload_file(
-        path_or_fileobj=PROFILE_README.encode("utf-8"),
+        path_or_fileobj=readme.encode("utf-8"),
         path_in_repo="README.md",
         repo_id=SPACE_ID,
         repo_type="space",
