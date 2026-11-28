@@ -109,10 +109,7 @@ _MTP_MODEL_PATTERNS: tuple[str, ...] = ("Qwen3.6", "Qwen3.8", "GLM4.7", "GLM4.5"
 def _is_mtp_model(*model_ids: str | None) -> bool:
     """Return True when any model id belongs to an MTP-capable model family."""
     return any(
-        pattern in model_id
-        for model_id in model_ids
-        if model_id
-        for pattern in _MTP_MODEL_PATTERNS
+        pattern in model_id for model_id in model_ids if model_id for pattern in _MTP_MODEL_PATTERNS
     )
 
 
@@ -1509,9 +1506,7 @@ ladder below retains these within measurement noise:
 
     moe_tag = "\n- moe" if moe_flag else ""
     mtp_tag = (
-        "\n- mtp\n- speculative-decoding"
-        if _is_mtp_model(parent_model_id, resolved_repo)
-        else ""
+        "\n- mtp\n- speculative-decoding" if _is_mtp_model(parent_model_id, resolved_repo) else ""
     )
     tags = f"""- gguf
 - llama.cpp
@@ -1534,9 +1529,7 @@ ladder below retains these within measurement noise:
     else:
         base_model_field = f"base_model: {parent_repo}"
 
-    model_index_block = (
-        render_model_index_yaml(resolved_repo, metrics) if metrics else ""
-    )
+    model_index_block = render_model_index_yaml(resolved_repo, metrics) if metrics else ""
     model_index_frontmatter = f"{model_index_block}\n" if model_index_block else ""
 
     return f"""---

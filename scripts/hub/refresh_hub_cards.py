@@ -198,8 +198,7 @@ def _refresh_gguf_repo(
             repo_id=repo_id,
             repo_type="model",
             commit_message=(
-                "SEO & model-index refresh: link upstream base_model, "
-                "OpenEvals, language, MTP tags"
+                "SEO & model-index refresh: link upstream base_model, OpenEvals, language, MTP tags"
             ),
         )
     return "updated"
@@ -314,8 +313,7 @@ def _refresh_base_repo(api: HfApi, model_id: str, *, dry_run: bool) -> str:
             repo_id=repo_id,
             repo_type="model",
             commit_message=(
-                "SEO & OpenEvals refresh: collection link, language, "
-                "MTP tags, model-index"
+                "SEO & OpenEvals refresh: collection link, language, MTP tags, model-index"
             ),
         )
     return "updated"
@@ -331,9 +329,7 @@ def main() -> None:
 
     print("=== Refreshing GGUF repos ===")
     for repo_name, (parent_id, base_model) in GGUF_REPOS.items():
-        status = _refresh_gguf_repo(
-            api, repo_name, parent_id, base_model, dry_run=args.dry_run
-        )
+        status = _refresh_gguf_repo(api, repo_name, parent_id, base_model, dry_run=args.dry_run)
         print(f"  {repo_name}: {status}")
 
     print("=== Refreshing Base Tenet repos ===")

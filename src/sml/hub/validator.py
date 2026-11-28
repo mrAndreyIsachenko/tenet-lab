@@ -815,13 +815,10 @@ def verify_gguf_repo_metadata(
     if not checks["base_model_relation_quantized"]:
         errors.append("readme: frontmatter base_model_relation must be 'quantized'")
     bm = fm.get("base_model")
-    checks["base_model_present"] = (
-        (isinstance(bm, str) and bool(bm.strip()))
-        or (
-            isinstance(bm, list)
-            and len(bm) > 0
-            and all(isinstance(item, str) and item.strip() for item in bm)
-        )
+    checks["base_model_present"] = (isinstance(bm, str) and bool(bm.strip())) or (
+        isinstance(bm, list)
+        and len(bm) > 0
+        and all(isinstance(item, str) and item.strip() for item in bm)
     )
     if not checks["base_model_present"]:
         errors.append(
@@ -834,10 +831,7 @@ def verify_gguf_repo_metadata(
     if not checks["quantized_by_present"]:
         errors.append("readme: frontmatter quantized_by must be a non-empty string")
     if expected_parent_repo is not None:
-        checks["expected_parent_match"] = (
-            isinstance(bm, str)
-            and bm == expected_parent_repo
-        ) or (
+        checks["expected_parent_match"] = (isinstance(bm, str) and bm == expected_parent_repo) or (
             isinstance(bm, list) and expected_parent_repo in bm
         )
         if not checks["expected_parent_match"]:
