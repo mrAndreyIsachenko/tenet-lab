@@ -55,13 +55,15 @@ DEFAULT_HF_NAMESPACE = "mr-andrey-isachenko"
 # higher rank than the target quant are re-applied verbatim on top of the
 # ladder run being produced (CKA subspace protection).
 QUANT_RANK: dict[str, int] = {
-    "IQ4_XS": 1,
-    "Q4_K_M": 2,
-    "Q5_K_M": 3,
-    "Q6_K": 4,
-    "Q8_0": 5,
-    "F16": 6,
-    "BF16": 7,
+    "IQ2_XS": 1,
+    "IQ3_M": 2,
+    "IQ4_XS": 3,
+    "Q4_K_M": 4,
+    "Q5_K_M": 5,
+    "Q6_K": 6,
+    "Q8_0": 7,
+    "F16": 8,
+    "BF16": 9,
 }
 
 BASE_MODELS: dict[str, str] = {
@@ -73,11 +75,22 @@ BASE_MODELS: dict[str, str] = {
     "Tenet-32B-Qwen3-Unslop-v2": "Qwen/Qwen3-32B",
     "Tenet-35B-A3B-Qwen3.6-Unslop-v3": "Qwen/Qwen3.6-35B-A3B",
     "Tenet-30B-A3B-GLM4.7-Unslop-v3": "zai-org/GLM-4.7-Flash",
+    "Tenet-26B-A3B-Inkling2-Unslop-v3": "thinkingmachines/Inkling-2-Mini",
+    "Tenet-106B-A12B-GLM4.5-Unslop-v3": "zai-org/GLM-4.5-Air",
+    "Tenet-125B-A6B-Qwen3.8-Unslop-v3": "Qwen/Qwen3.8-Flash-Next",
 }
 
 _PROTECTED_TENSORS: tuple[str, ...] = ("attn_output", "ffn_down")
 _SCALE_SUFFIXES: tuple[str, ...] = (".weight_scale", ".weight_scale_inv")
 _FLOAT8_DTYPES = ("f8_e4m3", "f8_e5m2", "float8_e4m3fn", "float8_e5m2", "float8")
+
+
+try:  # canonical ladder order for Modelfile selection
+    from sml.hub.model_card import EXTENDED_GGUF_QUANTS  # noqa: E402
+except ImportError:  # pragma: no cover - older model_card revision
+    EXTENDED_GGUF_QUANTS = [*GGUF_LADDER_QUANTS, "Q6_K", "Q8_0", "IQ2_XS", "IQ3_M"]
+
+MAX_SINGLE_GGUF_BYTES = 46 * 1024**3
 
 
 def resolve_gguf_repo_spec(
@@ -108,7 +121,10 @@ def build_tensor_type_args(
     run's rank are applied: lower-rank protections would be overwritten by
     the target quant anyway, and same-rank flags are redundant.
     """
-    target_rank = QUANT_RANK.get(target_quant.upper(), 5)
+    target_quant_upper = target_quant.upper()
+    if target_quant_upper not in QUANT_RANK:
+        raise ValueError(f"Unsupported target_quant: {target_quant!r}")
+    target_rank = QUANT_RANK[target_quant_upper]
     args: list[str] = []
 
     assignments = cka_recipe.get("layer_assignments")
@@ -151,6 +167,20 @@ def build_tensor_type_args(
                 ]
             )
     return args
+
+
+def default_quants_for_model(model_id: str) -> tuple[str, ...]:
+    """Default quant ladder for a Tenet model id.
+
+    Larger MoE models get only the low/medium rungs (their BF16 base is far
+    above the practical GGUF size ceiling), while `-v3` mid-size MoE models
+    stop at Q8_0 and dense models take the full ladder.
+    """
+    if "106B" in model_id or "125B" in model_id:
+        return ("IQ2_XS", "IQ3_M", "IQ4_XS", "Q4_K_M", "Q5_K_M", "Q6_K")
+    if "-v3" in model_id:
+        return ("IQ3_M", "IQ4_XS", "Q4_K_M", "Q5_K_M", "Q6_K", "Q8_0")
+    return tuple(GGUF_LADDER_QUANTS)
 
 
 def _is_fp8_tensor(name: str, dtype: str) -> bool:
@@ -215,6 +245,21 @@ def prepare_checkpoint_for_gguf(src_dir: Path, dst_dir: Path) -> Path:
     has_tekken_conflict = (src_dir / "tekken.json").is_file() and (
         src_dir / "tokenizer.json"
     ).is_file()
+    # Native NVFP4 checkpoints (e.g. GLM-4.5-Air / Inkling-2-Mini) carry
+    # `hf_quant_config.json` with `quant_algo == "NVFP4"`; llama.cpp's
+    # converter understands these natively, so pass them through untouched.
+    quant_algo = str((config.get("quantization_config") or {}).get("quant_algo", "")).upper()
+    is_nvfp4 = quant_algo == "NVFP4" or (src_dir / "hf_quant_config.json").is_file()
+    if is_nvfp4 and not has_fp8_shard:
+        if not has_tekken_conflict:
+            return src_dir
+        shutil.rmtree(dst_dir, ignore_errors=True)
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        for path in sorted(src_dir.iterdir()):
+            if path.name == "tokenizer.json":
+                continue
+            (dst_dir / path.name).symlink_to(path.resolve())
+        return dst_dir
     if not has_quant_config and not has_fp8_shard:
         if not has_tekken_conflict:
             return src_dir
@@ -441,6 +486,7 @@ def _read_json_if_present(path: Path) -> dict[str, Any]:
 
 
 def _load_card_metrics(release_dir: Path, external: dict[str, Any]) -> dict[str, Any]:
+    """Read Tenet arm metrics from the release manifest for the model card."""
     metrics: dict[str, Any] = {}
     arms = external.get("arms") if isinstance(external.get("arms"), dict) else None
     payload = arms.get("tenet", {}) if arms is not None else external.get("after", external)
@@ -455,10 +501,100 @@ def _load_card_metrics(release_dir: Path, external: dict[str, Any]) -> dict[str,
     return metrics
 
 
+def _remote_existing_quants(api: Any, spec: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Map quants that already have GGUF files uploaded remotely.
+
+    Used by ``--skip-existing-remote`` so a resumed ladder run does not
+    re-quantize or re-upload completed rungs; the returned entries feed
+    README regeneration.
+    """
+    from huggingface_hub.utils import RepositoryNotFoundError
+
+    try:
+        entries = api.list_repo_tree(spec["gguf_repo_id"], repo_type="model", recursive=True)
+    except RepositoryNotFoundError:
+        return {}
+    quants: dict[str, dict[str, Any]] = {}
+    stem = spec["file_stem"]
+    prefix = f"{stem}-"
+    for entry in entries:
+        name = getattr(entry, "path", "") or ""
+        # Nested/subdirectory paths and non-leaf entries carry no quant info.
+        if "/" in name:
+            continue
+        if not name.endswith(".gguf") or name == "Modelfile":
+            continue
+        if not name.startswith(prefix):
+            continue
+        remainder = name[len(prefix) :].removesuffix(".gguf")
+        quant = re.sub(r"-\d+-of-\d+$", "", remainder)
+        if not quant:
+            continue
+        size = getattr(entry, "size", 0) or 0
+        info = quants.setdefault(quant, {"path": name, "size_bytes": 0, "shards": []})
+        info["size_bytes"] += size
+        info["shards"].append(name)
+        # Unsharded single files sort after "-00001-of-NNNNN" prefixes; the
+        # first shard is the one Ollama references, so prefer lexicographic
+        # order and prefer sharded first-shards over a stray single file.
+        info["path"] = sorted(info["shards"])[0]
+    for info in quants.values():
+        info["shard_count"] = len(info["shards"])
+    return quants
+
+
+def ensure_llama_cpp(llama_cpp_dir: Path) -> None:
+    """Clone or hard-reset llama.cpp, then build quantize/split binaries.
+
+    Uses ``master`` so newly released model architectures (NVFP4, GLM/Qwen
+    MoE variants) are picked up without manual intervention.
+    """
+    llama_cpp_dir = Path(llama_cpp_dir)
+    if not llama_cpp_dir.exists():
+        subprocess.run(
+            ["git", "clone", "https://github.com/ggml-org/llama.cpp.git", str(llama_cpp_dir)],
+            check=True,
+        )
+    else:
+        subprocess.run(["git", "-C", str(llama_cpp_dir), "fetch", "origin", "master"], check=True)
+        subprocess.run(
+            ["git", "-C", str(llama_cpp_dir), "reset", "--hard", "origin/master"], check=True
+        )
+
+    build_dir = llama_cpp_dir / "build"
+    build_dir.mkdir(parents=True, exist_ok=True)
+    configure_cmd = [
+        "cmake",
+        "-S",
+        str(llama_cpp_dir),
+        "-B",
+        str(build_dir),
+        "-DGGML_CUDA=ON",
+        "-DLLAMA_BUILD_TESTS=OFF",
+    ]
+    subprocess.run(configure_cmd, check=True, cwd=str(llama_cpp_dir))
+    subprocess.run(
+        ["cmake", "--build", str(build_dir), "--target", "llama-quantize", "-j"],
+        check=True,
+    )
+    subprocess.run(
+        ["cmake", "--build", str(build_dir), "--target", "llama-gguf-split", "-j"],
+        check=True,
+    )
+
+
 def _convert_to_base_gguf(
     ckpt_dir: Path, base_gguf: Path, llama_cpp_dir: Path, outtype: str
 ) -> Path:
     converter = llama_cpp_dir / "convert_hf_to_gguf.py"
+    # Run the converter with llama.cpp's own `gguf-py` and repo root on
+    # PYTHONPATH so it uses this checkout's vendored packages instead of
+    # requiring a global `pip install gguf`.
+    env = os.environ.copy()
+    env["PYTHONPATH"] = (
+        f"{llama_cpp_dir / 'gguf-py'}{os.pathsep}{llama_cpp_dir}"
+        f"{os.pathsep}{env.get('PYTHONPATH', '')}"
+    )
     # Convert into a temp file so an interrupted run never leaves a truncated
     # base GGUF that a later invocation would treat as reusable.
     tmp_gguf = base_gguf.with_suffix(".tmp.gguf")
@@ -474,7 +610,7 @@ def _convert_to_base_gguf(
             resolved_outtype,
         ]
         print(f"[convert] {' '.join(cmd)}")
-        result = subprocess.run(cmd, check=False)
+        result = subprocess.run(cmd, check=False, env=env)
         if result.returncode == 0:
             tmp_gguf.replace(base_gguf)
             return base_gguf
@@ -534,19 +670,35 @@ def _process_model(spec: dict[str, Any], args: argparse.Namespace, token: str | 
     if args.upload:
         create_repo(spec["gguf_repo_id"], repo_type="model", exist_ok=True, token=token)
 
+    quant_files: dict[str, dict[str, Any]] = {}
+    if getattr(args, "skip_existing_remote", False):
+        quant_files.update(_remote_existing_quants(api, spec))
+
     recipe_path = release_dir / "cka_quant_recipe.json"
     modelfile_path = work_dir / "Modelfile"
-    modelfile_path.write_text(
-        render_ollama_modelfile(
-            spec["gguf_repo_name"], cka_recipe, gguf_filename=f"{spec['file_stem']}-Q4_K_M.gguf"
-        ),
-        encoding="utf-8",
-    )
-    quant_files: dict[str, dict[str, Any]] = {}
 
     def _upload_static_files() -> None:
         if not args.upload:
             return
+        # Resolve the Modelfile's GGUF target at upload time so the final
+        # call after quantization points at the actual file (including the
+        # `-00001-of-0000N.gguf` first shard when the quant was split).
+        if "Q4_K_M" in quant_files:
+            modelfile_quant = "Q4_K_M"
+        else:
+            modelfile_quant = next(
+                (q for q in EXTENDED_GGUF_QUANTS if q in quant_files),
+                next(iter(quant_files), "Q4_K_M"),
+            )
+        modelfile_name = quant_files.get(modelfile_quant, {}).get(
+            "path", f"{spec['file_stem']}-{modelfile_quant}.gguf"
+        )
+        modelfile_path.write_text(
+            render_ollama_modelfile(
+                spec["gguf_repo_name"], cka_recipe, gguf_filename=modelfile_name
+            ),
+            encoding="utf-8",
+        )
         api.upload_file(
             path_or_fileobj=str(recipe_path),
             path_in_repo="cka_quant_recipe.json",
@@ -581,9 +733,13 @@ def _process_model(spec: dict[str, Any], args: argparse.Namespace, token: str | 
     _upload_static_files()
 
     quantize_bin = Path(args.llama_cpp_dir) / "build" / "bin" / "llama-quantize"
-    for quant in args.quants.split(","):
-        quant = quant.strip()
-        if not quant:
+    if args.quants:
+        quants = [q.strip() for q in args.quants.split(",") if q.strip()]
+    else:
+        quants = default_quants_for_model(model_id)
+    for quant in quants:
+        if getattr(args, "skip_existing_remote", False) and quant in quant_files:
+            print(f"[skip-remote] {quant}")
             continue
         out_gguf = work_dir / f"{spec['file_stem']}-{quant}.gguf"
         cmd = [
@@ -596,16 +752,58 @@ def _process_model(spec: dict[str, Any], args: argparse.Namespace, token: str | 
         ]
         print(f"[quantize] {quant}")
         subprocess.run(cmd, check=True)
-        quant_files[quant] = {"size": f"{out_gguf.stat().st_size / 1e9:.2f} GB"}
-        if args.upload:
-            api.upload_file(
-                path_or_fileobj=str(out_gguf),
-                path_in_repo=out_gguf.name,
-                repo_id=spec["gguf_repo_id"],
-                token=token,
+        size_bytes = out_gguf.stat().st_size
+        if size_bytes > MAX_SINGLE_GGUF_BYTES:
+            # HF single-file limit (~50 GB): split into shards instead.
+            subprocess.run(
+                [
+                    str(Path(args.llama_cpp_dir) / "build" / "bin" / "llama-gguf-split"),
+                    "--split-max-size",
+                    "45G",
+                    str(out_gguf),
+                    str(work_dir / f"{spec['file_stem']}-{quant}"),
+                ],
+                check=True,
             )
-        if not args.keep_intermediate:
+            shards = sorted(work_dir.glob(f"{spec['file_stem']}-{quant}-[0-9]*-of-[0-9]*.gguf"))
+            if len(shards) < 2:
+                raise RuntimeError(
+                    f"expected split shards for {quant}, found {[s.name for s in shards]}"
+                )
             out_gguf.unlink(missing_ok=True)
+            total_bytes = sum(s.stat().st_size for s in shards)
+            quant_files[quant] = {
+                "size": f"{total_bytes / 1e9:.2f} GB",
+                "size_bytes": total_bytes,
+                "shard_count": len(shards),
+                "shards": [s.name for s in shards],
+                "path": shards[0].name,
+            }
+            for shard in shards:
+                if args.upload:
+                    api.upload_file(
+                        path_or_fileobj=str(shard),
+                        path_in_repo=shard.name,
+                        repo_id=spec["gguf_repo_id"],
+                        token=token,
+                    )
+                if not args.keep_intermediate:
+                    shard.unlink(missing_ok=True)
+        else:
+            quant_files[quant] = {
+                "size": f"{size_bytes / 1e9:.2f} GB",
+                "size_bytes": size_bytes,
+                "path": out_gguf.name,
+            }
+            if args.upload:
+                api.upload_file(
+                    path_or_fileobj=str(out_gguf),
+                    path_in_repo=out_gguf.name,
+                    repo_id=spec["gguf_repo_id"],
+                    token=token,
+                )
+            if not args.keep_intermediate:
+                out_gguf.unlink(missing_ok=True)
 
     _upload_static_files()  # refresh README with actual file sizes
     if not args.keep_intermediate:
@@ -623,13 +821,23 @@ def main() -> None:
     )
     parser.add_argument("--work-dir", type=Path, default=Path("/mnt/nvme/gguf_work"))
     parser.add_argument("--llama-cpp-dir", type=Path, default=Path("/mnt/nvme/llama.cpp"))
-    parser.add_argument("--quants", default=",".join(GGUF_LADDER_QUANTS))
+    parser.add_argument("--quants", default=None)
     parser.add_argument("--outtype", default="bf16")
     parser.add_argument("--threads", type=int, default=os.cpu_count() or 8)
     parser.add_argument("--hf-namespace", default=DEFAULT_HF_NAMESPACE)
     parser.add_argument("--smoke-only", action="store_true")
     parser.add_argument("--upload", action="store_true")
     parser.add_argument("--keep-intermediate", action="store_true")
+    parser.add_argument(
+        "--ensure-llama-cpp",
+        action="store_true",
+        help="Clone/update and build llama.cpp before running the ladder",
+    )
+    parser.add_argument(
+        "--skip-existing-remote",
+        action="store_true",
+        help="Skip quants whose GGUF files already exist in the remote repo",
+    )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
@@ -644,6 +852,9 @@ def main() -> None:
         for model_id in model_ids:
             print(json.dumps(resolve_gguf_repo_spec(model_id, args.hf_namespace), indent=2))
         return
+
+    if args.ensure_llama_cpp:
+        ensure_llama_cpp(Path(args.llama_cpp_dir))
 
     for model_id in model_ids:
         spec = resolve_gguf_repo_spec(model_id, args.hf_namespace)

@@ -132,6 +132,8 @@ def build_wave_commands(
             "--threads",
             "16",
             "--upload",
+            "--ensure-llama-cpp",
+            "--skip-existing-remote",
         ]
         commands.append(gguf_cmd)
 

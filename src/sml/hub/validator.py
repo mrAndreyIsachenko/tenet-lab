@@ -843,9 +843,22 @@ def verify_gguf_repo_metadata(
     if existing_files is not None:
         filenames = [Path(f).name for f in existing_files]
         gguf_files = [f for f in filenames if f.endswith(".gguf")]
-        found_quants = [
-            q for q in expected_quants if any(f.endswith(f"-{q}.gguf") for f in gguf_files)
-        ]
+
+        def _quant_present(q: str) -> bool:
+            # Accept both a single-file quant (`<name>-<q>.gguf`) and the
+            # first shard of a sharded quant (`<name>-<q>-00001-of-...gguf`).
+            for f in gguf_files:
+                if f.endswith(f"-{q}.gguf"):
+                    return True
+                marker = f"-{q}-00001-of-"
+                idx = f.find(marker)
+                if idx != -1 and f.endswith(".gguf"):
+                    suffix = f[idx + len(marker) :]
+                    if suffix[:-5].isdigit():  # strip ".gguf"
+                        return True
+            return False
+
+        found_quants = [q for q in expected_quants if _quant_present(q)]
         missing_quants = [q for q in expected_quants if q not in found_quants]
         checks["gguf_ladder_complete"] = len(missing_quants) == 0
         if missing_quants:

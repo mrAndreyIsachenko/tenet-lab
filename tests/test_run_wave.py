@@ -79,6 +79,8 @@ def test_build_wave_commands_wave1() -> None:
     assert gguf[gguf.index("--work-dir") + 1] == "/mnt/nvme/gguf_work"
     assert gguf[gguf.index("--threads") + 1] == "16"
     assert "--upload" in gguf
+    assert "--ensure-llama-cpp" in gguf
+    assert "--skip-existing-remote" in gguf
 
 
 def test_build_wave_commands_wave2_no_gguf() -> None:
