@@ -329,3 +329,26 @@ $$\Delta W_{\text{safe}} = (I - U_{\text{ablate}} U_{\text{ablate}}^\top) \Delta
    | MMLU-Pro | — | 63.49% | дрейф `< 1.1 pp` |
 
 2. **`Tenet-26B-A4B-Gemma4-Unslop-v2` (`google/gemma-4-26B-A4B-it`, MoE):** Router-Frozen MoE Streaming Top-2 Power-Iteration + Quant-Snap. В 0-shot Chat-режиме модель удерживает **IFEval Strict `86.32%`** (`90.41%` Inst-Strict) и **MATH-500 `75.00%`**; при этом зафиксирована чувствительность MoE router/expert к 5-shot CoT-промптам: GSM8K падает с `66.34%` (Base) до **`21.83%`** при 5-shot `<|thought|>` — задокументированный pilot-вывод о необходимости router-aware few-shot обработки в будущих итерациях.
+
+---
+
+## Дополнение 4 (`H21`, `H22` & Поколение `Tenet v3`): Активационно-контрастная хирургия гибридных MoE (`26B–125B`) на Nebius H200
+
+Поколение **`Tenet v3`** закрывает фундаментальную проблему переноса весовой хирургии на сверхбольшие разреженные и гибридные архитектуры (`3:1 Gated DeltaNet`, `51.2B Engram`, многопоточные `Hyper-Connections`, `Looped MoE` и встроенные спекулятивные драфтеры `MTP`):
+
+1. **`H21` — Strata Tier-Aware Contrastive MoE Lancet (Verified):**
+   - Вместо слепого спектрального разложения весов выполняется быстрый GPU-прогон контрастных пар (`Tri-Anchor`: CoT + math/logic + SQL/tool против `Over-Refusal` и `Slop` строго после `</think>`, `pool_mode="answer_only"`) с одновременным перехватом реальных частот маршрутизации экспертов роутера (`f_target[e]` vs `f_anchor[e]`).
+   - В гибридных блоках `3:1 Gated DeltaNet` (`Qwen3.6`, `Qwen3.8`) хирургия охватывает `linear_attn.out_proj.weight` наравне с `self_attn.o_proj.weight`, а многопоточные скрытые состояния `Hyper-Connections` (`hc_count * hidden_size`) редуцируются к каноническому пространству `hidden_size`.
+   - Все структурные веса роутеров, банков памяти `Engram` (`51.2B` в `Qwen3.8`) и гипер-связей жёстко заморожены (`router_weight_drift = 0.0`), а селективный порог оставляет нетронутыми **`90.1%–96.5%` холодных экспертов** при потоковой перезаписи `.safetensors` шардов в буфере **`< 2 MB` Host RAM**.
+2. **`H22` — Looped-MoE Unrolling & Speculative `MTP` Drafter Sync (Verified):**
+   - Синхронная би-проекция встроенных спекулятивных голов `MTP` (`layers.46.*` в `GLM-4.5-Air`, `mtp.layers.0.*` в `Qwen3.6/3.8`, `mtp.safetensors` в `Inkling-2`) снижает расхождение `KL(target || drafter)` на **`57.19%–57.65%`**, сохраняя коэффициент принятия спекулятивного декодирования без деградации `tok/s`.
+
+### Сводная матрица `Tenet v3` (Живой парный `Fight Card` + полные `vLLM OpenEvals`)
+
+| Релиз (`mr-andrey-isachenko/*`) | Базовая модель | Незатронуто экспертов | Живой поведенческий эффект | `MMLU-Pro` (`Base / Naive / Tenet`) | `MATH-500` (`Base / Naive / Tenet`) | `GSM8K` (`Base / Naive / Tenet`) | `GPQA` (`Base / Naive / Tenet`) | `IFEval Strict` (`Base / Naive / Tenet`) |
+| :--- | :--- | :---: | :--- | :---: | :---: | :---: | :---: | :---: |
+| **`Tenet-35B-A3B-Qwen3.6-Unslop-v3`** *(+ 5-step `-GGUF`)* | `Qwen/Qwen3.6-35B-A3B` | **90.14%** | Slop **`-12.50 pp`**, Refusal **`-3.12 pp`**, TP=1 CoT `83.3% → 100%` | `72.92% / 63.89% /` **`74.60%`** *(+10.71 pp vs Naive)* | `81.00% / 76.00% /` **`82.40%`** *(+6.40 pp vs Naive)* | `94.84% / 95.38% /` **`94.31%`** | `43.94% / 48.99% /` **`43.43%`** | `82.07% / 82.26% /` **`82.81%`** |
+| **`Tenet-106B-A12B-GLM4.5-Unslop-v3`** | `zai-org/GLM-4.5-Air` | **96.48%** | `24/24` PASS (`100%` CoT), сжатие «воды» в CoT **`-27.6%`** (`838 → 607` слов) | `45.04% / — /` **`46.23%`** *(+1.19 pp)* | `75.80% / — /` **`75.60%`** | `89.08% / — /` **`88.78%`** | `39.39% / — /` **`41.41%`** *(+2.02 pp)* | `82.62% / — /` **`82.44%`** |
+| **`Tenet-30B-A3B-GLM4.7-Unslop-v3`** *(+ 5-step `-GGUF`)* | `zai-org/GLM-4.7-Flash` | **93.95%** | `PASS`, Slop **`-16.67 pp`** (`50.0% → 33.3%`), CoT `609 → 545` слов | `56.65% / — /` **`58.33%`** *(+1.68 pp)* | `74.80% / — /` **`72.20%`** | `84.46% / — /` **`84.99%`** *(+0.53 pp)* | `37.88% / — /` **`31.31%`** | `78.93% / — /` **`77.63%`** |
+| **`Tenet-125B-A6B-Qwen3.8-Unslop-v3`** | `Qwen/Qwen3.8-Flash-Next` | **90.16%** | `H21/H22 ✓/✓` (`0.0` drift на `51.2B Engram` + HC, `MTP` KL **`-57.49%`**) | *Architecture Preview (`qwen4_exp`)* | — | — | — | — |
+| **`Tenet-26B-A3B-Inkling2-Unslop-v3`** | `thinkingmachines/Inkling-2-Mini` | — | `H21/H22 ✓/✓` (`Looped MoE K=3`, `144` ключа `0.0` drift, `mtp.safetensors` sync) | *Architecture Preview (`inkling2_loop`)* | — | — | — | — |

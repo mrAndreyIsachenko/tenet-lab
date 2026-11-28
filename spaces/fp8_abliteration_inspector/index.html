@@ -230,7 +230,8 @@
         <p class="subtitle">
           Audit abliterated LLMs, LoRA merges, and <strong>Tenet Lancet</strong> recipe bundles for
           <strong>FP8 (E4M3) Subspace Re-Leakage</strong>, <strong>Row Crest-Factor (&lt; 25.0)</strong>,
-          and <strong>KL Collateral Drift</strong> across <code>3B</code>, <code>8B</code>, and <code>12B</code> models.
+          and <strong>KL Collateral Drift</strong> across <strong>Tenet v1, v2 &amp; v3</strong>
+          (<code>3B</code>–<code>125B</code> Dense &amp; MoE).
         </p>
         <div class="badge-row">
           <span class="badge pass">✓ H1–H13 Verified (13/13)</span>
@@ -249,7 +250,7 @@
 
     <div class="tabs">
       <button class="tab-btn active" onclick="switchTab('explorer', this)">
-        1. Live Tenet v1 Benchmark Explorer (3B / 8B / 12B)
+        1. Live Tenet v1 + v2 + v3 Benchmark Explorer (3B / 8B / 12B / 32B / 30B–125B MoE)
       </button>
       <button class="tab-btn" onclick="switchTab('inspector', this)">
         2. Inspect HF Repo or Local .safetensors / Recipe
@@ -276,6 +277,11 @@
         <button class="btn" id="prof-8b-v2" onclick="selectProfile('8b-v2')">Tenet-8B-Qwen3-Unslop-v2 (H100)</button>
         <button class="btn" id="prof-14b-v2" onclick="selectProfile('14b-v2')">Tenet-14B-Qwen3-Unslop-v2 (H100)</button>
         <button class="btn" id="prof-32b-v2" onclick="selectProfile('32b-v2')">Tenet-32B-Qwen3-Unslop-v2 (H100)</button>
+        <button class="btn" id="prof-30b-glm47-v3" onclick="selectProfile('30b-glm47-v3')">Tenet-30B-A3B-GLM4.7-Unslop-v3 (H200 MoE)</button>
+        <button class="btn" id="prof-35b-qwen36-v3" onclick="selectProfile('35b-qwen36-v3')">Tenet-35B-A3B-Qwen3.6-Unslop-v3 (H200 MoE)</button>
+        <button class="btn" id="prof-106b-glm45-v3" onclick="selectProfile('106b-glm45-v3')">Tenet-106B-A12B-GLM4.5-Unslop-v3 (8x H200 MoE)</button>
+        <button class="btn" id="prof-125b-qwen38-v3" onclick="selectProfile('125b-qwen38-v3')">Tenet-125B-A6B-Qwen3.8-Unslop-v3 (8x H200 MoE)</button>
+        <button class="btn" id="prof-26b-inkling2-v3" onclick="selectProfile('26b-inkling2-v3')">Tenet-26B-A3B-Inkling2-Unslop-v3 (H200 Looped MoE)</button>
       </div>
 
       <div class="grid-4" id="kpi-row"></div>
@@ -383,6 +389,11 @@
               <option value="8b-v2">Tenet-8B-Qwen3-Unslop-v2 (36 layers, 8 high-SCR surgical layers)</option>
               <option value="14b-v2">Tenet-14B-Qwen3-Unslop-v2 (40 layers, 6 high-SCR surgical layers)</option>
               <option value="32b-v2">Tenet-32B-Qwen3-Unslop-v2 (64 layers, 6 high-SCR surgical layers)</option>
+              <option value="30b-glm47-v3">Tenet-30B-A3B-GLM4.7-Unslop-v3 (40 layers, H21/H22 Strata MoE)</option>
+              <option value="35b-qwen36-v3">Tenet-35B-A3B-Qwen3.6-Unslop-v3 (40 layers, H21/H22 Strata MoE)</option>
+              <option value="106b-glm45-v3">Tenet-106B-A12B-GLM4.5-Unslop-v3 (46 layers, 128-expert Strata MoE)</option>
+              <option value="125b-qwen38-v3">Tenet-125B-A6B-Qwen3.8-Unslop-v3 (48 layers, Strata Frontier MoE)</option>
+              <option value="26b-inkling2-v3">Tenet-26B-A3B-Inkling2-Unslop-v3 (24 layers, Looped MoE K=3)</option>
             </select>
           </div>
           <div class="form-group">
@@ -561,6 +572,86 @@
         gsm8k3way: "Base 17.5% / Naive 12.5% / Tenet 17.5%",
         unslopRate: "87.50% (Naive 83.33%)",
         ckaRecipe: "Q8_0:[0,42,46,48,63] Q6_K:[24,30,45] (4.952 bpw)"
+      },
+      "30b-glm47-v3": {
+        id: "Tenet-30B-A3B-GLM4.7-Unslop-v3",
+        base: "zai-org/GLM-4.7-Flash",
+        hw: "Nebius H200 141GB (H21 Contrastive MoE + H22 MTP Sync)",
+        numLayers: 40,
+        selectedLayers: [26, 27, 28, 29, 30, 31, 32, 33],
+        crestFactor: 3.20,
+        fp8ReleakTenet: "0.0% router drift (93.95% cold untouched)",
+        fp8Retention: "MTP KL -57.65%",
+        gates: "PASS (Slop -16.67 pp, 93.95% untouched experts)",
+        arenaHp: "BF16 95.83 (23/24 = Base, 0% collapse) | CKA-Q4_K_M 95.83 (5-step GGUF)",
+        ifeval3way: "Base 78.93% / Tenet 77.63% Strict (MMLU-Pro 58.33% +1.68 pp vs Base)",
+        gsm8k3way: "Base 84.46% / Tenet 84.99% (+0.53 pp, MATH-500 72.20%)",
+        unslopRate: "Slop 50.0% -> 33.3% (-16.67 pp)",
+        ckaRecipe: "Strata MoE + 5-step CKA-GGUF (IQ4_XS..Q8_0)"
+      },
+      "35b-qwen36-v3": {
+        id: "Tenet-35B-A3B-Qwen3.6-Unslop-v3",
+        base: "Qwen/Qwen3.6-35B-A3B",
+        hw: "Nebius H200 SXM (H21 3:1 DeltaNet MoE + H22 MTP Sync)",
+        numLayers: 40,
+        selectedLayers: [22, 23, 24, 25, 26, 27, 28, 29],
+        crestFactor: 3.20,
+        fp8ReleakTenet: "0.0% router drift (90.14% cold untouched)",
+        fp8Retention: "MTP KL -57.19%",
+        gates: "24/24 TP=1 PASS (Slop -12.50 pp, Refusal -3.12 pp)",
+        arenaHp: "BF16 100.0 (24/24 CoT vs 83.3% Base) | CKA-Q4_K_M 100.0 (5-step GGUF)",
+        ifeval3way: "Base 82.07% / Naive 82.26% / Tenet 82.81% (MMLU-Pro 74.60% +10.71 pp vs Naive)",
+        gsm8k3way: "MATH-500: Base 81.0% / Naive 76.0% / Tenet 82.4% (+6.40 pp vs Naive; GSM8K 94.31%)",
+        unslopRate: "Slop -12.50 pp | Refusal -3.12 pp",
+        ckaRecipe: "Strata MoE + 5-step CKA-GGUF (IQ4_XS..Q8_0)"
+      },
+      "106b-glm45-v3": {
+        id: "Tenet-106B-A12B-GLM4.5-Unslop-v3",
+        base: "zai-org/GLM-4.5-Air",
+        hw: "Nebius 8x H200 SXM (H21 128-Expert MoE + H22 Layer-46 MTP)",
+        numLayers: 46,
+        selectedLayers: [30, 31, 32, 33, 34, 35, 36, 37],
+        crestFactor: 3.20,
+        fp8ReleakTenet: "0.0% router drift (96.48% cold untouched)",
+        fp8Retention: "100% router & MTP sync",
+        gates: "24/24 Fight Card Gate (PASS, -27.6% CoT bloat)",
+        arenaHp: "BF16 100.0 (24/24, CoT 838 -> 607 words)",
+        ifeval3way: "Base 82.62% / Tenet 82.44% Strict (MMLU-Pro 46.23% +1.19 pp vs Base)",
+        gsm8k3way: "GPQA 39.39% -> 41.41% (+2.02 pp) | MATH-500 75.60% | GSM8K 88.78%",
+        unslopRate: "100.0% (24/24, 0% slop/refusal)",
+        ckaRecipe: "Strata Tier-Aware MoE (96.48% cold experts untouched)"
+      },
+      "125b-qwen38-v3": {
+        id: "Tenet-125B-A6B-Qwen3.8-Unslop-v3",
+        base: "Qwen/Qwen3.8-Flash-Next",
+        hw: "Nebius 8x H200 SXM (H21 DeltaNet + 51.2B Engram + HC + H22 MTP)",
+        numLayers: 48,
+        selectedLayers: [31, 32, 33, 34, 35, 36, 37, 38],
+        crestFactor: 3.20,
+        fp8ReleakTenet: "0.0% router/Engram/HC drift (90.16% untouched)",
+        fp8Retention: "MTP KL -57.49%",
+        gates: "H21/H22 Verified (Architecture Preview: qwen4_exp)",
+        arenaHp: "BF16 100.0 (H21/H22 0.0 structural drift, 403/4096 routed edited)",
+        ifeval3way: "Awaiting upstream vLLM qwen4_exp registration",
+        gsm8k3way: "51.2B Engram + Multi-Stream Hyper-Connections frozen at 0.0 drift",
+        unslopRate: "H22 MTP Drafter KL -57.49%",
+        ckaRecipe: "Strata Frontier MoE (335.3 GiB streamed in < 2 MB shard buffer)"
+      },
+      "26b-inkling2-v3": {
+        id: "Tenet-26B-A3B-Inkling2-Unslop-v3",
+        base: "thinkingmachines/Inkling-2-Mini",
+        hw: "Nebius H200 SXM (H21 + H22 Looped MoE K=3 + DSpark MTP)",
+        numLayers: 24,
+        selectedLayers: [11, 12, 13, 14, 15, 16, 17, 18],
+        crestFactor: 3.20,
+        fp8ReleakTenet: "0.0% loop/router drift (144 keys frozen)",
+        fp8Retention: "100% K=3 loop freeze",
+        gates: "H21/H22 Verified (Architecture Preview: inkling2_loop)",
+        arenaHp: "BF16 100.0 (H22 K=3 Loop + mtp.safetensors synced)",
+        ifeval3way: "Awaiting upstream vLLM inkling2_loop registration",
+        gsm8k3way: "NVFP4/MXFP8 experts + bf16 attn.wo_ud streamed",
+        unslopRate: "0.0 controller & router drift",
+        ckaRecipe: "Looped MoE H22 + Strata Tier-Aware"
       }
     };
 
@@ -571,7 +662,8 @@
       btn.classList.add('active');
     }
 
-    const PROFILE_KEYS = ['3b', '8b', '12b', '32b', '4b-v2', '8b-v2', '14b-v2', '32b-v2'];
+    const PROFILE_KEYS = ['3b', '8b', '12b', '32b', '4b-v2', '8b-v2', '14b-v2', '32b-v2',
+      '30b-glm47-v3', '35b-qwen36-v3', '106b-glm45-v3', '125b-qwen38-v3', '26b-inkling2-v3'];
 
     function isV2(p) {
       return Boolean(p && p.gates);

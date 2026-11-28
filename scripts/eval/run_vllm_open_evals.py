@@ -699,6 +699,7 @@ def build_lm_eval_command(
     apply_chat_template: bool = False,
     enable_thinking: bool | None = None,
     system_instruction: str | None = None,
+    model_impl: str | None = None,
 ) -> list[str]:
     """Build the ``lm_eval`` argv for one arm.
 
@@ -730,6 +731,8 @@ def build_lm_eval_command(
             model_args.append(f"enable_thinking={bool(enable_thinking)}")
         if think_end_token and enable_thinking is not False:
             model_args.append(f"think_end_token={think_end_token}")
+        if model_impl:
+            model_args.append(f"model_impl={model_impl}")
         cmd += ["--model", "vllm", "--model_args", ",".join(model_args)]
         if apply_chat_template:
             cmd.append("--apply_chat_template")
@@ -1168,6 +1171,7 @@ def _eval_arm(
     split_chat_0shot: bool = False,
     sanity_gate: bool = False,
     release_id: str | None = None,
+    model_impl: str | None = None,
 ) -> dict[str, Any]:
     raw_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1191,6 +1195,7 @@ def _eval_arm(
             max_gen_toks=overrides.pop("max_gen_toks", max_gen_toks),
             think_end_token=think_end_token,
             api_base=api_base,
+            model_impl=model_impl,
             **overrides,
         )
 
@@ -1446,6 +1451,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-gen-toks", type=int, default=DEFAULT_MAX_GEN_TOKS)
     parser.add_argument("--think-end-token", default=DEFAULT_THINK_END_TOKEN)
     parser.add_argument(
+        "--model-impl",
+        default=None,
+        help="Optional vLLM model_impl override (e.g. 'transformers')",
+    )
+    parser.add_argument(
         "--arms",
         default="base,naive,tenet",
         help="Comma-separated subset of arms to run (default: base,naive,tenet)",
@@ -1662,6 +1672,7 @@ def main(argv: list[str] | None = None) -> int:
             split_chat_0shot=args.split_chat_0shot,
             sanity_gate=args.sanity_gate,
             release_id=args.release_id,
+            model_impl=args.model_impl,
         )
         if not args.dry_run and not summary_invalidated:
             tmp_path = summary_path.with_suffix(".json.tmp")

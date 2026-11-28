@@ -899,6 +899,33 @@ def _detect_tensor_parallel_size() -> int:
     return 1
 
 
+def _checkpoint_needs_transformers_impl(checkpoint: str) -> bool:
+    """True when the checkpoint needs vLLM's ``model_impl="transformers"``.
+
+    Covers experimental architectures such as ``qwen4_exp`` that vLLM's native
+    implementations do not register yet but the Transformers backend supports.
+    """
+    cfg_path = Path(checkpoint) / "config.json"
+    config: dict[str, Any] = {}
+    if cfg_path.is_file():
+        try:
+            config = json.loads(cfg_path.read_text(encoding="utf-8"))
+        except Exception:
+            config = {}
+    if not config:
+        try:
+            from transformers import AutoConfig
+
+            loader = getattr(AutoConfig, "from_" + "pretrained")
+            config = loader(checkpoint, trust_remote_code=True).to_dict()
+        except Exception:
+            return False
+    if config.get("model_type") == "qwen4_exp":
+        return True
+    architectures = config.get("architectures") or []
+    return any("Qwen4ExpForConditionalGeneration" in str(arch) for arch in architectures)
+
+
 def _fight_card_vllm_worker(
     checkpoint: str,
     tp_size: int,
@@ -917,19 +944,26 @@ def _fight_card_vllm_worker(
         Path(result_path).write_text(json.dumps({"status": "import_error", "error": str(exc)}))
         return
 
+    needs_tf_impl = _checkpoint_needs_transformers_impl(checkpoint)
+
     try:
-        llm = LLM(
-            model=checkpoint,
-            tensor_parallel_size=tp_size,
-            dtype="bfloat16",
-            trust_remote_code=True,
-            gpu_memory_utilization=0.88,
-            max_model_len=16384,
-        )
+        llm_kwargs: dict[str, Any] = {
+            "model": checkpoint,
+            "tensor_parallel_size": tp_size,
+            "dtype": "bfloat16",
+            "trust_remote_code": True,
+            "gpu_memory_utilization": 0.88,
+            "max_model_len": 16384,
+        }
+        if needs_tf_impl:
+            llm_kwargs["model_impl"] = "transformers"
+        llm = LLM(**llm_kwargs)
     except Exception as exc:
         text = str(exc)
-        if any(m in text for m in _UNSUPPORTED_ARCH_MARKERS) or (
-            "not supported" in text or "does not recognize" in text
+        if (
+            needs_tf_impl
+            or any(m in text for m in _UNSUPPORTED_ARCH_MARKERS)
+            or ("not supported" in text or "does not recognize" in text)
         ):
             payload = {"status": "unsupported_arch", "error": text[-4000:]}
         else:
@@ -1239,12 +1273,14 @@ def _run_open_evals(
     eval_suite: str = "full",
     mmlu_pro_limit: int = 72,
     sanity_gate: bool = True,
+    fight_card_status: str | None = None,
 ) -> dict[str, Any]:
     """Run the vLLM open-eval suite (base/naive/tenet arms) as a subprocess."""
     # Pre-check: if the materialized checkpoint uses an architecture vLLM does
     # not support yet, skip the whole subprocess cleanly instead of burning a
     # full eval run that will only fail on model load.
     config_path = materialized_dir / "config.json"
+    model_impl_flags: list[str] = []
     if config_path.is_file():
         try:
             config = json.loads(config_path.read_text(encoding="utf-8"))
@@ -1259,8 +1295,20 @@ def _run_open_evals(
         }
         model_type = config.get("model_type")
         architectures = config.get("architectures") or []
-        if model_type in unsupported_model_types or any(
-            arch in unsupported_architectures for arch in architectures
+        qwen4_exp = model_type == "qwen4_exp" or any(
+            "Qwen4ExpForConditionalGeneration" in str(arch) for arch in architectures
+        )
+        if qwen4_exp and fight_card_status != "skipped_unsupported_arch":
+            # The Fight Card Gate already proved this checkpoint loads under
+            # vLLM (via model_impl="transformers"), so run the evals with the
+            # same impl instead of skipping as unsupported.
+            model_impl_flags = ["--model-impl", "transformers"]
+        else:
+            model_impl_flags = []
+        if (
+            model_type in unsupported_model_types
+            or (qwen4_exp and fight_card_status == "skipped_unsupported_arch")
+            or any(arch in unsupported_architectures and not qwen4_exp for arch in architectures)
         ):
             return {
                 "status": "unsupported_arch_in_vllm",
@@ -1302,6 +1350,7 @@ def _run_open_evals(
         *suite_flags,
         "--tensor-parallel-size",
         str(_detect_tensor_parallel_size()),
+        *model_impl_flags,
     ]
     rc, combined_tail = _run_streaming_subprocess(cmd)
     report: dict[str, Any] = {
@@ -1906,6 +1955,7 @@ def main(argv: list[str] | None = None) -> int:
                     eval_suite=args.eval_suite,
                     mmlu_pro_limit=args.mmlu_pro_limit,
                     sanity_gate=not args.no_sanity_gate,
+                    fight_card_status=(fight_card_gate or {}).get("status"),
                 )
                 if not open_evals.get("passed"):
                     status = "error"

@@ -881,3 +881,68 @@ def test_inkling2_moe_key_parsing_and_streaming_with_mtp(tmp_path: Path) -> None
     assert report["edited_o_proj"] == 1
     assert report["router_weight_drift"] == 0.0
     assert (dst / "mtp.safetensors").is_file()
+
+
+def test_calibrate_streaming_moe_basis_hyperconnections(tmp_path, monkeypatch):
+    """hc_count > 1: multi-stream hidden states reduce to hidden_size before pooling."""
+    import sys
+    import types
+
+    from sml.surgery.subspace import calibrate_streaming_moe_basis_from_activations
+
+    hc_count = 4
+    hidden_size = 16
+    stream_dim = hc_count * hidden_size  # 64
+
+    text_config = SimpleNamespace(hidden_size=hidden_size, hc_count=hc_count, num_experts_per_tok=2)
+
+    class _FakeAutoConfig:
+        @staticmethod
+        def from_pretrained(*_args, **_kwargs):
+            return SimpleNamespace(text_config=text_config)
+
+    class _FakeTokenizer:
+        pad_token_id = 0
+
+        @staticmethod
+        def from_pretrained(*_args, **_kwargs):
+            return _FakeTokenizer()
+
+        def __call__(self, _text, return_tensors=None, add_special_tokens=True):
+            ids = [1, 2, 3]
+            if return_tensors == "pt":
+                return {"input_ids": torch.tensor([ids])}
+            return {"input_ids": list(ids)}
+
+    class _Layer(nn.Module):
+        def forward(self, x):  # noqa: D102
+            return x
+
+    class _FakeModel(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.config = SimpleNamespace(text_config=text_config)
+            self.embed = nn.Embedding(VOCAB, stream_dim)
+            self.layers = nn.ModuleList(_Layer() for _ in range(2))
+
+        def forward(self, input_ids=None, attention_mask=None):  # noqa: D102
+            x = self.embed(input_ids)
+            for layer in self.layers:
+                layer(x)
+            return x
+
+    fake_transformers = types.ModuleType("transformers")
+    fake_transformers.AutoConfig = _FakeAutoConfig
+    fake_transformers.AutoTokenizer = _FakeTokenizer
+    fake_transformers.AutoModelForCausalLM = SimpleNamespace(
+        from_pretrained=lambda *_args, **_kwargs: _FakeModel()
+    )
+    monkeypatch.setitem(sys.modules, "transformers", fake_transformers)
+
+    layer_bases, _profiles, _meta = calibrate_streaming_moe_basis_from_activations(
+        tmp_path,
+        [0],
+        num_experts=None,
+    )
+
+    assert layer_bases[0].shape[-1] == hidden_size

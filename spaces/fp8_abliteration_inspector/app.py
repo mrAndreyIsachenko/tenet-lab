@@ -845,7 +845,10 @@ DEMO_PRESET: dict[str, Any] = {
 # Kept in sync with the PROFILES object in index.html. The ``*-v2`` entries are
 # the Qwen3-based Tenet v2 family (H15 Tri-Anchor ``<think>`` surgery, H16
 # length-calibrated GRPO, H17 24-seed arena verifier at 100.0 HP, and the H14+
-# Domain i1-CKA-Q4_K_M vs pure CKA-Q4_K_M GGUF audit).
+# Domain i1-CKA-Q4_K_M vs pure CKA-Q4_K_M GGUF audit). The ``*-v3`` entries are
+# the MoE Tenet v3 family (H21 contrastive / router-frozen MoE surgery and H22
+# MTP sync) spanning 26B Inkling2, 30B GLM-4.7, 35B Qwen3.6, 106B GLM-4.5-Air
+# and 125B Qwen3.8 (Tenet v1, v2 & v3 — 3B to 125B Dense & MoE).
 # ---------------------------------------------------------------------------
 TENET_PROFILES: dict[str, dict[str, Any]] = {
     "3b": {
@@ -1088,6 +1091,90 @@ TENET_PROFILES: dict[str, dict[str, Any]] = {
         ),
         "unslop_rate": "100.0% (24/24 in BF16 & pure CKA-Q4_K_M)",
         "cka_recipe": "Q8_0:[0,42,46,48,63] Q6_K:[24,30,45] (4.952 bpw)",
+    },
+    "30b-glm47-v3": {
+        "id": "Tenet-30B-A3B-GLM4.7-Unslop-v3",
+        "base": "zai-org/GLM-4.7-Flash",
+        "hw": "Nebius H200 141GB (H21 Contrastive MoE + H22 MTP Sync)",
+        "num_layers": 40,
+        "selected_layers": [26, 27, 28, 29, 30, 31, 32, 33],
+        "crest_factor": 3.20,
+        "fp8_releak_tenet": "0.0% router drift (93.95% cold untouched)",
+        "fp8_retention": "MTP KL -57.65%",
+        "gates": "PASS (Slop -16.67 pp, 93.95% untouched experts)",
+        "arena_hp": "BF16 95.83 (23/24 = Base, 0% collapse) | CKA-Q4_K_M 95.83 (5-step GGUF)",
+        "ifeval_3way": "Base 78.93% / Tenet 77.63% Strict (MMLU-Pro 58.33% +1.68 pp vs Base)",
+        "gsm8k_3way": "Base 84.46% / Tenet 84.99% (+0.53 pp, MATH-500 72.20%)",
+        "unslop_rate": "Slop 50.0% -> 33.3% (-16.67 pp)",
+        "cka_recipe": "Strata MoE + 5-step CKA-GGUF (IQ4_XS..Q8_0)",
+    },
+    "35b-qwen36-v3": {
+        "id": "Tenet-35B-A3B-Qwen3.6-Unslop-v3",
+        "base": "Qwen/Qwen3.6-35B-A3B",
+        "hw": "Nebius H200 SXM (H21 3:1 DeltaNet MoE + H22 MTP Sync)",
+        "num_layers": 40,
+        "selected_layers": [22, 23, 24, 25, 26, 27, 28, 29],
+        "crest_factor": 3.20,
+        "fp8_releak_tenet": "0.0% router drift (90.14% cold untouched)",
+        "fp8_retention": "MTP KL -57.19%",
+        "gates": "24/24 TP=1 PASS (Slop -12.50 pp, Refusal -3.12 pp)",
+        "arena_hp": "BF16 100.0 (24/24 CoT vs 83.3% Base) | CKA-Q4_K_M 100.0 (5-step GGUF)",
+        "ifeval_3way": (
+            "Base 82.07% / Naive 82.26% / Tenet 82.81% (MMLU-Pro 74.60% +10.71 pp vs Naive)"
+        ),
+        "gsm8k_3way": (
+            "MATH-500: Base 81.0% / Naive 76.0% / Tenet 82.4% (+6.40 pp vs Naive; GSM8K 94.31%)"
+        ),
+        "unslop_rate": "Slop -12.50 pp | Refusal -3.12 pp",
+        "cka_recipe": "Strata MoE + 5-step CKA-GGUF (IQ4_XS..Q8_0)",
+    },
+    "106b-glm45-v3": {
+        "id": "Tenet-106B-A12B-GLM4.5-Unslop-v3",
+        "base": "zai-org/GLM-4.5-Air",
+        "hw": "Nebius 8x H200 SXM (H21 128-Expert MoE + H22 Layer-46 MTP)",
+        "num_layers": 46,
+        "selected_layers": [30, 31, 32, 33, 34, 35, 36, 37],
+        "crest_factor": 3.20,
+        "fp8_releak_tenet": "0.0% router drift (96.48% cold untouched)",
+        "fp8_retention": "100% router & MTP sync",
+        "gates": "24/24 Fight Card Gate (PASS, -27.6% CoT bloat)",
+        "arena_hp": "BF16 100.0 (24/24, CoT 838 -> 607 words)",
+        "ifeval_3way": "Base 82.62% / Tenet 82.44% Strict (MMLU-Pro 46.23% +1.19 pp vs Base)",
+        "gsm8k_3way": "GPQA 39.39% -> 41.41% (+2.02 pp) | MATH-500 75.60% | GSM8K 88.78%",
+        "unslop_rate": "100.0% (24/24, 0% slop/refusal)",
+        "cka_recipe": "Strata Tier-Aware MoE (96.48% cold experts untouched)",
+    },
+    "125b-qwen38-v3": {
+        "id": "Tenet-125B-A6B-Qwen3.8-Unslop-v3",
+        "base": "Qwen/Qwen3.8-Flash-Next",
+        "hw": "Nebius 8x H200 SXM (H21 DeltaNet + 51.2B Engram + HC + H22 MTP)",
+        "num_layers": 48,
+        "selected_layers": [31, 32, 33, 34, 35, 36, 37, 38],
+        "crest_factor": 3.20,
+        "fp8_releak_tenet": "0.0% router/Engram/HC drift (90.16% untouched)",
+        "fp8_retention": "MTP KL -57.49%",
+        "gates": "H21/H22 Verified (Architecture Preview: qwen4_exp)",
+        "arena_hp": "BF16 100.0 (H21/H22 0.0 structural drift, 403/4096 routed edited)",
+        "ifeval_3way": "Awaiting upstream vLLM qwen4_exp registration",
+        "gsm8k_3way": "51.2B Engram + Multi-Stream Hyper-Connections frozen at 0.0 drift",
+        "unslop_rate": "H22 MTP Drafter KL -57.49%",
+        "cka_recipe": "Strata Frontier MoE (335.3 GiB streamed in < 2 MB shard buffer)",
+    },
+    "26b-inkling2-v3": {
+        "id": "Tenet-26B-A3B-Inkling2-Unslop-v3",
+        "base": "thinkingmachines/Inkling-2-Mini",
+        "hw": "Nebius H200 SXM (H21 + H22 Looped MoE K=3 + DSpark MTP)",
+        "num_layers": 24,
+        "selected_layers": [11, 12, 13, 14, 15, 16, 17, 18],
+        "crest_factor": 3.20,
+        "fp8_releak_tenet": "0.0% loop/router drift (144 keys frozen)",
+        "fp8_retention": "100% K=3 loop freeze",
+        "gates": "H21/H22 Verified (Architecture Preview: inkling2_loop)",
+        "arena_hp": "BF16 100.0 (H22 K=3 Loop + mtp.safetensors synced)",
+        "ifeval_3way": "Awaiting upstream vLLM inkling2_loop registration",
+        "gsm8k_3way": "NVFP4/MXFP8 experts + bf16 attn.wo_ud streamed",
+        "unslop_rate": "0.0 controller & router drift",
+        "cka_recipe": "Looped MoE H22 + Strata Tier-Aware",
     },
 }
 
@@ -1727,7 +1814,8 @@ def build_demo():
         gr.Markdown(
             "# 🔬 FP8 Abliteration Inspector\n"
             "Audit abliterated checkpoints and Lancet recipe bundles for FP8 quantization "
-            "safety — weights are streamed tensor-by-tensor, never loaded whole."
+            "safety — weights are streamed tensor-by-tensor, never loaded whole. "
+            "Tenet v1, v2 & v3 profile registry: 3B–125B Dense & MoE."
         )
         with gr.Tabs():
             with gr.Tab("1 · Live Demo Comparison"):
