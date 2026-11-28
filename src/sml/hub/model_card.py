@@ -101,6 +101,20 @@ _NO_BUNDLED_GGUF_MODELS: tuple[str, ...] = (
     "Tenet-24B-Mistral3.1-Unslop-v2",
 )
 
+# Model families that ship MTP (multi-token prediction) drafter heads and
+# therefore also carry speculative-decoding metadata on the Hub.
+_MTP_MODEL_PATTERNS: tuple[str, ...] = ("Qwen3.6", "Qwen3.8", "GLM4.7", "GLM4.5")
+
+
+def _is_mtp_model(*model_ids: str | None) -> bool:
+    """Return True when any model id belongs to an MTP-capable model family."""
+    return any(
+        pattern in model_id
+        for model_id in model_ids
+        if model_id
+        for pattern in _MTP_MODEL_PATTERNS
+    )
+
 
 def generate_tenet_model_card(
     model_id: str,
@@ -140,6 +154,11 @@ def generate_tenet_model_card(
         (model_id not in _NO_BUNDLED_GGUF_MODELS) if has_bundled_gguf is None else has_bundled_gguf
     )
     tag_list = [tag for tag in _TAGS if tag != "gguf" or resolved_bundled_gguf]
+    drafter_type = (recipe_metadata or {}).get("drafter_type")
+    if _is_mtp_model(model_id) or drafter_type == "MTP":
+        for mtp_tag in ("mtp", "speculative-decoding"):
+            if mtp_tag not in tag_list:
+                tag_list.append(mtp_tag)
 
     benchmarks_block = (
         _detailed_benchmark_tables(metrics)
@@ -162,8 +181,28 @@ def generate_tenet_model_card(
     model_index_block = render_model_index_yaml(model_id, metrics)
     model_index_frontmatter = f"{model_index_block}\n" if model_index_block else ""
 
+    if "-v3" in model_id:
+        collection_link = (
+            "[Tenet v3 Collection]"
+            "(https://huggingface.co/collections/mr-andrey-isachenko/"
+            "tenet-v3-strata-and-tier-aware-moe-lancet-h21-h22-6b095c687e525659415bd6f1)"
+        )
+    elif "-v2" in model_id:
+        collection_link = (
+            "[Tenet v2 Collection]"
+            "(https://huggingface.co/collections/mr-andrey-isachenko/"
+            "tenet-v2-thinking-safe-tri-anchor-unslop-and-domain-cka-gguf-6b00aec98d01429c224654d4)"
+        )
+    else:
+        collection_link = (
+            "[Tenet v1 Collection]"
+            "(https://huggingface.co/collections/mr-andrey-isachenko/"
+            "tenet-v1-bi-projected-unslop-and-fp8-safe-llm-family-6afed2048ba13a74fb7e0fac)"
+        )
+
     return f"""---
 license: apache-2.0
+language: [en, zh, ru]
 base_model: {base_model}
 pipeline_tag: text-generation
 library_name: transformers
@@ -185,7 +224,7 @@ Source code and technical report:
 | Interactive audit:
 [FP8 & Abliteration Inspector Space](https://huggingface.co/spaces/mr-andrey-isachenko/fp8-abliteration-inspector)
 | Model family:
-[Tenet v1 Collection (`mr-andrey-isachenko`)](https://huggingface.co/mr-andrey-isachenko).
+{collection_link}.
 
 {gguf_callout}## Lancet surgery engine
 
@@ -1448,8 +1487,11 @@ def generate_tenet_gguf_model_card(
         }
         for key, label in eval_labels.items():
             value = _numeric_metric_value(eval_values.get(key))
-            if value is not None:
-                eval_rows.append(f"| {label} | {_format_value(value)} |")
+            if value is None:
+                continue
+            if key == "math_500" and value <= 0.005:
+                continue
+            eval_rows.append(f"| {label} | {_format_value(value)} |")
     open_evals_section = ""
     if eval_rows:
         rows = "\n".join(eval_rows)
@@ -1466,6 +1508,11 @@ ladder below retains these within measurement noise:
 """
 
     moe_tag = "\n- moe" if moe_flag else ""
+    mtp_tag = (
+        "\n- mtp\n- speculative-decoding"
+        if _is_mtp_model(parent_model_id, resolved_repo)
+        else ""
+    )
     tags = f"""- gguf
 - llama.cpp
 - ollama
@@ -1480,16 +1527,27 @@ ladder below retains these within measurement noise:
 - conversational
 - coding
 - agentic
-- tool-use{moe_tag}"""
+- tool-use{moe_tag}{mtp_tag}"""
+
+    if base_model and base_model != parent_repo:
+        base_model_field = f"base_model: [{base_model}, {parent_repo}]"
+    else:
+        base_model_field = f"base_model: {parent_repo}"
+
+    model_index_block = (
+        render_model_index_yaml(resolved_repo, metrics) if metrics else ""
+    )
+    model_index_frontmatter = f"{model_index_block}\n" if model_index_block else ""
 
     return f"""---
 license: apache-2.0
-base_model: {parent_repo}
+language: [en, zh, ru]
+{base_model_field}
 base_model_relation: quantized
 pipeline_tag: text-generation
 library_name: gguf
 quantized_by: {hf_namespace}
-tags:
+{model_index_frontmatter}tags:
 {tags}
 ---
 

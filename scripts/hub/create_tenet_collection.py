@@ -227,6 +227,12 @@ V3_OPTIONAL_ITEMS: list[tuple[str, str, str]] = [
         "model",
         f"{_V3_V3_NOTE} Parent: tencent/Hy4-flash (220B-A12B MoE).",
     ),
+    (
+        "mr-andrey-isachenko/fp8-abliteration-inspector",
+        "space",
+        "Interactive FP8 & Abliteration Inspector Space: layer-wise refusal "
+        "projection, crest factor, and surgical telemetry.",
+    ),
 ]
 
 
