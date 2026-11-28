@@ -8,6 +8,7 @@ as provider-ready FP8 checkpoints for vLLM and OpenRouter providers.
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Any
 
 import yaml
@@ -78,6 +79,23 @@ DEFAULT_HF_NAMESPACE = "mr-andrey-isachenko"
 
 GGUF_LADDER_QUANTS: tuple[str, ...] = ("IQ4_XS", "Q4_K_M", "Q5_K_M", "Q6_K", "Q8_0")
 
+# Extended quant ladder published for the very large v3 MoE checkpoints
+# (106B / 125B): two extra low-bit quants so the models fit consumer GPUs.
+# ``GGUF_LADDER_QUANTS`` is kept unchanged for backward compatibility.
+EXTENDED_GGUF_QUANTS: tuple[str, ...] = ("IQ2_XS", "IQ3_M", *GGUF_LADDER_QUANTS)
+
+# Fallback descriptions used when ``quant_files`` carries no explicit
+# ``size`` / ``bpw`` metadata for a quant.
+_GGUF_QUANT_NOTES: dict[str, str] = {
+    "IQ2_XS": "smallest, ~2 bpw for low-VRAM experimentation",
+    "IQ3_M": "compact ~3 bpw, quality below IQ4_XS",
+    "IQ4_XS": "smallest, laptop VRAM friendly",
+    "Q4_K_M": "recommended size/quality balance",
+    "Q5_K_M": "higher fidelity, still compact",
+    "Q6_K": "near-BF16 fidelity",
+    "Q8_0": "near-lossless",
+}
+
 # Official Tenet v2 GGUF companion repositories keyed by the parent (FP8)
 # Tenet model id.
 TENET_V2_GGUF_REPOS: dict[str, str] = {
@@ -89,6 +107,11 @@ TENET_V2_GGUF_REPOS: dict[str, str] = {
     "Tenet-32B-Qwen3-Unslop-v2": "Tenet-Qwen3-32B-Abliterated-Unslop-v2-GGUF",
     "Tenet-35B-A3B-Qwen3.6-Unslop-v3": "Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-GGUF",
     "Tenet-30B-A3B-GLM4.7-Unslop-v3": "Tenet-GLM-4.7-Flash-30B-A3B-Abliterated-Unslop-v3-GGUF",
+    "Tenet-26B-A3B-Inkling2-Unslop-v3": "Tenet-Inkling-2-Mini-26B-A3B-Abliterated-Unslop-v3-GGUF",
+    "Tenet-106B-A12B-GLM4.5-Unslop-v3": "Tenet-GLM-4.5-Air-106B-A12B-Abliterated-Unslop-v3-GGUF",
+    "Tenet-125B-A6B-Qwen3.8-Unslop-v3": (
+        "Tenet-Qwen3.8-Flash-Next-125B-A6B-Abliterated-Unslop-v3-GGUF"
+    ),
 }
 
 # Preferred alias: the registry now also covers v3 MoE models.
@@ -99,6 +122,14 @@ TENET_GGUF_REPOS = TENET_V2_GGUF_REPOS
 _NO_BUNDLED_GGUF_MODELS: tuple[str, ...] = (
     "Tenet-26B-A4B-Gemma4-Unslop-v2",
     "Tenet-24B-Mistral3.1-Unslop-v2",
+)
+
+# Large v3 companion repos whose official ladder extends below IQ4_XS.
+_EXTENDED_QUANT_MODELS: frozenset[str] = frozenset(
+    {
+        "Tenet-106B-A12B-GLM4.5-Unslop-v3",
+        "Tenet-125B-A6B-Qwen3.8-Unslop-v3",
+    }
 )
 
 # Model families that ship MTP (multi-token prediction) drafter heads and
@@ -650,12 +681,17 @@ def _gguf_callout_section(model_id: str, hf_namespace: str) -> str:
     gguf_repo = TENET_V2_GGUF_REPOS.get(model_id)
     if gguf_repo is None:
         return ""
+    quant_ladder = (
+        ", ".join(EXTENDED_GGUF_QUANTS)
+        if model_id in _EXTENDED_QUANT_MODELS
+        else ", ".join(GGUF_LADDER_QUANTS)
+    )
     gguf_repo_id = f"{hf_namespace}/{gguf_repo}"
     gguf_url = _hf_url(gguf_repo_id)
     return f"""> **Official GGUF quants available:** this model's llama.cpp /
 > Ollama / LM Studio weights live in the companion repository
 > [{gguf_repo}]({gguf_url}) — full quant ladder
-> ({", ".join(GGUF_LADDER_QUANTS)}) including the CKA-protected surgical
+> ({quant_ladder}) including the CKA-protected surgical
 > subspace recipe.
 
 ```bash
@@ -1422,7 +1458,14 @@ def generate_tenet_gguf_model_card(
 
     quant_files = quant_files if isinstance(quant_files, dict) else {}
     ladder_lines: list[str] = []
-    for quant in GGUF_LADDER_QUANTS:
+    if quant_files:
+        # Canonical EXTENDED order first, then any extra quants present in
+        # ``quant_files`` that are not part of the standard ladder.
+        ordered_quants = [q for q in EXTENDED_GGUF_QUANTS if q in quant_files]
+        ordered_quants += [q for q in quant_files if q not in ordered_quants]
+    else:
+        ordered_quants = list(GGUF_LADDER_QUANTS)
+    for quant in ordered_quants:
         info = quant_files.get(quant) if isinstance(quant_files.get(quant), dict) else {}
         size = info.get("size")
         bpw = info.get("bpw")
@@ -1431,14 +1474,48 @@ def generate_tenet_gguf_model_card(
         elif size is not None:
             description = str(size)
         else:
-            description = {
-                "IQ4_XS": "smallest, laptop VRAM friendly",
-                "Q4_K_M": "recommended size/quality balance",
-                "Q5_K_M": "higher fidelity, still compact",
-                "Q6_K": "near-BF16 fidelity",
-                "Q8_0": "near-lossless",
-            }[quant]
-        ladder_lines.append(f"| `{file_stem}-{quant}.gguf` | {quant} | {description} |")
+            description = _GGUF_QUANT_NOTES[quant]
+
+        # Sharded GGUF entries: display the first shard filename and total
+        # size across shards.
+        shards = info.get("shards")
+        shard_count = info.get("shard_count")
+        path_name = info.get("path")
+        total_size_bytes = info.get("total_size_bytes", info.get("size_bytes"))
+        is_sharded = False
+        if isinstance(shards, (list, tuple)) and len(shards) > 1:
+            is_sharded = True
+            shard_count = shard_count or len(shards)
+            if total_size_bytes is None:
+                try:
+                    total_size_bytes = sum(int(Path(str(s)).stat().st_size) for s in shards)
+                except (OSError, TypeError, ValueError):
+                    total_size_bytes = None
+        elif isinstance(shard_count, int) and shard_count > 1:
+            is_sharded = True
+        elif isinstance(path_name, str) and "-00001-of-" in Path(path_name).name:
+            is_sharded = True
+            name_match = re.search(r"-00001-of-(\d+)\.gguf$", Path(path_name).name)
+            shard_count = shard_count or (int(name_match.group(1)) if name_match else None)
+
+        if is_sharded and shard_count and int(shard_count) > 1:
+            if total_size_bytes is None and isinstance(size, (int, float)):
+                total_size_bytes = int(size)
+            if total_size_bytes is not None:
+                total_gb = int(total_size_bytes) / (1000**3)
+                description = f"{description} ({int(shard_count)} shards, {total_gb:.2f} GB total)"
+            else:
+                description = f"{description} ({int(shard_count)} shards)"
+            first_shard = None
+            if isinstance(shards, (list, tuple)) and shards:
+                first_shard = Path(str(shards[0])).name
+            elif isinstance(path_name, str):
+                first_shard = Path(path_name).name
+            else:
+                first_shard = f"{file_stem}-{quant}-00001-of-{int(shard_count):05d}.gguf"
+            ladder_lines.append(f"| `{first_shard}` | {quant} | {description} |")
+        else:
+            ladder_lines.append(f"| `{file_stem}-{quant}.gguf` | {quant} | {description} |")
     ladder_table = "\n".join(ladder_lines)
 
     selected_layers = cka_recipe.get("selected_layers") if isinstance(cka_recipe, dict) else None
@@ -1532,6 +1609,14 @@ ladder below retains these within measurement noise:
     model_index_block = render_model_index_yaml(resolved_repo, metrics) if metrics else ""
     model_index_frontmatter = f"{model_index_block}\n" if model_index_block else ""
 
+    inkling_note = ""
+    if "Inkling2" in parent_model_id or "Inkling-2-Mini" in resolved_repo:
+        inkling_note = """
+> **Note:** the `inkling2_loop` architecture requires a recent `llama.cpp`
+> build (`b5000+`), the latest LM Studio, or the latest Ollama release.
+> Older runtimes will fail to load these GGUF files.
+"""
+
     return f"""---
 license: apache-2.0
 language: [en, zh, ru]
@@ -1565,7 +1650,7 @@ llama-cli -hf {gguf_repo_id}:Q4_K_M -ngl 99 -c 16384 -cnv
 
 LM Studio: search for **{resolved_repo}** and pick the quantization that
 fits your VRAM budget.
-
+{inkling_note}
 ## Quant ladder
 
 | File | Quant | Notes |

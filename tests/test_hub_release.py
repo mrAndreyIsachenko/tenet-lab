@@ -16,6 +16,7 @@ if str(_REPO_ROOT) not in sys.path:
 
 from scripts.hub.build_gguf_ladder import (  # noqa: E402
     build_tensor_type_args,
+    prepare_checkpoint_for_gguf,
     resolve_gguf_repo_spec,
 )
 
@@ -492,6 +493,21 @@ def test_build_tensor_type_args_respects_quant_rank_and_moe() -> None:
             "Tenet-GLM-4.7-Flash-30B-A3B-Abliterated-Unslop-v3-GGUF",
             "zai-org/GLM-4.7-Flash",
         ),
+        (
+            "Tenet-26B-A3B-Inkling2-Unslop-v3",
+            "Tenet-Inkling-2-Mini-26B-A3B-Abliterated-Unslop-v3-GGUF",
+            "thinkingmachines/Inkling-2-Mini",
+        ),
+        (
+            "Tenet-106B-A12B-GLM4.5-Unslop-v3",
+            "Tenet-GLM-4.5-Air-106B-A12B-Abliterated-Unslop-v3-GGUF",
+            "zai-org/GLM-4.5-Air",
+        ),
+        (
+            "Tenet-125B-A6B-Qwen3.8-Unslop-v3",
+            "Tenet-Qwen3.8-Flash-Next-125B-A6B-Abliterated-Unslop-v3-GGUF",
+            "Qwen/Qwen3.8-Flash-Next",
+        ),
     ],
 )
 def test_resolve_gguf_repo_spec_v3_moe(
@@ -505,6 +521,127 @@ def test_resolve_gguf_repo_spec_v3_moe(
     assert spec["base_model"] == expected_base_model
     assert spec["is_moe"] is True
     assert spec["file_stem"] == expected_gguf_repo.removesuffix("-GGUF")
+
+
+def test_gguf_card_base_model_lists_upstream_and_parent() -> None:
+    """Generated GGUF card YAML frontmatter lists [upstream, parent]."""
+    cases = [
+        (
+            "Tenet-26B-A3B-Inkling2-Unslop-v3",
+            "thinkingmachines/Inkling-2-Mini",
+            "Tenet-Inkling-2-Mini-26B-A3B-Abliterated-Unslop-v3-GGUF",
+        ),
+        (
+            "Tenet-106B-A12B-GLM4.5-Unslop-v3",
+            "zai-org/GLM-4.5-Air",
+            "Tenet-GLM-4.5-Air-106B-A12B-Abliterated-Unslop-v3-GGUF",
+        ),
+        (
+            "Tenet-125B-A6B-Qwen3.8-Unslop-v3",
+            "Qwen/Qwen3.8-Flash-Next",
+            "Tenet-Qwen3.8-Flash-Next-125B-A6B-Abliterated-Unslop-v3-GGUF",
+        ),
+    ]
+    for model_id, base_model, gguf_repo in cases:
+        card = generate_tenet_gguf_model_card(
+            model_id,
+            base_model,
+            gguf_repo_name=gguf_repo,
+            quant_files=dict(_GGUF_QUANT_FILES),
+            cka_recipe=dict(_CKA_RECIPE),
+        )
+        expected = f"base_model: [{base_model}, mr-andrey-isachenko/{model_id}]"
+        assert expected in card, model_id
+
+
+def test_build_tensor_type_args_low_iq_quants_and_bogus() -> None:
+    recipe = {
+        "selected_layers": [0, 1, 2, 3],
+        "q8_0_layers": [0, 1, 2],
+        "q6_k_layers": [3],
+    }
+
+    for target in ("IQ2_XS", "IQ3_M"):
+        args = build_tensor_type_args(recipe, target, is_moe=True)
+        # Q6_K layer protections are emitted for both low IQ targets.
+        assert any("blk\\.3\\.attn_output\\.weight=Q6_K" in arg for arg in args), target
+        assert any("blk\\.3\\.ffn_down(_exps|_shexp)?\\.weight=Q6_K" in arg for arg in args), target
+        # Q8_0 layer protections are emitted (strictly higher rank than both).
+        assert any("blk\\.0\\.attn_output\\.weight=Q8_0" in arg for arg in args), target
+        assert any("blk\\.2\\.ffn_down(_exps|_shexp)?\\.weight=Q8_0" in arg for arg in args), target
+        # MoE: router gate stays F16, shared experts pinned to Q8_0.
+        assert "ffn_gate_inp\\.weight=F16" in args, target
+        assert "shared_expert.*=Q8_0" in args, target
+
+    # Unknown quant is rejected rather than silently producing empty args.
+    with pytest.raises(ValueError, match="BOGUS_Q"):
+        build_tensor_type_args(recipe, "BOGUS_Q")
+
+
+def test_prepare_checkpoint_for_gguf_passes_nvfp4_through(tmp_path: Path) -> None:
+    """Native NVFP4 checkpoints (no FP8 scale tensors) are returned untouched."""
+    src = make_checkpoint(tmp_path)
+    config = json.loads((src / "config.json").read_text(encoding="utf-8"))
+    config["quantization_config"] = {"quant_algo": "NVFP4"}
+    (src / "config.json").write_text(json.dumps(config), encoding="utf-8")
+    (src / "hf_quant_config.json").write_text(json.dumps({"quant_algo": "NVFP4"}), encoding="utf-8")
+
+    dst = tmp_path / "prepared"
+    result = prepare_checkpoint_for_gguf(src, dst)
+
+    assert result == src
+    assert not dst.exists()
+    # quantization_config must NOT be stripped in pass-through mode.
+    out_config = json.loads((result / "config.json").read_text(encoding="utf-8"))
+    assert out_config["quantization_config"] == {"quant_algo": "NVFP4"}
+    assert (result / "hf_quant_config.json").is_file()
+
+
+def test_gguf_card_sharded_files_and_inkling_runtime_note() -> None:
+    stem = "Tenet-Inkling-2-Mini-26B-A3B-Abliterated-Unslop-v3"
+    shard_a = f"{stem}-Q5_K_M-00001-of-00002.gguf"
+    shard_b = f"{stem}-Q5_K_M-00002-of-00002.gguf"
+    quant_files = {
+        "IQ2_XS": {"size": "6.2 GB", "bpw": "2.1"},
+        "IQ3_M": {"size": "8.4 GB", "bpw": "3.3"},
+        "Q5_K_M": {
+            "size": 30_000_000_000,
+            "shards": [shard_a, shard_b],
+        },
+    }
+    existing_files = [
+        shard_a,
+        shard_b,
+        f"{stem}-IQ2_XS.gguf",
+        f"{stem}-IQ3_M.gguf",
+        "cka_quant_recipe.json",
+        "Modelfile",
+    ]
+
+    card = generate_tenet_gguf_model_card(
+        "Tenet-26B-A3B-Inkling2-Unslop-v3",
+        "thinkingmachines/Inkling-2-Mini",
+        quant_files=quant_files,
+        cka_recipe=dict(_CKA_RECIPE),
+    )
+
+    assert "| IQ2_XS |" in card
+    assert "| IQ3_M |" in card
+    assert "2 shards" in card
+    assert shard_a in card
+
+    report = verify_gguf_repo_metadata(
+        card,
+        expected_parent_repo="mr-andrey-isachenko/Tenet-26B-A3B-Inkling2-Unslop-v3",
+        existing_files=existing_files,
+        expected_quants=["IQ2_XS", "IQ3_M", "Q5_K_M"],
+    )
+    assert report["ready"], report["errors"]
+
+    # Inkling-2-Mini Quickstart carries the runtime-compatibility note.
+    assert "inkling2_loop" in card
+    assert "llama.cpp" in card
+    assert "b5000+" in card
 
 
 def test_tenet_v3_collection_items_and_filtering(monkeypatch) -> None:
