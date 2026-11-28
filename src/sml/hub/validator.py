@@ -814,21 +814,29 @@ def verify_gguf_repo_metadata(
     checks["base_model_relation_quantized"] = fm.get("base_model_relation") == "quantized"
     if not checks["base_model_relation_quantized"]:
         errors.append("readme: frontmatter base_model_relation must be 'quantized'")
-    checks["base_model_present"] = isinstance(fm.get("base_model"), str) and bool(
-        fm.get("base_model", "").strip()
+    bm = fm.get("base_model")
+    checks["base_model_present"] = (isinstance(bm, str) and bool(bm.strip())) or (
+        isinstance(bm, list)
+        and len(bm) > 0
+        and all(isinstance(item, str) and item.strip() for item in bm)
     )
     if not checks["base_model_present"]:
-        errors.append("readme: frontmatter base_model must be a non-empty string")
+        errors.append(
+            "readme: frontmatter base_model must be a non-empty string "
+            "or a non-empty list of non-empty strings"
+        )
     checks["quantized_by_present"] = isinstance(fm.get("quantized_by"), str) and bool(
         fm.get("quantized_by", "").strip()
     )
     if not checks["quantized_by_present"]:
         errors.append("readme: frontmatter quantized_by must be a non-empty string")
     if expected_parent_repo is not None:
-        checks["expected_parent_match"] = fm.get("base_model") == expected_parent_repo
+        checks["expected_parent_match"] = (isinstance(bm, str) and bm == expected_parent_repo) or (
+            isinstance(bm, list) and expected_parent_repo in bm
+        )
         if not checks["expected_parent_match"]:
             errors.append(
-                f"readme: frontmatter base_model {fm.get('base_model')!r} does not "
+                f"readme: frontmatter base_model {bm!r} does not "
                 f"match expected parent repo {expected_parent_repo!r}"
             )
 

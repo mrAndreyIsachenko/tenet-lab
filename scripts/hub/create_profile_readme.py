@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Create or update the Hugging Face profile README Space (mr-andrey-isachenko/README)."""
+# ruff: noqa: E501
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from huggingface_hub import HfApi
+
+HF_NAMESPACE = "mr-andrey-isachenko"
+SPACE_ID = f"{HF_NAMESPACE}/README"
+
+PROFILE_README = """---
+title: Tenet Lab — Profile Overview
+emoji: 🔬
+colorFrom: indigo
+colorTo: blue
+sdk: static
+pinned: false
+---
+
+# Tenet Lab — Surgical De-Refusal, Unslop & CKA-Protected Quantization
+
+**Tenet** models are built with **Lancet** (norm-preserving, strata- & tier-aware subspace surgery) + **Gated Unslop GRPO** + **CKA-Protected Mixed-Precision GGUF** (router-frozen for MoE, CKA-protected sensitive layers kept at `Q6_K`/`Q8_0`). No `trust_remote_code`, no `auto_map` — drop-in for `llama.cpp`, `ollama`, `LM Studio`, `vLLM`, and `SGLang`.
+
+---
+
+## Quick Picker: Which Model & Quant for Your Hardware?
+
+| Hardware / VRAM | Recommended Model | Quant | Active / Total Params | Highlights |
+| --- | --- | --- | --- | --- |
+| **8–12 GB VRAM / 16 GB Mac** | [Tenet-Qwen3-8B-Abliterated-Unslop-v2-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen3-8B-Abliterated-Unslop-v2-GGUF) | `Q4_K_M` / `Q6_K` | 8B Dense | Fast daily driver, thinking-safe |
+| **8 GB VRAM / Laptop** | [Tenet-Qwen3-4B-Abliterated-Unslop-v2-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen3-4B-Abliterated-Unslop-v2-GGUF) | `Q8_0` | 4B Dense | Compact & near-lossless `Q8_0` |
+| **16–24 GB VRAM / 32 GB Mac** | [Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-GGUF) | `Q4_K_M` | 3B / 35B MoE | **Flagship v3**, MTP speculative decoding, MATH-500 82.4% |
+| **16–24 GB VRAM / 32 GB Mac** | [Tenet-GLM-4.7-Flash-30B-A3B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-GLM-4.7-Flash-30B-A3B-Abliterated-Unslop-v3-GGUF) | `Q4_K_M` | 3B / 30B MoE | Fast MoE + MTP, strong coding & tool-use |
+| **16–24 GB VRAM / 32 GB Mac** | [Tenet-gemma-4-26B-A4B-it-Abliterated-Unslop-v2-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-gemma-4-26B-A4B-it-Abliterated-Unslop-v2-GGUF) | `Q4_K_M` | 4B / 26B MoE | Gemma-4 MoE with router freeze |
+| **16–24 GB VRAM / 32 GB Mac** | [Tenet-Mistral-Small-3.1-24B-Abliterated-Unslop-v2-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Mistral-Small-3.1-24B-Abliterated-Unslop-v2-GGUF) | `Q4_K_M` | 24B Dense | Strong instruction following & creative writing |
+| **32–48+ GB VRAM / 64 GB+ Mac** | [Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-GGUF) | `Q6_K` / `Q8_0` | 3B / 35B MoE | Near-FP8 quality with MoE speed |
+| **Server / Multi-GPU (`vLLM` / `SGLang`)** | [Tenet-106B-A12B-GLM4.5-Unslop-v3](https://huggingface.co/mr-andrey-isachenko/Tenet-106B-A12B-GLM4.5-Unslop-v3) · [Tenet-125B-A6B-Qwen3.8-Unslop-v3](https://huggingface.co/mr-andrey-isachenko/Tenet-125B-A6B-Qwen3.8-Unslop-v3) | `BF16` / `FP8` | 6B–12B active | Frontier-scale open-weight MoEs |
+
+---
+
+## Collections & Tooling
+
+- **[Tenet v3 Collection](https://huggingface.co/collections/mr-andrey-isachenko/tenet-v3-strata-and-tier-aware-moe-lancet-h21-h22-6b095c687e525659415bd6f1)** — Strata & Tier-Aware MoE Lancet (`H21`/`H22`) + MTP-ready MoE checkpoints & GGUFs
+- **[Tenet v2 Collection](https://huggingface.co/collections/mr-andrey-isachenko/tenet-v2-thinking-safe-tri-anchor-unslop-and-domain-cka-gguf-6b00aec98d01429c224654d4)** — Thinking-Safe Tri-Anchor Unslop & Domain CKA-GGUF (`Qwen3`, `Mistral-Small-3.1`, `Gemma-4`)
+- **[Tenet v1 Collection](https://huggingface.co/collections/mr-andrey-isachenko/tenet-v1-bi-projected-unslop-and-fp8-safe-llm-family-6afed2048ba13a74fb7e0fac)** — Bi-Projected Unslop & FP8-Safe LLM Family
+- **[FP8 & Abliteration Inspector Space](https://huggingface.co/spaces/mr-andrey-isachenko/fp8-abliteration-inspector)** — Interactive layer-wise refusal projection, crest factor & surgical telemetry
+- **[GitHub: mrAndreyIsachenko/tenet-lab](https://github.com/mrAndreyIsachenko/tenet-lab)** — Surgery engine, OpenEvals harness & CKA-GGUF recipes
+"""
+
+
+def _load_env_token() -> str:
+    env_path = Path(".env")
+    if env_path.exists():
+        for line in env_path.read_text(encoding="utf-8").splitlines():
+            if "=" in line and not line.strip().startswith("#"):
+                k, v = line.strip().split("=", 1)
+                os.environ.setdefault(k, v.strip("\"'"))
+    return os.environ["HF_TOKEN"]
+
+
+def main() -> None:
+    api = HfApi(token=_load_env_token())
+    api.create_repo(
+        repo_id=SPACE_ID,
+        repo_type="space",
+        space_sdk="static",
+        exist_ok=True,
+    )
+    api.upload_file(
+        path_or_fileobj=PROFILE_README.encode("utf-8"),
+        path_in_repo="README.md",
+        repo_id=SPACE_ID,
+        repo_type="space",
+        commit_message="Create Tenet Lab profile showcase README",
+    )
+    print(f"Profile Space updated: https://huggingface.co/spaces/{SPACE_ID}")
+
+
+if __name__ == "__main__":
+    main()
