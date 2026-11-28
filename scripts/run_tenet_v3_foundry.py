@@ -1412,6 +1412,7 @@ def _upload_to_hf(
     card_path: str | None,
     strata_path: Path,
     hf_namespace: str = "mr-andrey-isachenko",
+    private: bool = True,
 ) -> dict[str, Any]:
     """Copy release artifacts into the materialized dir and push to HF."""
     from huggingface_hub import HfApi
@@ -1427,9 +1428,9 @@ def _upload_to_hf(
 
     repo_id = f"{hf_namespace}/{model_id}"
     api = HfApi()
-    api.create_repo(repo_id=repo_id, repo_type="model", exist_ok=True)
+    api.create_repo(repo_id=repo_id, repo_type="model", private=private, exist_ok=True)
     api.upload_folder(folder_path=str(materialized_dir), repo_id=repo_id, repo_type="model")
-    return {"repo_id": repo_id, "uploaded": True}
+    return {"repo_id": repo_id, "uploaded": True, "private": private}
 
 
 def _cleanup_local_cache(
@@ -1708,6 +1709,22 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--upload-hf", action="store_true")
     parser.add_argument("--hf-namespace", default="mr-andrey-isachenko")
+    parser.add_argument(
+        "--private",
+        dest="private",
+        action="store_true",
+        default=True,
+        help=(
+            "Create new HF model repo as private for staging before atomic wave publish "
+            "(default: True)"
+        ),
+    )
+    parser.add_argument(
+        "--public",
+        dest="private",
+        action="store_false",
+        help="Create new HF model repo as public immediately",
+    )
     parser.add_argument("--cleanup-cache", action="store_true")
     parser.add_argument(
         "--force-upload-on-gate-fail",
@@ -1971,6 +1988,7 @@ def main(argv: list[str] | None = None) -> int:
                     card_path=card_path,
                     strata_path=strata_path,
                     hf_namespace=args.hf_namespace,
+                    private=bool(getattr(args, "private", True)),
                 )
             if args.cleanup_cache and not upload_blocked:
                 cleanup_result = _cleanup_local_cache(
