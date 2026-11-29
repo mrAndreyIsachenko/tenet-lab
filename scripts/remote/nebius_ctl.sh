@@ -32,6 +32,13 @@ Subcommands:
                      NVMe scratch disk; persistent disks are always preserved.
   telemetry-snapshot [--run-id <id>] [--output <path>]
                      Write an infrastructure telemetry passport JSON
+  wait-and-stop [--max-wait-sec <s>] [--local-dir <dir>] [--workdir <dir>]
+                [--paths <p>] [--max-preempt-recoveries <n>]
+                [--stop-on-error <0|1>] [--kill-on-timeout <0|1>]
+                [--relaunch-cmd <cmd>]
+                     Wrap `harness pod wait` with the 0/1/124/125 exit-code
+                     contract, write results/.pod_stop_reason.json, and
+                     auto-recover from Spot preemption
 
 Environment:
   NEBIUS_INSTANCE_ID   Nebius Compute instance id (required for preflight/start/stop)
@@ -68,6 +75,32 @@ run_ssh() {
   else
     ssh -o BatchMode=yes -o ConnectTimeout=10 "$SSH_HOST" "$*"
   fi
+}
+
+RUNTIME_ENV_FILE="${NEBIUS_RUNTIME_ENV_FILE:-/mnt/nvme/tenet-lab/.env.runtime}"
+
+sync_remote_runtime_env() {
+  # Best-effort atomic write of NEBIUS_INSTANCE_ID / NEBIUS_PROJECT_ID onto the
+  # VM so idle_watchdog.sh and other leases never act on a stale instance id
+  # after a reconfigure replaced the VM shell.
+  local project_id="${NEBIUS_PROJECT_ID:-}"
+  if [[ "$DRY_RUN" == "1" ]]; then
+    log "DRY-RUN runtime-env: write $RUNTIME_ENV_FILE on '$SSH_HOST' (instance=${INSTANCE_ID:-<unset>} project=${project_id:-<unset>})"
+    return 0
+  fi
+  if [[ -z "$SSH_HOST" ]]; then
+    log "runtime-env: NEBIUS_SSH_HOST not set; skipping $RUNTIME_ENV_FILE sync"
+    return 0
+  fi
+  if ! ssh -o BatchMode=yes -o ConnectTimeout=5 "$SSH_HOST" true >/dev/null 2>&1; then
+    log "runtime-env: ssh '$SSH_HOST' unreachable; skipping $RUNTIME_ENV_FILE sync"
+    return 0
+  fi
+  printf 'NEBIUS_INSTANCE_ID=%s\nNEBIUS_PROJECT_ID=%s\n' "$INSTANCE_ID" "$project_id" \
+    | ssh -o BatchMode=yes -o ConnectTimeout=10 "$SSH_HOST" \
+      "umask 077; mkdir -p \"\$(dirname '$RUNTIME_ENV_FILE')\" && cat > '$RUNTIME_ENV_FILE.tmp' && mv '$RUNTIME_ENV_FILE.tmp' '$RUNTIME_ENV_FILE'" \
+      || { log "runtime-env: failed to write $RUNTIME_ENV_FILE (best-effort)"; return 0; }
+  log "runtime-env: synced $RUNTIME_ENV_FILE on '$SSH_HOST'"
 }
 
 SA_CREDENTIALS_FILE="${NEBIUS_SA_CREDENTIALS_FILE:-$HOME/.nebius/tenet-sa-credentials.json}"
@@ -216,6 +249,10 @@ cmd_preflight() {
   export UV_NO_SYNC=1
   export SKIP_UV_SYNC=1
 
+  # 8. Sync runtime env onto the VM so watchdogs/leases never reference a
+  #    stale instance id after a reconfigure.
+  sync_remote_runtime_env
+
   log "preflight: OK"
 }
 
@@ -330,6 +367,9 @@ cmd_reconfigure() {
   ensure_nebius_auth
   if [[ "$DRY_RUN" == "1" ]]; then
     log "DRY-RUN reconfigure: instance=$INSTANCE_ID platform=$platform preset=$target_preset preemptible=$want_preempt nvme_gib=${aligned_gib:-unchanged} stopped=$want_stopped"
+    if [[ "$want_stopped" == "false" ]]; then
+      sync_remote_runtime_env
+    fi
     return 0
   fi
 
@@ -394,6 +434,10 @@ payload = {
 if want_preempt == "1":
     payload["spec"]["preemptible"] = {"on_preemption": "STOP"}
     payload["spec"]["follows_spot_price"] = {}
+elif sa_id:
+    # Spot instances reject/null an attached service account; only preserve it
+    # for on-demand shells.
+    payload["spec"]["service_account_id"] = sa_id
 print(json.dumps(payload))
 ' "$inst_json" "$preset_name" "$platform" "$target_preset" "$want_preempt" "$want_stopped" \
   "$boot_disk_id" "$nvme_disk_id" "$nvme_dev_id" "$subnet_id" "$alloc_id" "$sa_id" "$parent_id")"
@@ -473,6 +517,10 @@ PYEOF
       log "reconfigure: starting instance $INSTANCE_ID"
       nebius ${NEBIUS_PROFILE_ARGS[@]+"${NEBIUS_PROFILE_ARGS[@]}"} compute instance start --id "$INSTANCE_ID"
     fi
+  fi
+  if [[ "$want_stopped" == "false" ]]; then
+    # Refresh the VM-side runtime env so watchdogs use the new instance id.
+    sync_remote_runtime_env
   fi
   log "reconfigure: OK"
 }
@@ -585,6 +633,221 @@ PYEOF
   log "telemetry-snapshot: wrote $output"
 }
 
+stop_reason_file() {
+  echo "${POD_LOCAL_DIR_ABS%/}/results/.pod_stop_reason.json"
+}
+
+pod_stop_reason_actor() {
+  local f sf
+  f="$(stop_reason_file)"
+  sf="${POD_LOCAL_DIR_ABS%/}/results/.pod_status.json"
+  [[ -f "$f" ]] || return 0
+  python3 - "$f" "$sf" <<'PYEOF' 2>/dev/null || true
+import json, os, sys
+from datetime import datetime
+
+def ts(val):
+    if not val:
+        return 0.0
+    try:
+        return datetime.fromisoformat(str(val).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0.0
+
+try:
+    reason = json.load(open(sys.argv[1]))
+except Exception:
+    print("")
+    raise SystemExit(0)
+
+if os.path.isfile(sys.argv[2]):
+    try:
+        status = json.load(open(sys.argv[2]))
+        started = ts(status.get("started_at"))
+        stopped = ts(reason.get("timestamp_utc"))
+        if started > 0 and stopped > 0 and stopped < started:
+            print("")
+            raise SystemExit(0)
+    except Exception:
+        pass
+print(reason.get("actor") or "")
+PYEOF
+}
+
+write_pod_stop_reason() {
+  # write_pod_stop_reason <reason> <actor> <recoveries>
+  local reason="$1" actor="${2:-mac_wait_and_stop}" recoveries="${3:-0}"
+  local out
+  out="$(stop_reason_file)"
+  mkdir -p "$(dirname "$out")"
+  python3 - "$out" "$actor" "$reason" "$INSTANCE_ID" "$recoveries" <<'PYEOF'
+import json, sys
+from datetime import datetime, timezone
+
+out, actor, reason, instance_id, recoveries = sys.argv[1:6]
+payload = {
+    "actor": actor,
+    "reason": reason,
+    "instance_id": instance_id,
+    "preempt_recoveries": int(recoveries or 0),
+    "timestamp_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+}
+with open(out, "w") as fh:
+    json.dump(payload, fh, indent=2)
+    fh.write("\n")
+PYEOF
+  log "wait-and-stop: wrote $out (actor=$actor reason=$reason)"
+}
+
+wait_and_stop_syncs() {
+  local harness_cmd="$1" workdir="$2" paths="$3"
+  if [[ "$DRY_RUN" == "1" ]]; then
+    log "DRY-RUN wait-and-stop: $harness_cmd pod sync --host '$SSH_HOST' --remote-dir '$workdir' --local-dir '${POD_LOCAL_DIR_ABS}' --paths '$paths' --stop"
+    log "DRY-RUN wait-and-stop: s3-sync-down to '${POD_LOCAL_DIR_ABS%/}/results'"
+    return 0
+  fi
+  $harness_cmd pod sync --host "$SSH_HOST" --remote-dir "$workdir" \
+    --local-dir "$POD_LOCAL_DIR_ABS" --paths "$paths" --stop || true
+  LOCAL_RESULTS_DIR="${POD_LOCAL_DIR_ABS%/}/results"
+  s3_sync down || true
+}
+
+wait_for_ssh_ready() {
+  local attempts="${1:-60}"
+  local i
+  [[ -n "$SSH_HOST" ]] || return 0
+  for ((i = 0; i < attempts; i++)); do
+    if ssh -o BatchMode=yes -o ConnectTimeout=5 "$SSH_HOST" true >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep "${POD_SSH_POLL_SEC:-5}"
+  done
+  return 1
+}
+
+cmd_wait_and_stop() {
+  # Wraps `harness pod wait` with the exit-code contract from
+  # docs/specs/nebius-pod-lifecycle-v2.md §2.4 (0/1/124/125) and bounded Spot
+  # preemption auto-recovery.
+  local max_wait_sec="${POD_MAX_WAIT_SEC:-14400}"
+  local local_dir="${POD_LOCAL_DIR:-$(pwd)}"
+  local workdir="${POD_WORKDIR:-/mnt/nvme/tenet-lab}"
+  local paths="${POD_PATHS:-results}"
+  local max_recoveries="${POD_MAX_PREEMPT_RECOVERIES:-3}"
+  local stop_on_error="${POD_STOP_ON_ERROR:-1}"
+  local kill_on_timeout="${POD_KILL_ON_TIMEOUT:-0}"
+  local relaunch_cmd="${POD_RELAUNCH_CMD:-}"
+  local session="${POD_SESSION:-sml_pod}"
+  local max_idle_gpu_sec="${POD_MAX_IDLE_GPU_SEC:-0}"
+  local harness_cmd="${HARNESS:-harness}"
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --max-wait-sec) max_wait_sec="$2"; shift 2 ;;
+      --max-idle-gpu-sec) max_idle_gpu_sec="$2"; shift 2 ;;
+      --local-dir) local_dir="$2"; shift 2 ;;
+      --workdir) workdir="$2"; shift 2 ;;
+      --paths) paths="$2"; shift 2 ;;
+      --max-preempt-recoveries) max_recoveries="$2"; shift 2 ;;
+      --stop-on-error) stop_on_error="$2"; shift 2 ;;
+      --kill-on-timeout) kill_on_timeout="$2"; shift 2 ;;
+      --relaunch-cmd) relaunch_cmd="$2"; shift 2 ;;
+      *) fail "unknown wait-and-stop option: $1" ;;
+    esac
+  done
+
+  POD_LOCAL_DIR_ABS="$local_dir"
+  local recoveries=0 rc=0 prior_actor=""
+
+  while :; do
+    log "wait-and-stop: waiting for pod (max_wait_sec=$max_wait_sec local_dir=$local_dir)"
+    rc=0
+    if [[ "$DRY_RUN" == "1" ]]; then
+      log "DRY-RUN wait-and-stop: $harness_cmd pod wait --host '$SSH_HOST' --workdir '$workdir' --max-wait-sec '$max_wait_sec' --local-dir '$local_dir'"
+    else
+      local extra_wait_args=()
+      if [[ "${max_idle_gpu_sec:-0}" -gt 0 ]] 2>/dev/null; then
+        extra_wait_args+=(--max-idle-gpu-sec "$max_idle_gpu_sec" --session "$session")
+      fi
+      $harness_cmd pod wait --host "$SSH_HOST" --workdir "$workdir" \
+        --max-wait-sec "$max_wait_sec" --local-dir "$local_dir" "${extra_wait_args[@]}" || rc=$?
+    fi
+
+    case "$rc" in
+      0)
+        log "wait-and-stop: pod reported DONE (rc=0)"
+        wait_and_stop_syncs "$harness_cmd" "$workdir" "$paths"
+        write_pod_stop_reason "status_done" "mac_wait_and_stop" "$recoveries"
+        cmd_stop
+        exit 0
+        ;;
+      1)
+        log "wait-and-stop: pod reported ERROR (rc=1)"
+        wait_and_stop_syncs "$harness_cmd" "$workdir" "$paths"
+        if [[ "$stop_on_error" == "1" ]]; then
+          write_pod_stop_reason "status_error" "mac_wait_and_stop" "$recoveries"
+          cmd_stop
+        else
+          log "wait-and-stop: POD_STOP_ON_ERROR=0 -> leaving VM warm (LEASE_GRACE)"
+        fi
+        exit 1
+        ;;
+      124)
+        log "wait-and-stop: WAIT_TIMEOUT (rc=124)"
+        if [[ "$kill_on_timeout" == "1" ]]; then
+          wait_and_stop_syncs "$harness_cmd" "$workdir" "$paths"
+          write_pod_stop_reason "wait_timeout" "mac_wait_and_stop" "$recoveries"
+          cmd_stop
+        else
+          log "wait-and-stop: VM left running (set POD_KILL_ON_TIMEOUT=1 to stop it)"
+        fi
+        exit 124
+        ;;
+      125)
+        log "wait-and-stop: HOST_STOPPED (rc=125)"
+        if [[ "$DRY_RUN" != "1" ]]; then
+          LOCAL_RESULTS_DIR="${POD_LOCAL_DIR_ABS%/}/results"
+          s3_sync down || true
+        fi
+        prior_actor="$(pod_stop_reason_actor)"
+        if [[ "$prior_actor" == "idle_watchdog" ]]; then
+          log "wait-and-stop: stop reason is idle_watchdog; not recovering"
+          exit 125
+        fi
+        if [[ -z "$relaunch_cmd" ]]; then
+          log "wait-and-stop: no POD_RELAUNCH_CMD; logging Spot preemption and exiting"
+          write_pod_stop_reason "spot_preempted" "mac_wait_and_stop" "$recoveries"
+          exit 125
+        fi
+        if (( recoveries >= max_recoveries )); then
+          log "wait-and-stop: preemption recoveries exhausted ($recoveries/$max_recoveries)"
+          write_pod_stop_reason "spot_preempted" "mac_wait_and_stop" "$recoveries"
+          exit 125
+        fi
+        recoveries=$((recoveries + 1))
+        log "wait-and-stop: Spot preemption recovery $recoveries/$max_recoveries"
+        cmd_start
+        if ! wait_for_ssh_ready 60; then
+          log "wait-and-stop: VM did not become SSH-reachable after restart"
+          write_pod_stop_reason "spot_preempted" "mac_wait_and_stop" "$recoveries"
+          exit 125
+        fi
+        sync_remote_runtime_env
+        if [[ "$DRY_RUN" == "1" ]]; then
+          log "DRY-RUN wait-and-stop: $harness_cmd pod launch --host '$SSH_HOST' --workdir '$workdir' --session '$session' -- bash -lc '$relaunch_cmd'"
+        else
+          $harness_cmd pod launch --host "$SSH_HOST" --workdir "$workdir" \
+            --session "$session" -- bash -lc "$relaunch_cmd"
+        fi
+        ;;
+      *)
+        log "wait-and-stop: unexpected pod wait rc=$rc; propagating"
+        exit "$rc"
+        ;;
+    esac
+  done
+}
+
 case "$SUBCOMMAND" in
   preflight)          cmd_preflight ;;
   start)              cmd_start ;;
@@ -594,5 +857,6 @@ case "$SUBCOMMAND" in
   s3-sync-down)       s3_sync down ;;
   reconfigure)        cmd_reconfigure "$@" ;;
   telemetry-snapshot) cmd_telemetry_snapshot "$@" ;;
+  wait-and-stop)      cmd_wait_and_stop "$@" ;;
   *)                  fail "unknown subcommand: $SUBCOMMAND (use --help)" ;;
 esac

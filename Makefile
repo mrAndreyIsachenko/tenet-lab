@@ -8,9 +8,14 @@ POD_LOCAL_DIR ?= $(CURDIR)
 POD_PATHS ?= results
 POD_MIN_VRAM_MIB ?= 6144
 POD_MAX_WAIT_SEC ?= 14400
+POD_MAX_IDLE_GPU_SEC ?= 1800
 POD_LINES ?= 60
 POD_CMD ?=
 POD_ON_CHECKPOINT ?=
+POD_STOP_ON_ERROR ?= 1
+POD_MAX_PREEMPT_RECOVERIES ?= 3
+POD_KILL_ON_TIMEOUT ?= 0
+POD_RELAUNCH_CMD ?=
 
 help:
 	@echo "Small Model Lab — Available Commands:"
@@ -125,7 +130,7 @@ pod-launch:
 
 pod-wait:
 	@test -n "$(POD_HOST)" || { echo "POD_HOST is required (make pod-wait POD_HOST=<host>)"; exit 1; }
-	$(HARNESS) pod wait --host "$(POD_HOST)" --workdir "$(POD_WORKDIR)" --max-wait-sec "$(POD_MAX_WAIT_SEC)" --local-dir "$(POD_LOCAL_DIR)"
+	$(HARNESS) pod wait --host "$(POD_HOST)" --workdir "$(POD_WORKDIR)" --max-wait-sec "$(POD_MAX_WAIT_SEC)" --max-idle-gpu-sec "$(POD_MAX_IDLE_GPU_SEC)" --session "$(POD_SESSION)" --local-dir "$(POD_LOCAL_DIR)"
 
 pod-logs:
 	@test -n "$(POD_HOST)" || { echo "POD_HOST is required (make pod-logs POD_HOST=<host>)"; exit 1; }
@@ -162,12 +167,20 @@ nebius-wait-and-stop:
 	@bash -c 'set -a; [ -f .env.nebius ] && source .env.nebius; set +a; \
 	HOST="$${POD_HOST:-$${NEBIUS_SSH_HOST}}"; \
 	WORKDIR="$${POD_WORKDIR:-/mnt/nvme/tenet-lab}"; \
-	$(HARNESS) pod wait --host "$$HOST" --workdir "$$WORKDIR" --max-wait-sec "$(POD_MAX_WAIT_SEC)" --local-dir "$(POD_LOCAL_DIR)"; \
-	WAIT_RC=$$?; \
-	$(HARNESS) pod sync --host "$$HOST" --remote-dir "$$WORKDIR" --local-dir "$(POD_LOCAL_DIR)" --paths "$(POD_PATHS)" --stop || true; \
-	NEBIUS_LOCAL_RESULTS_DIR="$(POD_LOCAL_DIR)/results" bash scripts/remote/nebius_ctl.sh s3-sync-down || true; \
-	bash scripts/remote/nebius_ctl.sh stop || true; \
-	exit $$WAIT_RC'
+	POD_MAX_WAIT_SEC="$(POD_MAX_WAIT_SEC)" \
+	POD_MAX_IDLE_GPU_SEC="$(POD_MAX_IDLE_GPU_SEC)" \
+	POD_LOCAL_DIR="$(POD_LOCAL_DIR)" \
+	POD_WORKDIR="$$WORKDIR" \
+	POD_PATHS="$(POD_PATHS)" \
+	POD_STOP_ON_ERROR="$(POD_STOP_ON_ERROR)" \
+	POD_MAX_PREEMPT_RECOVERIES="$(POD_MAX_PREEMPT_RECOVERIES)" \
+	POD_KILL_ON_TIMEOUT="$(POD_KILL_ON_TIMEOUT)" \
+	POD_RELAUNCH_CMD="$(POD_RELAUNCH_CMD)" \
+	POD_SESSION="$(POD_SESSION)" \
+	HARNESS="$(HARNESS)" \
+	NEBIUS_SSH_HOST="$$HOST" \
+	NEBIUS_LOCAL_RESULTS_DIR="$(POD_LOCAL_DIR)/results" \
+	bash scripts/remote/nebius_ctl.sh wait-and-stop'
 
 nebius-preflight:
 	@bash -c 'set -a; [ -f .env.nebius ] && source .env.nebius; set +a; bash scripts/remote/nebius_ctl.sh preflight'
