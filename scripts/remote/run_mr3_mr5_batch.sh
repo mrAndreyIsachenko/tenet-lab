@@ -52,6 +52,30 @@ for MODEL_ID in \
   "Tenet-3B-Qwen2.5-Unslop-v1" \
   "Tenet-12B-Nemo-Unslop-v1" \
   "Tenet-32B-Qwen2.5-Unslop-v1"; do
+  GGUF_DONE=$(uv run --no-sync python - "${MODEL_ID}" <<'PY' | tail -n 1
+import os, sys
+from huggingface_hub import HfApi
+from scripts.hub.build_gguf_ladder import resolve_gguf_repo_spec
+
+spec = resolve_gguf_repo_spec(sys.argv[1])
+api = HfApi(token=os.environ.get("HF_TOKEN"))
+try:
+    info = api.model_info(spec["gguf_repo_id"])
+    files = [s.rfilename for s in info.siblings]
+    ggufs = [f for f in files if f.endswith(".gguf")]
+    if not info.private and "README.md" in files and len(ggufs) >= 5:
+        print("yes")
+    else:
+        print("no")
+except Exception:
+    print("no")
+PY
+)
+  if [ "${GGUF_DONE}" = "yes" ]; then
+    log "Stage 1 (v1 GGUF): ${MODEL_ID} already published on HF; skipping"
+    continue
+  fi
+
   log "Stage 1 (v1 GGUF): processing ${MODEL_ID}"
   uv run --no-sync python scripts/hub/build_gguf_ladder.py \
     --model-id "${MODEL_ID}" \
@@ -77,7 +101,8 @@ ggufs = [f for f in files if f.endswith(".gguf")]
 if "README.md" not in files or len(ggufs) < 5:
     raise RuntimeError(f"{repo_id} incomplete before public flip: files={files}")
 if info.private:
-    api.update_repo_visibility(repo_id=repo_id, repo_type="model", private=False)
+    fn = getattr(api, "update_repo_settings", None) or getattr(api, "update_repo_visibility")
+    fn(repo_id=repo_id, repo_type="model", private=False)
 out = Path("results/tenet_releases") / model_id / "gguf_release.json"
 out.parent.mkdir(parents=True, exist_ok=True)
 out.write_text(json.dumps({"model_id": model_id, "gguf_repo_id": repo_id, "gguf_files": ggufs, "public": True}, indent=2))
@@ -143,7 +168,8 @@ st = [f for f in files if f.endswith(".safetensors")]
 if "README.md" not in files or "config.json" not in files or len(st) < 1:
     raise RuntimeError(f"{repo_id} incomplete before public flip: files={files}")
 if info.private:
-    api.update_repo_visibility(repo_id=repo_id, repo_type="model", private=False)
+    fn = getattr(api, "update_repo_settings", None) or getattr(api, "update_repo_visibility")
+    fn(repo_id=repo_id, repo_type="model", private=False)
 out = Path("results/tenet_releases") / model_id / "mlx_release.json"
 out.parent.mkdir(parents=True, exist_ok=True)
 out.write_text(json.dumps({"model_id": model_id, "mlx_repo_id": repo_id, "shards": st, "public": True}, indent=2))
