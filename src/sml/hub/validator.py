@@ -776,6 +776,7 @@ def verify_gguf_repo_metadata(
     readme_text: str,
     *,
     expected_parent_repo: str | None = None,
+    expected_base_model: str | None = None,
     existing_files: list[str] | None = None,
     expected_quants: tuple[str, ...] = GGUF_LADDER_QUANTS,
 ) -> dict[str, Any]:
@@ -831,9 +832,15 @@ def verify_gguf_repo_metadata(
     if not checks["quantized_by_present"]:
         errors.append("readme: frontmatter quantized_by must be a non-empty string")
     if expected_parent_repo is not None:
-        checks["expected_parent_match"] = (isinstance(bm, str) and bm == expected_parent_repo) or (
+        direct_parent_match = (isinstance(bm, str) and bm == expected_parent_repo) or (
             isinstance(bm, list) and expected_parent_repo in bm
         )
+        upstream_with_body_match = (
+            isinstance(bm, str)
+            and (expected_base_model is None or bm == expected_base_model)
+            and expected_parent_repo in readme_text
+        )
+        checks["expected_parent_match"] = direct_parent_match or upstream_with_body_match
         if not checks["expected_parent_match"]:
             errors.append(
                 f"readme: frontmatter base_model {bm!r} does not "

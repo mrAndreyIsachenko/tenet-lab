@@ -42,9 +42,7 @@ language:
 """
 
 GGUF_README = """---
-base_model:
-  - Qwen/Qwen3-8B
-  - mr-andrey-isachenko/Tenet-8B-Qwen3-Unslop-v2
+base_model: Qwen/Qwen3-8B
 base_model_relation: quantized
 quantized_by: mr-andrey-isachenko
 library_name: gguf
@@ -54,6 +52,8 @@ language:
 ---
 
 # Tenet-8B GGUF
+
+Official llama.cpp GGUF quantizations of mr-andrey-isachenko/Tenet-8B-Qwen3-Unslop-v2.
 
 Quant ladder: Q4_K_M, Q8_0.
 """
@@ -297,7 +297,7 @@ def test_validate_bad_gguf_parent_blocks() -> None:
     api = _make_api()
     bad = dict(READMES)
     bad["mr-andrey-isachenko/Tenet-Qwen3-8B-Abliterated-Unslop-v2-GGUF"] = GGUF_README.replace(
-        "mr-andrey-isachenko/Tenet-8B-Qwen3-Unslop-v2", "someone-else/Other-Model"
+        "Qwen/Qwen3-8B", "someone-else/Other-Model"
     )
     result = validate_staged_wave(
         api, ["Tenet-8B-Qwen3-Unslop-v2"], download_readme_fn=_readme_fn(bad)
@@ -440,3 +440,36 @@ def test_patch_base_readme_injects_relation_on_v3() -> None:
     lines = patched.splitlines()
     idx = next(i for i, ln in enumerate(lines) if ln.startswith("base_model:"))
     assert lines[idx + 1].startswith("base_model_relation:")
+
+
+def test_patch_base_readme_replaces_why_tenet_dashes_with_foundry_metrics() -> None:
+    raw = (
+        "---\n"
+        "base_model: thinkingmachines/Inkling-2-Mini\n"
+        "language:\n  - en\n"
+        "---\n\n"
+        "# Tenet-26B-A3B-Inkling2-Unslop-v3\n\n"
+        "## Why Tenet instead of Naive Abliteration?\n\n"
+        "| Metric | Base | Naive Abliteration | Tenet (BF16) | Tenet (FP8 E4M3) |\n"
+        "| --- | --- | --- | --- | --- |\n"
+        "| KL Collateral Drift | — | — | — | — |\n\n"
+        "## Quickstart\n"
+    )
+    patched = _patch_base_readme(
+        "Tenet-26B-A3B-Inkling2-Unslop-v3",
+        raw,
+        None,
+        foundry_metrics={
+            "h21": {
+                "max_row_crest_factor": 11.2,
+                "router_weight_drift": 0.0,
+                "untouched_expert_ratio": 0.9,
+            },
+            "h22": {"loop_controller_drift": 0.0},
+        },
+    )
+    assert "| KL Collateral Drift | — | — | — | — |" not in patched
+    assert "| Max Row Crest-Factor (< 25.0) |" in patched
+    assert "| Loop Controller Drift |" in patched
+    assert "Official GGUF quants available" in patched
+    assert "Note on third-party automated quants" in patched

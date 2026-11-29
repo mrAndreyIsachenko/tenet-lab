@@ -81,6 +81,7 @@ def validate_staged_wave(
         except Exception as exc:  # noqa: BLE001
             errors.append(f"{base_repo_id}: README.md download failed ({exc})")
             continue
+        upstream_base_model: str | None = None
         if not base_readme.lstrip().startswith("---\n"):
             errors.append(f"{base_repo_id}: README.md has no YAML frontmatter")
         else:
@@ -96,6 +97,9 @@ def validate_staged_wave(
                 errors.append(f"{base_repo_id}: README.md frontmatter is invalid YAML")
             elif not (isinstance(fm.get("base_model"), (str, list)) and fm.get("base_model")):
                 errors.append(f"{base_repo_id}: README.md frontmatter base_model is empty")
+            else:
+                raw_bm = fm["base_model"]
+                upstream_base_model = raw_bm[0] if isinstance(raw_bm, list) else str(raw_bm)
         if "| MATH-500 | 0.00 |" in base_readme:
             errors.append(f"{base_repo_id}: README.md still contains stale MATH-500 0.00 row")
 
@@ -116,7 +120,11 @@ def validate_staged_wave(
             except Exception as exc:  # noqa: BLE001
                 errors.append(f"{gguf_repo_id}: README.md download failed ({exc})")
                 continue
-            report = verify_gguf_repo_metadata(gguf_readme, expected_parent_repo=base_repo_id)
+            report = verify_gguf_repo_metadata(
+                gguf_readme,
+                expected_parent_repo=base_repo_id,
+                expected_base_model=upstream_base_model,
+            )
             if not report["ready"]:
                 errors.append(f"{gguf_repo_id}: GGUF metadata invalid: {report['errors']}")
             if "| MATH-500 | 0.00 |" in gguf_readme:
