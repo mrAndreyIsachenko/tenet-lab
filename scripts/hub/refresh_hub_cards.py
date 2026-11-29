@@ -26,6 +26,7 @@ from huggingface_hub.errors import EntryNotFoundError, HfHubHTTPError
 
 from sml.hub.model_card import (
     _external_benchmarks_section,
+    _gguf_callout_section,
     _is_mtp_model,
     generate_tenet_gguf_model_card,
     render_model_index_yaml,
@@ -70,6 +71,18 @@ GGUF_REPOS: dict[str, tuple[str, str]] = {
     "Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-GGUF": (
         "Tenet-35B-A3B-Qwen3.6-Unslop-v3",
         "Qwen/Qwen3.6-35B-A3B",
+    ),
+    "Tenet-Inkling-2-Mini-26B-A3B-Abliterated-Unslop-v3-GGUF": (
+        "Tenet-26B-A3B-Inkling2-Unslop-v3",
+        "thinkingmachines/Inkling-2-Mini",
+    ),
+    "Tenet-GLM-4.5-Air-106B-A12B-Abliterated-Unslop-v3-GGUF": (
+        "Tenet-106B-A12B-GLM4.5-Unslop-v3",
+        "zai-org/GLM-4.5-Air",
+    ),
+    "Tenet-Qwen3.8-Flash-Next-125B-A6B-Abliterated-Unslop-v3-GGUF": (
+        "Tenet-125B-A6B-Qwen3.8-Unslop-v3",
+        "Qwen/Qwen3.8-Flash-Next",
     ),
 }
 
@@ -289,6 +302,12 @@ def _patch_base_readme(
                     f"{ext_sec}\n\n## Limitations",
                     1,
                 )
+
+    # 6.5. Inject Official GGUF banner on parent repo if missing
+    if "Official GGUF quants available" not in body:
+        banner = _gguf_callout_section(model_id, HF_NAMESPACE).strip()
+        if banner and "\n## " in body:
+            body = body.replace("\n## ", f"\n{banner}\n\n## ", 1)
 
     # Validate YAML frontmatter parses cleanly
     yaml.safe_load(fm_raw)

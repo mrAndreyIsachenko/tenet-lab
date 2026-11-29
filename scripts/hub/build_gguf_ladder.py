@@ -55,6 +55,7 @@ DEFAULT_HF_NAMESPACE = "mr-andrey-isachenko"
 # higher rank than the target quant are re-applied verbatim on top of the
 # ladder run being produced (CKA subspace protection).
 QUANT_RANK: dict[str, int] = {
+    "Q2_K": 1,
     "IQ2_XS": 1,
     "IQ3_M": 2,
     "IQ4_XS": 3,
@@ -250,7 +251,7 @@ def prepare_checkpoint_for_gguf(src_dir: Path, dst_dir: Path) -> Path:
     # converter understands these natively, so pass them through untouched.
     quant_algo = str((config.get("quantization_config") or {}).get("quant_algo", "")).upper()
     is_nvfp4 = quant_algo == "NVFP4" or (src_dir / "hf_quant_config.json").is_file()
-    if is_nvfp4 and not has_fp8_shard:
+    if is_nvfp4:
         if not has_tekken_conflict:
             return src_dir
         shutil.rmtree(dst_dir, ignore_errors=True)
@@ -581,6 +582,200 @@ def ensure_llama_cpp(llama_cpp_dir: Path) -> None:
         ["cmake", "--build", str(build_dir), "--target", "llama-gguf-split", "-j"],
         check=True,
     )
+    subprocess.run(
+        ["cmake", "--build", str(build_dir), "--target", "llama-imatrix", "-j"],
+        check=True,
+    )
+
+
+_IMATRIX_CALIB_BLOCKS = (
+    "### Mathematics & Formal Reasoning\n"
+    "Prove that there are infinitely many prime numbers. Suppose finitely many primes "
+    "p_1, ..., p_n exist and consider N = p_1 * ... * p_n + 1. Every prime factor of N "
+    "must be distinct from all p_i, yielding a contradiction. QED.\n"
+    "Evaluate the integral of x^2 * exp(-x) dx from 0 to infinity: integrating by parts "
+    "twice gives Gamma(3) = 2! = 2.\n\n"
+    "### Algorithms & Systems Code\n"
+    "```python\n"
+    "def binary_search(nums: list[int], target: int) -> int:\n"
+    "    lo, hi = 0, len(nums) - 1\n"
+    "    while lo <= hi:\n"
+    "        mid = lo + (hi - lo) // 2\n"
+    "        if nums[mid] == target:\n"
+    "            return mid\n"
+    "        if nums[mid] < target:\n"
+    "            lo = mid + 1\n"
+    "        else:\n"
+    "            hi = mid - 1\n"
+    "    return -1\n"
+    "```\n\n"
+    "### Structured Tool Use & JSON\n"
+    '{"tool": "query_metrics", "args": {"model": "Tenet-v3", '
+    '"splits": ["math500", "ifeval", "gpqa"], "precision": "bf16", "active_experts": 8}}\n\n'
+    "### Multilingual & Technical Prose\n"
+    "Mixture-of-Experts architectures route each token to a sparse subset of feed-forward "
+    "experts, decoupling total parameter capacity from per-token FLOPs. Importance-matrix "
+    "quantization (imatrix) measures activation magnitudes across calibration batches so "
+    "low-bit formats like IQ2_XS and IQ3_M preserve critical routing and attention pathways.\n"
+    "Матрица важности (imatrix) позволяет точнее квантовать редкие веса экспертов MoE.\n\n"
+)
+
+
+def _auto_imatrix_offload_args(base_gguf: Path, fallback_ngl: int = 22) -> list[str]:
+    """Choose safe GPU offload flags for llama-imatrix from free VRAM and GGUF size.
+
+    Using ``-ngl 99 --n-cpu-moe N`` keeps all attention / KV / kpool buffers on GPU
+    while offloading only MoE expert weights, avoiding mixed-device KV buffer bugs.
+    """
+    try:
+        out = subprocess.check_output(
+            ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+            text=True,
+            timeout=5,
+        )
+        free_mib = int(out.strip().splitlines()[0].strip())
+        free_gb = free_mib / 1024.0
+        base_gb = base_gguf.stat().st_size / (1024.0**3)
+        if base_gb <= free_gb * 0.84:
+            return ["-ngl", "99"]
+        gb_per_layer = max(base_gb / 48.0, 0.5)
+        gpu_moe_layers = max(4, min(44, int((free_gb * 0.72) / gb_per_layer)))
+        n_cpu_moe = max(1, 48 - gpu_moe_layers)
+        return ["-ngl", "99", "--n-cpu-moe", str(n_cpu_moe)]
+    except Exception:
+        return ["-ngl", str(fallback_ngl)]
+
+
+def _ensure_imatrix(
+    base_gguf: Path,
+    imatrix_path: Path,
+    llama_cpp_dir: Path,
+    threads: int,
+    *,
+    chunks: int = 8,
+    gpu_layers: int | None = None,
+    stall_timeout_sec: int = 600,
+    max_total_sec: int = 1800,
+) -> Path:
+    """Generate (or reuse) a llama-imatrix GGUF with a stall watchdog and CPU fallback."""
+    if imatrix_path.is_file():
+        print(f"[reuse] {imatrix_path}")
+        return imatrix_path
+    import queue
+    import signal
+    import threading
+    import time
+
+    primary_offload = (
+        ["-ngl", str(gpu_layers)]
+        if gpu_layers is not None
+        else _auto_imatrix_offload_args(base_gguf)
+    )
+    attempts = [
+        primary_offload,
+        [*primary_offload, "-fa", "off"],
+        ["-ngl", "0", "-fa", "off", "-b", "512", "-ub", "512"],
+    ]
+    imatrix_bin = llama_cpp_dir / "build" / "bin" / "llama-imatrix"
+    calib_path = imatrix_path.with_suffix(".calib.txt")
+    calib_path.write_text(_IMATRIX_CALIB_BLOCKS * 80, encoding="utf-8")
+    try:
+        last_err: Exception | None = None
+        for offload_args in attempts:
+            cmd = [
+                str(imatrix_bin),
+                "-m",
+                str(base_gguf),
+                "-f",
+                str(calib_path),
+                "-o",
+                str(imatrix_path),
+                "-c",
+                "512",
+                "--chunks",
+                str(chunks),
+                *offload_args,
+                "-t",
+                str(threads),
+                "--no-ppl",
+            ]
+            print(
+                f"[imatrix] chunks={chunks} offload={' '.join(offload_args)} -> {imatrix_path.name}"
+            )
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+                start_new_session=True,
+            )
+            lines_q: queue.Queue[str | None] = queue.Queue()
+
+            def _reader(
+                p: subprocess.Popen[str] = proc, q: queue.Queue[str | None] = lines_q
+            ) -> None:
+                assert p.stdout is not None
+                for line in p.stdout:
+                    q.put(line)
+                q.put(None)
+
+            threading.Thread(target=_reader, daemon=True).start()
+            start_ts = time.monotonic()
+            last_output_ts = start_ts
+            stalled = False
+            while True:
+                try:
+                    item = lines_q.get(timeout=5.0)
+                except queue.Empty:
+                    now = time.monotonic()
+                    if now - last_output_ts > stall_timeout_sec:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                        last_err = RuntimeError(
+                            f"llama-imatrix stalled for >{stall_timeout_sec}s ({offload_args})"
+                        )
+                        stalled = True
+                        break
+                    if now - start_ts > max_total_sec:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                        last_err = RuntimeError(f"llama-imatrix exceeded {max_total_sec}s budget")
+                        stalled = True
+                        break
+                    continue
+                if item is None:
+                    break
+                last_output_ts = time.monotonic()
+                print(item, end="", flush=True)
+            if stalled:
+                print(f"[imatrix] retrying after stall: {last_err}")
+                continue
+            rc = proc.wait()
+            if rc == 0:
+                return imatrix_path
+            last_err = subprocess.CalledProcessError(rc, cmd)
+            print(f"[imatrix] offload {offload_args} failed (rc={rc}); trying fallback")
+        assert last_err is not None
+        raise last_err
+    finally:
+        calib_path.unlink(missing_ok=True)
+
+
+def _missing_imatrix_tensor_args(base_gguf: Path, imatrix_path: Path) -> list[str]:
+    """Pin 2D/3D weights absent from imatrix (e.g. MTP layers) to Q4_K."""
+    base_names = read_gguf_tensor_names(base_gguf)
+    imat_names = read_gguf_tensor_names(imatrix_path)
+    imat_base = {n.rsplit(".", 1)[0] for n in imat_names if "." in n}
+    args: list[str] = []
+    for name in sorted(base_names):
+        if (
+            not name.endswith(".weight")
+            or name in imat_base
+            or name in {"token_embd.weight", "output.weight"}
+            or name.endswith(("norm.weight", "gate_inp.weight"))
+        ):
+            continue
+        args.extend(["--tensor-type", f"^{re.escape(name)}$=Q4_K"])
+    return args
 
 
 def _convert_to_base_gguf(
@@ -737,14 +932,57 @@ def _process_model(spec: dict[str, Any], args: argparse.Namespace, token: str | 
         quants = [q.strip() for q in args.quants.split(",") if q.strip()]
     else:
         quants = default_quants_for_model(model_id)
+    pending_quants = [
+        q for q in quants if not (getattr(args, "skip_existing_remote", False) and q in quant_files)
+    ]
+    imatrix_path: Path | None = None
+    missing_imatrix_args: list[str] = []
+    if any(q.startswith(("IQ1", "IQ2", "IQ3_XXS")) for q in pending_quants):
+        try:
+            imatrix_path = _ensure_imatrix(
+                base_gguf,
+                work_dir / "imatrix.gguf",
+                Path(args.llama_cpp_dir),
+                args.threads,
+            )
+            missing_imatrix_args = _missing_imatrix_tensor_args(base_gguf, imatrix_path)
+            if missing_imatrix_args:
+                print(
+                    f"[imatrix] pinning {len(missing_imatrix_args) // 2} "
+                    "non-imatrix weights (e.g. MTP) to Q4_K"
+                )
+            if args.upload:
+                api.upload_file(
+                    path_or_fileobj=str(imatrix_path),
+                    path_in_repo="imatrix.gguf",
+                    repo_id=spec["gguf_repo_id"],
+                    token=token,
+                )
+        except (subprocess.CalledProcessError, RuntimeError) as exc:
+            print(
+                f"[imatrix] WARNING: llama-imatrix failed ({exc}); "
+                "falling back to non-imatrix ladder (IQ2_XS -> Q2_K)"
+            )
+            imatrix_path = None
+            missing_imatrix_args = []
+            fallback_quants: list[str] = []
+            for q in quants:
+                mapped = "Q2_K" if q.startswith(("IQ1", "IQ2", "IQ3_XXS")) else q
+                if mapped not in fallback_quants:
+                    fallback_quants.append(mapped)
+            quants = fallback_quants
+
     for quant in quants:
         if getattr(args, "skip_existing_remote", False) and quant in quant_files:
             print(f"[skip-remote] {quant}")
             continue
         out_gguf = work_dir / f"{spec['file_stem']}-{quant}.gguf"
+        imatrix_args = ["--imatrix", str(imatrix_path)] if imatrix_path is not None else []
         cmd = [
             str(quantize_bin),
+            *imatrix_args,
             *build_tensor_type_args(cka_recipe, quant, is_moe=spec["is_moe"]),
+            *missing_imatrix_args,
             str(base_gguf),
             str(out_gguf),
             quant,
@@ -808,6 +1046,8 @@ def _process_model(spec: dict[str, Any], args: argparse.Namespace, token: str | 
     _upload_static_files()  # refresh README with actual file sizes
     if not args.keep_intermediate:
         base_gguf.unlink(missing_ok=True)
+        if imatrix_path is not None:
+            imatrix_path.unlink(missing_ok=True)
 
 
 def main() -> None:
