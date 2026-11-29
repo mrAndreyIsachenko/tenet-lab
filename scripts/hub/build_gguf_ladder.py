@@ -862,8 +862,11 @@ def _process_model(spec: dict[str, Any], args: argparse.Namespace, token: str | 
         return
 
     api = HfApi(token=token)
+    private = bool(getattr(args, "private", True))
     if args.upload:
-        create_repo(spec["gguf_repo_id"], repo_type="model", exist_ok=True, token=token)
+        create_repo(
+            spec["gguf_repo_id"], repo_type="model", private=private, exist_ok=True, token=token
+        )
 
     quant_files: dict[str, dict[str, Any]] = {}
     if getattr(args, "skip_existing_remote", False):
@@ -1067,6 +1070,21 @@ def main() -> None:
     parser.add_argument("--hf-namespace", default=DEFAULT_HF_NAMESPACE)
     parser.add_argument("--smoke-only", action="store_true")
     parser.add_argument("--upload", action="store_true")
+    parser.add_argument(
+        "--private",
+        dest="private",
+        action="store_true",
+        default=True,
+        help=(
+            "Create new GGUF repo as private for staging before atomic wave publish (default: True)"
+        ),
+    )
+    parser.add_argument(
+        "--public",
+        dest="private",
+        action="store_false",
+        help="Create new GGUF repo as public immediately",
+    )
     parser.add_argument("--keep-intermediate", action="store_true")
     parser.add_argument(
         "--ensure-llama-cpp",

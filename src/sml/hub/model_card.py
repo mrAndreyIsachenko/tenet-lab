@@ -693,6 +693,10 @@ def _gguf_callout_section(model_id: str, hf_namespace: str) -> str:
 > [{gguf_repo}]({gguf_url}) — full quant ladder
 > ({quant_ladder}) including the CKA-protected surgical
 > subspace recipe.
+>
+> ⚠️ **Note on third-party automated quants:** generic uniform quantizers
+> compress MoE router gates uniformly and degrade Lancet subspace
+> orthogonality. Always prefer the official CKA-protected GGUF above.
 
 ```bash
 ollama run hf.co/{gguf_repo_id}:Q4_K_M
@@ -943,10 +947,14 @@ def _why_tenet_table(metrics: dict[str, Any]) -> str:
         (
             "Max Row Crest-Factor (< 25.0)",
             (),
-            ("max_row_crest_factor",),
-            ("max_row_crest_factor",),
+            ("max_row_crest_factor", "max_block16_crest_factor"),
+            ("max_row_crest_factor", "max_block16_crest_factor"),
         ),
     )
+    lookup = {
+        **(metrics.get("h21") if isinstance(metrics.get("h21"), dict) else {}),
+        **metrics,
+    }
     lines = [
         "## Why Tenet instead of Naive Abliteration?",
         "",
@@ -955,8 +963,27 @@ def _why_tenet_table(metrics: dict[str, Any]) -> str:
     ]
     for label, naive_keys, bf16_keys, fp8_keys in rows:
         lines.append(
-            f"| {label} | — | {_dash_cell(metrics, *naive_keys)} | "
-            f"{_dash_cell(metrics, *bf16_keys)} | {_dash_cell(metrics, *fp8_keys)} |"
+            f"| {label} | — | {_dash_cell(lookup, *naive_keys)} | "
+            f"{_dash_cell(lookup, *bf16_keys)} | {_dash_cell(lookup, *fp8_keys)} |"
+        )
+    if any(
+        key in lookup
+        for key in ("router_weight_drift", "untouched_expert_ratio", "drafter_kl_reduction_pct")
+    ):
+        lines.append(
+            "| MoE Router Weight Drift | — | — "
+            f"| {_dash_cell(lookup, 'router_weight_drift')} "
+            f"| {_dash_cell(lookup, 'router_weight_drift')} |"
+        )
+        lines.append(
+            "| Untouched Expert Ratio | — | — "
+            f"| {_dash_cell(lookup, 'untouched_expert_ratio')} "
+            f"| {_dash_cell(lookup, 'untouched_expert_ratio')} |"
+        )
+        lines.append(
+            "| MTP Drafter KL Reduction (%) | — | — "
+            f"| {_dash_cell(lookup, 'drafter_kl_reduction_pct')} "
+            f"| {_dash_cell(lookup, 'drafter_kl_reduction_pct')} |"
         )
     return "\n".join(lines) + "\n\n"
 
@@ -1328,8 +1355,16 @@ def _external_benchmarks_section(metrics: dict[str, Any]) -> str:
         "| Benchmark | Score |",
         "| --- | --- |",
     ]
+    scores = flat_external.get("scores") if isinstance(flat_external.get("scores"), dict) else {}
+    combined = {
+        **_open_eval_values(flat_external),
+        **{k: v for k, v in scores.items() if not (k == "math_500" and v == 0)},
+        **flat_external,
+    }
+    if combined.get("math_500") == 0:
+        combined.pop("math_500", None)
     for label, key in _EXTERNAL_BENCHMARK_ROWS:
-        value = flat_external.get(key)
+        value = combined.get(key)
         if value is None:
             continue
         lines.append(f"| {label} | {_format_value(value)} |")

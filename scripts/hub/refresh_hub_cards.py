@@ -130,8 +130,9 @@ def _load_eval_metrics(model_id: str) -> dict[str, Any] | None:
 
 
 def _extract_quant_from_filename(filename: str) -> str | None:
-    stem = Path(filename).stem
+    stem = re.sub(r"-\d{5}-of-\d{5}$", "", Path(filename).stem)
     for q in (
+        "IQ2_XS",
         "Q8_0",
         "Q6_K",
         "Q5_K_M",
@@ -157,7 +158,10 @@ def _refresh_gguf_repo(
     dry_run: bool,
 ) -> str:
     repo_id = f"{HF_NAMESPACE}/{repo_name}"
-    tree = list(api.list_repo_tree(repo_id=repo_id, recursive=False))
+    try:
+        tree = list(api.list_repo_tree(repo_id=repo_id, recursive=False))
+    except HfHubHTTPError:
+        return "not_found"
     quant_files: dict[str, dict[str, Any]] = {}
     all_files: list[str] = []
     for item in tree:
@@ -261,6 +265,20 @@ def _patch_base_readme(
                 fm_raw,
             ).rstrip()
             fm_raw = f"{fm_stripped}\n{model_index_block}"
+
+    # 3.5 Ensure base_model_relation for v3 base repos (no root .gguf files)
+    if (
+        "-v3" in model_id
+        and re.search(r"^base_model:", fm_raw, flags=re.MULTILINE)
+        and not re.search(r"^base_model_relation:", fm_raw, flags=re.MULTILINE)
+    ):
+        fm_raw = re.sub(
+            r"^(base_model:[^\n]*\n)",
+            r"\1base_model_relation: finetune\n",
+            fm_raw,
+            count=1,
+            flags=re.MULTILINE,
+        )
 
     # 4. Fix collection link in body
     if "-v3" in model_id:
