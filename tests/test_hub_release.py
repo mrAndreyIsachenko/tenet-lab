@@ -371,7 +371,7 @@ def test_generate_tenet_gguf_model_card_and_validator() -> None:
     )
     moe_report = verify_gguf_repo_metadata(
         moe_card,
-        expected_parent_repo="mr-andrey-isachenko/Tenet-26B-A4B-Gemma4-Unslop-v2",
+        expected_parent_repo="google/gemma-4-26B-A4B-it",
         existing_files=_GGUF_EXISTING_FILES,
     )
     assert moe_report["ready"], moe_report["errors"]
@@ -398,7 +398,7 @@ def test_generate_tenet_gguf_model_card_and_validator() -> None:
     )
     dense_report = verify_gguf_repo_metadata(
         dense_card,
-        expected_parent_repo="mr-andrey-isachenko/Tenet-24B-Mistral3.1-Unslop-v2",
+        expected_parent_repo="mistralai/Mistral-Small-3.1-24B-Instruct-2503",
         existing_files=_GGUF_EXISTING_FILES,
     )
     assert dense_report["ready"], dense_report["errors"]
@@ -524,7 +524,7 @@ def test_resolve_gguf_repo_spec_v3_moe(
 
 
 def test_gguf_card_base_model_lists_upstream_and_parent() -> None:
-    """Generated GGUF card YAML frontmatter lists [upstream, parent]."""
+    """Generated GGUF card YAML frontmatter links the single upstream base_model."""
     cases = [
         (
             "Tenet-26B-A3B-Inkling2-Unslop-v3",
@@ -550,7 +550,7 @@ def test_gguf_card_base_model_lists_upstream_and_parent() -> None:
             quant_files=dict(_GGUF_QUANT_FILES),
             cka_recipe=dict(_CKA_RECIPE),
         )
-        expected = f"base_model: [{base_model}, mr-andrey-isachenko/{model_id}]"
+        expected = f"base_model: {base_model}"
         assert expected in card, model_id
 
 
@@ -632,7 +632,7 @@ def test_gguf_card_sharded_files_and_inkling_runtime_note() -> None:
 
     report = verify_gguf_repo_metadata(
         card,
-        expected_parent_repo="mr-andrey-isachenko/Tenet-26B-A3B-Inkling2-Unslop-v3",
+        expected_parent_repo="thinkingmachines/Inkling-2-Mini",
         existing_files=existing_files,
         expected_quants=["IQ2_XS", "IQ3_M", "Q5_K_M"],
     )
@@ -940,3 +940,51 @@ def test_create_profile_readme_filters_unpublished_repos() -> None:
     assert published_name in partial
     for name in module.NEW_V3_GGUF_REPOS[1:]:
         assert name not in partial
+
+
+def test_gguf_card_has_cka_vs_bot_section_and_expected_base_model() -> None:
+    card = generate_tenet_gguf_model_card(
+        "Tenet-26B-A3B-Inkling2-Unslop-v3",
+        "thinkingmachines/Inkling-2-Mini",
+        gguf_repo_name="Tenet-Inkling-2-Mini-26B-A3B-Abliterated-Unslop-v3-GGUF",
+        quant_files=dict(_GGUF_QUANT_FILES),
+        cka_recipe=dict(_CKA_RECIPE),
+    )
+    assert "## Why Official CKA-GGUF vs Generic Bot Quants?" in card
+    assert card.index("## Why Official CKA-GGUF vs Generic Bot Quants?") < card.index(
+        "## Quickstart"
+    )
+
+    ok = verify_gguf_repo_metadata(
+        card,
+        expected_parent_repo="mr-andrey-isachenko/Tenet-26B-A3B-Inkling2-Unslop-v3",
+        expected_base_model="thinkingmachines/Inkling-2-Mini",
+    )
+    assert ok["ready"], ok["errors"]
+
+    bad = verify_gguf_repo_metadata(
+        card,
+        expected_parent_repo="mr-andrey-isachenko/Tenet-26B-A3B-Inkling2-Unslop-v3",
+        expected_base_model="wrong-org/Wrong-Model",
+    )
+    assert bad["ready"] is False
+
+
+def test_why_tenet_table_hides_dash_rows_and_maps_h22() -> None:
+    from sml.hub.model_card import _why_tenet_table
+
+    rendered = _why_tenet_table(
+        {
+            "h21": {
+                "max_row_crest_factor": 12.4,
+                "router_weight_drift": 0.0,
+                "untouched_expert_ratio": 0.875,
+            },
+            "h22": {"loop_controller_drift": 0.0},
+        }
+    )
+    assert "| KL Collateral Drift |" not in rendered
+    assert "| Max Row Crest-Factor (< 25.0) |" in rendered
+    assert "| MoE Router Weight Drift |" in rendered
+    assert "| Untouched Expert Ratio |" in rendered
+    assert "| Loop Controller Drift |" in rendered

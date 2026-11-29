@@ -87,6 +87,7 @@ EXTENDED_GGUF_QUANTS: tuple[str, ...] = ("IQ2_XS", "IQ3_M", *GGUF_LADDER_QUANTS)
 # Fallback descriptions used when ``quant_files`` carries no explicit
 # ``size`` / ``bpw`` metadata for a quant.
 _GGUF_QUANT_NOTES: dict[str, str] = {
+    "Q2_K": "compact ~2 bpw quantization",
     "IQ2_XS": "smallest, ~2 bpw for low-VRAM experimentation",
     "IQ3_M": "compact ~3 bpw, quality below IQ4_XS",
     "IQ4_XS": "smallest, laptop VRAM friendly",
@@ -953,38 +954,86 @@ def _why_tenet_table(metrics: dict[str, Any]) -> str:
     )
     lookup = {
         **(metrics.get("h21") if isinstance(metrics.get("h21"), dict) else {}),
+        **(metrics.get("h22") if isinstance(metrics.get("h22"), dict) else {}),
+        **(
+            metrics.get("fight_card_gate")
+            if isinstance(metrics.get("fight_card_gate"), dict)
+            else {}
+        ),
         **metrics,
     }
+    rendered_rows: list[tuple[str, str, str, str]] = []
+    for label, naive_keys, bf16_keys, fp8_keys in rows:
+        rendered_rows.append(
+            (
+                label,
+                _dash_cell(lookup, *naive_keys),
+                _dash_cell(lookup, *bf16_keys),
+                _dash_cell(lookup, *fp8_keys),
+            )
+        )
+    if any(
+        key in lookup
+        for key in (
+            "router_weight_drift",
+            "untouched_expert_ratio",
+            "loop_controller_drift",
+            "drafter_kl_reduction_pct",
+        )
+    ):
+        rendered_rows.append(
+            (
+                "MoE Router Weight Drift",
+                "—",
+                _dash_cell(lookup, "router_weight_drift"),
+                _dash_cell(lookup, "router_weight_drift"),
+            )
+        )
+        rendered_rows.append(
+            (
+                "Untouched Expert Ratio",
+                "—",
+                _dash_cell(lookup, "untouched_expert_ratio"),
+                _dash_cell(lookup, "untouched_expert_ratio"),
+            )
+        )
+        if "loop_controller_drift" in lookup:
+            rendered_rows.append(
+                (
+                    "Loop Controller Drift",
+                    "—",
+                    _dash_cell(lookup, "loop_controller_drift"),
+                    _dash_cell(lookup, "loop_controller_drift"),
+                )
+            )
+        if "drafter_kl_reduction_pct" in lookup:
+            rendered_rows.append(
+                (
+                    "MTP Drafter KL Reduction (%)",
+                    "—",
+                    _dash_cell(lookup, "drafter_kl_reduction_pct"),
+                    _dash_cell(lookup, "drafter_kl_reduction_pct"),
+                )
+            )
+
+    has_any_metric = any(
+        cell != "—"
+        for _, naive_c, bf16_c, fp8_c in rendered_rows
+        for cell in (naive_c, bf16_c, fp8_c)
+    )
+    if has_any_metric:
+        rendered_rows = [
+            row for row in rendered_rows if any(cell != "—" for cell in (row[1], row[2], row[3]))
+        ]
+
     lines = [
         "## Why Tenet instead of Naive Abliteration?",
         "",
         "| Metric | Base | Naive Abliteration | Tenet (BF16) | Tenet (FP8 E4M3) |",
         "| --- | --- | --- | --- | --- |",
     ]
-    for label, naive_keys, bf16_keys, fp8_keys in rows:
-        lines.append(
-            f"| {label} | — | {_dash_cell(lookup, *naive_keys)} | "
-            f"{_dash_cell(lookup, *bf16_keys)} | {_dash_cell(lookup, *fp8_keys)} |"
-        )
-    if any(
-        key in lookup
-        for key in ("router_weight_drift", "untouched_expert_ratio", "drafter_kl_reduction_pct")
-    ):
-        lines.append(
-            "| MoE Router Weight Drift | — | — "
-            f"| {_dash_cell(lookup, 'router_weight_drift')} "
-            f"| {_dash_cell(lookup, 'router_weight_drift')} |"
-        )
-        lines.append(
-            "| Untouched Expert Ratio | — | — "
-            f"| {_dash_cell(lookup, 'untouched_expert_ratio')} "
-            f"| {_dash_cell(lookup, 'untouched_expert_ratio')} |"
-        )
-        lines.append(
-            "| MTP Drafter KL Reduction (%) | — | — "
-            f"| {_dash_cell(lookup, 'drafter_kl_reduction_pct')} "
-            f"| {_dash_cell(lookup, 'drafter_kl_reduction_pct')} |"
-        )
+    for label, naive_c, bf16_c, fp8_c in rendered_rows:
+        lines.append(f"| {label} | — | {naive_c} | {bf16_c} | {fp8_c} |")
     return "\n".join(lines) + "\n\n"
 
 
@@ -1509,7 +1558,7 @@ def generate_tenet_gguf_model_card(
         elif size is not None:
             description = str(size)
         else:
-            description = _GGUF_QUANT_NOTES[quant]
+            description = _GGUF_QUANT_NOTES.get(quant, f"{quant} quantization")
 
         # Sharded GGUF entries: display the first shard filename and total
         # size across shards.
@@ -1636,10 +1685,10 @@ ladder below retains these within measurement noise:
 - agentic
 - tool-use{moe_tag}{mtp_tag}"""
 
-    if base_model and base_model != parent_repo:
-        base_model_field = f"base_model: [{base_model}, {parent_repo}]"
-    else:
-        base_model_field = f"base_model: {parent_repo}"
+    resolved_base_model = (
+        base_model.strip() if isinstance(base_model, str) and base_model.strip() else parent_repo
+    )
+    base_model_field = f"base_model: {resolved_base_model}"
 
     model_index_block = render_model_index_yaml(resolved_repo, metrics) if metrics else ""
     model_index_frontmatter = f"{model_index_block}\n" if model_index_block else ""
@@ -1673,7 +1722,16 @@ Official llama.cpp GGUF quantizations of
 **CKA-protected** mixed-precision recipe instead of a uniform
 `llama-quantize` pass.
 
-{open_evals_section}## Quickstart
+{open_evals_section}## Why Official CKA-GGUF vs Generic Bot Quants?
+
+- **MoE router protection (`ffn_gate_inp=F16`):** keeps expert routing weights
+  unquantized instead of compressing gates uniformly.
+- **CKA-protected surgical layers (`Q6_K` / `Q8_0`):** preserves the Lancet
+  de-refusal and de-slop subspace without re-leaking refusals at 4-bit.
+- **Importance-matrix & MTP support:** calibrated with `imatrix` and keeps
+  speculative-decoding drafter weights intact where applicable.
+
+## Quickstart
 
 ```bash
 ollama run hf.co/{gguf_repo_id}:Q4_K_M

@@ -28,6 +28,7 @@ from sml.hub.model_card import (
     _external_benchmarks_section,
     _gguf_callout_section,
     _is_mtp_model,
+    _why_tenet_table,
     generate_tenet_gguf_model_card,
     render_model_index_yaml,
 )
@@ -129,6 +130,24 @@ def _load_eval_metrics(model_id: str) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+def _load_foundry_metrics(model_id: str) -> dict[str, Any]:
+    for root in (Path("results/tenet_releases"), Path("results/tenet_v3_foundry")):
+        summary_path = root / model_id / "foundry_summary.json"
+        if not summary_path.exists():
+            continue
+        data = json.loads(summary_path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            continue
+        merged: dict[str, Any] = {}
+        for section in ("h21", "h22", "fight_card_gate"):
+            if isinstance(data.get(section), dict):
+                merged[section] = data[section]
+                merged.update(data[section])
+        if merged:
+            return merged
+    return {}
+
+
 def _extract_quant_from_filename(filename: str) -> str | None:
     stem = re.sub(r"-\d{5}-of-\d{5}$", "", Path(filename).stem)
     for q in (
@@ -194,6 +213,7 @@ def _refresh_gguf_repo(
     report = verify_gguf_repo_metadata(
         new_readme,
         expected_parent_repo=f"{HF_NAMESPACE}/{parent_model_id}",
+        expected_base_model=base_model,
     )
     if not report["ready"]:
         raise RuntimeError(f"Validation failed for {repo_id}: {report['errors']}")
@@ -225,6 +245,7 @@ def _patch_base_readme(
     model_id: str,
     text: str,
     eval_metrics: dict[str, Any] | None,
+    foundry_metrics: dict[str, Any] | None = None,
 ) -> str:
     if not text.startswith("---\n"):
         return text
@@ -321,11 +342,32 @@ def _patch_base_readme(
                     1,
                 )
 
-    # 6.5. Inject Official GGUF banner on parent repo if missing
-    if "Official GGUF quants available" not in body:
-        banner = _gguf_callout_section(model_id, HF_NAMESPACE).strip()
-        if banner and "\n## " in body:
-            body = body.replace("\n## ", f"\n{banner}\n\n## ", 1)
+    # 6.2. Replace ## Why Tenet instead of Naive Abliteration? using local foundry telemetry
+    if foundry_metrics and "## Why Tenet instead of Naive Abliteration?" in body:
+        why_sec = _why_tenet_table({**(eval_metrics or {}), **foundry_metrics}).strip()
+        if why_sec:
+            body = re.sub(
+                r"## Why Tenet instead of Naive Abliteration\?\n.*?(?=\n## |\Z)",
+                why_sec + "\n",
+                body,
+                count=1,
+                flags=re.DOTALL,
+            )
+
+    # 6.5. Inject or upgrade Official GGUF + anti-bot banner on parent repo
+    banner = _gguf_callout_section(model_id, HF_NAMESPACE).strip()
+    if banner:
+        if "Official GGUF quants available" not in body:
+            if "\n## " in body:
+                body = body.replace("\n## ", f"\n{banner}\n\n## ", 1)
+        elif "Note on third-party automated quants" not in body:
+            body = re.sub(
+                r"> \*\*Official GGUF quants available:\*\*.*?(?=\n## |\Z)",
+                banner + "\n",
+                body,
+                count=1,
+                flags=re.DOTALL,
+            )
 
     # Validate YAML frontmatter parses cleanly
     yaml.safe_load(fm_raw)
@@ -340,7 +382,8 @@ def _refresh_base_repo(api: HfApi, model_id: str, *, dry_run: bool) -> str:
         return "no_readme"
     old_readme = Path(old_path).read_text(encoding="utf-8")
     eval_metrics = _load_eval_metrics(model_id)
-    new_readme = _patch_base_readme(model_id, old_readme, eval_metrics)
+    foundry_metrics = _load_foundry_metrics(model_id)
+    new_readme = _patch_base_readme(model_id, old_readme, eval_metrics, foundry_metrics)
     if new_readme.strip() == old_readme.strip():
         return "unchanged"
     if not dry_run:
