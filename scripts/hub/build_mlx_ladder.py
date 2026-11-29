@@ -16,12 +16,27 @@ for _path in (REPO_ROOT, REPO_ROOT / "src"):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 
-from sml.hub.model_card import (  # noqa: E402
-    TENET_MLX_REPOS,
-    generate_tenet_mlx_model_card,
-    is_vlm_model,
-    parse_tenet_model_name,
-)
+try:
+    from sml.hub.model_card import (  # noqa: E402
+        TENET_MLX_REPOS,
+        generate_tenet_mlx_model_card,
+        is_vlm_model,
+        parse_tenet_model_name,
+    )
+except ModuleNotFoundError:  # pragma: no cover - lightweight mlx-venv without torch
+    import importlib.util as _importlib_util
+
+    _mc_spec = _importlib_util.spec_from_file_location(
+        "_sml_hub_model_card", REPO_ROOT / "src" / "sml" / "hub" / "model_card.py"
+    )
+    assert _mc_spec is not None and _mc_spec.loader is not None
+    _mc_mod = _importlib_util.module_from_spec(_mc_spec)
+    sys.modules[_mc_spec.name] = _mc_mod
+    _mc_spec.loader.exec_module(_mc_mod)
+    TENET_MLX_REPOS = _mc_mod.TENET_MLX_REPOS
+    generate_tenet_mlx_model_card = _mc_mod.generate_tenet_mlx_model_card
+    is_vlm_model = _mc_mod.is_vlm_model
+    parse_tenet_model_name = _mc_mod.parse_tenet_model_name
 
 try:  # pragma: no cover - shared helpers live in the GGUF ladder module
     from scripts.hub import build_gguf_ladder as _gguf_ladder
@@ -48,12 +63,19 @@ DEFAULT_MLX_PYTHON = REPO_ROOT / ".tools" / "mlx-venv" / "bin" / "python"
 
 _FROZEN_PATH_TOKENS = (
     "vision_tower",
+    "vision_model",
     "visual",
     "embed_vision",
     "multi_modal_projector",
     "mm_projector",
+    "img_projector",
+    "vl_connector",
+    "patch_merge_mlp",
     "audio_tower",
+    "audio_model",
+    "embed_audio",
     "aligner",
+    "loop_gate",
     "a_log",
     "dt_bias",
     "conv1d",
