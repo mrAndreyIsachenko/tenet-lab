@@ -304,7 +304,8 @@ def convert_checkpoint_to_mlx(
     """Convert a HF checkpoint into an MLX repo with Strata quantization."""
     ckpt_dir = Path(ckpt_dir)
     out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
 
     cka_recipe = cka_recipe if isinstance(cka_recipe, dict) else {}
     strata_config = strata_config if isinstance(strata_config, dict) else {}
@@ -333,6 +334,7 @@ def convert_checkpoint_to_mlx(
         str(q_group_size),
     ]
     subprocess.run(argv, check=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
 
     total_size_bytes = 0
     shard_count = 0
