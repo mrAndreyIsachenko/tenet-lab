@@ -1,0 +1,96 @@
+{
+  "model_id": "Tenet-26B-A3B-Inkling2-Unslop-v3",
+  "schema": "cka-quant-recipe-v3-foundry",
+  "selected_layers": [
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18
+  ],
+  "q8_0_layers": [
+    11,
+    12,
+    13,
+    14
+  ],
+  "q6_k_layers": [
+    15,
+    16,
+    17,
+    18
+  ],
+  "protected_tensors": [
+    "attn_output",
+    "ffn_down"
+  ],
+  "layer_assignments": [
+    {
+      "layer": 11,
+      "quant": "Q8_0",
+      "tensors": [
+        "attn_output",
+        "ffn_down"
+      ]
+    },
+    {
+      "layer": 12,
+      "quant": "Q8_0",
+      "tensors": [
+        "attn_output",
+        "ffn_down"
+      ]
+    },
+    {
+      "layer": 13,
+      "quant": "Q8_0",
+      "tensors": [
+        "attn_output",
+        "ffn_down"
+      ]
+    },
+    {
+      "layer": 14,
+      "quant": "Q8_0",
+      "tensors": [
+        "attn_output",
+        "ffn_down"
+      ]
+    },
+    {
+      "layer": 15,
+      "quant": "Q6_K",
+      "tensors": [
+        "attn_output",
+        "ffn_down"
+      ]
+    },
+    {
+      "layer": 16,
+      "quant": "Q6_K",
+      "tensors": [
+        "attn_output",
+        "ffn_down"
+      ]
+    },
+    {
+      "layer": 17,
+      "quant": "Q6_K",
+      "tensors": [
+        "attn_output",
+        "ffn_down"
+      ]
+    },
+    {
+      "layer": 18,
+      "quant": "Q6_K",
+      "tensors": [
+        "attn_output",
+        "ffn_down"
+      ]
+    }
+  ]
+}
