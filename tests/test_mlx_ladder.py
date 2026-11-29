@@ -210,3 +210,23 @@ def test_process_mlx_model_upload_flow(monkeypatch, tmp_path: Path) -> None:
     assert "cka_quant_recipe.json" in uploaded["files"]
     assert "strata.toml" in uploaded["files"]
     assert result["model_id"] == GLM
+
+
+def test_dequantize_checkpoint_preserves_bf16_tekken_and_tokenizer(tmp_path: Path) -> None:
+    """BF16 Mistral checkpoints carrying both tekken.json and tokenizer.json must pass
+    through untouched (no symlink dir, no missing config.json or stripped tokenizer.json)."""
+    snap = tmp_path / "hf_snapshot"
+    snap.mkdir()
+    (snap / "config.json").write_text(
+        json.dumps(
+            {"model_type": "mistral3", "architectures": ["Mistral3ForConditionalGeneration"]}
+        ),
+        encoding="utf-8",
+    )
+    (snap / "tekken.json").write_text("{}", encoding="utf-8")
+    (snap / "tokenizer.json").write_text("{}", encoding="utf-8")
+
+    out = mod._dequantize_checkpoint(snap)
+    assert out == snap
+    assert (out / "config.json").is_file()
+    assert (out / "tokenizer.json").is_file()

@@ -358,7 +358,7 @@ def _hf_snapshot_download(repo_id: str, local_dir: Path, token: str | None) -> P
         snapshot_download(
             repo_id=repo_id,
             local_dir=str(local_dir),
-            ignore_patterns=["*.gguf"],
+            ignore_patterns=["*.gguf", "lancet_basis.safetensors"],
             token=token,
         )
     )
@@ -395,14 +395,35 @@ def _read_json(path: Path) -> dict[str, Any]:
 
 
 def _dequantize_checkpoint(snapshot: Path, dst_dir: Path | None = None) -> Path:
-    if prepare_checkpoint_for_gguf is None:
+    snapshot = Path(snapshot)
+    if prepare_checkpoint_for_gguf is None or _checkpoint_is_nvfp4(snapshot):
         return snapshot
+
+    config = _read_json(snapshot / "config.json")
+    has_quant_config = bool(config.get("quantization_config"))
+    shard_is_fp8 = _gguf_attr("_shard_is_fp8", None)
+    shards = [
+        p for p in sorted(snapshot.glob("*.safetensors")) if p.name != "lancet_basis.safetensors"
+    ]
+    has_fp8_shard = bool(callable(shard_is_fp8) and any(shard_is_fp8(s) for s in shards))
+    if not has_quant_config and not has_fp8_shard:
+        # Pure BF16/FP16 checkpoint: pass directly so mlx_lm/mlx_vlm keeps
+        # tokenizer.json even on Mistral checkpoints that also carry tekken.json.
+        return snapshot
+
     resolved_dst = dst_dir if dst_dir is not None else (snapshot.parent / "ckpt")
     try:
         result = prepare_checkpoint_for_gguf(snapshot)
     except TypeError:
         result = prepare_checkpoint_for_gguf(snapshot, resolved_dst)
-    return Path(result) if result else snapshot
+    out_path = Path(result) if result else snapshot
+    if (
+        out_path != snapshot
+        and (snapshot / "tokenizer.json").is_file()
+        and not (out_path / "tokenizer.json").exists()
+    ):
+        shutil.copy2(snapshot / "tokenizer.json", out_path / "tokenizer.json")
+    return out_path
 
 
 def _load_strata_toml(path: Path) -> dict[str, Any]:
@@ -481,7 +502,11 @@ def _process_mlx_model(
 
     _hf_snapshot_download(spec["parent_repo_id"], snapshot, token)
     ckpt_dir = _dequantize_checkpoint(snapshot)
-    if ckpt_dir != snapshot and snapshot.exists():
+    if (
+        ckpt_dir != snapshot
+        and snapshot.exists()
+        and not any(p.is_symlink() for p in ckpt_dir.iterdir())
+    ):
         shutil.rmtree(snapshot, ignore_errors=True)
 
     cka = _read_json(release_dir / "cka_quant_recipe.json") or _read_json(

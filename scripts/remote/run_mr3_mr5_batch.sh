@@ -145,6 +145,7 @@ PY
   fi
 
   log "Stage 2 (Strata-MLX): building & uploading ${MODEL_ID}"
+  rm -rf /mnt/nvme/gguf_work/mlx_work/"${MODEL_ID}"/ckpt /mnt/nvme/gguf_work/mlx_work/"${MODEL_ID}"/mlx_out /mnt/nvme/gguf_work/mlx_work/"${MODEL_ID}"/hf_snapshot/lancet_basis.safetensors
   uv run --no-sync python scripts/hub/build_mlx_ladder.py \
     --model-id "${MODEL_ID}" \
     --work-dir /mnt/nvme/gguf_work/mlx_work \
