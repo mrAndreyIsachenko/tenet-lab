@@ -809,9 +809,14 @@ def verify_gguf_repo_metadata(
     checks["library_name_gguf"] = fm.get("library_name") == "gguf"
     if not checks["library_name_gguf"]:
         errors.append("readme: frontmatter library_name must be 'gguf'")
-    checks["pipeline_tag_text_generation"] = fm.get("pipeline_tag") == "text-generation"
+    checks["pipeline_tag_text_generation"] = fm.get("pipeline_tag") in {
+        "text-generation",
+        "image-text-to-text",
+    }
     if not checks["pipeline_tag_text_generation"]:
-        errors.append("readme: frontmatter pipeline_tag must be 'text-generation'")
+        errors.append(
+            "readme: frontmatter pipeline_tag must be 'text-generation' or 'image-text-to-text'"
+        )
     checks["base_model_relation_quantized"] = fm.get("base_model_relation") == "quantized"
     if not checks["base_model_relation_quantized"]:
         errors.append("readme: frontmatter base_model_relation must be 'quantized'")

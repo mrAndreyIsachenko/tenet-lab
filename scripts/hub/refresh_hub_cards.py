@@ -28,6 +28,7 @@ from sml.hub.model_card import (
     _external_benchmarks_section,
     _gguf_callout_section,
     _is_mtp_model,
+    _solo_lab_support_callout,
     _why_tenet_table,
     generate_tenet_gguf_model_card,
     render_model_index_yaml,
@@ -121,13 +122,27 @@ def _load_eval_metrics(model_id: str) -> dict[str, Any] | None:
     if not eval_path.exists():
         return None
     data = json.loads(eval_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        return None
+    arms = data.get("arms")
+    comparison = (
+        {"arms": arms, "deltas_vs_naive": data.get("deltas_vs_naive")}
+        if isinstance(arms, dict)
+        else None
+    )
     after = data.get("after")
     if isinstance(after, dict) and isinstance(after.get("scores"), dict):
         merged = dict(after)
         if isinstance(data.get("external_benchmarks"), dict):
             merged.setdefault("external_benchmarks", data["external_benchmarks"])
+        if comparison is not None:
+            merged.setdefault("external_benchmarks_comparison", comparison)
         return merged
-    return data if isinstance(data, dict) else None
+    if comparison is not None:
+        merged = dict(data)
+        merged.setdefault("external_benchmarks_comparison", comparison)
+        return merged
+    return data
 
 
 def _load_foundry_metrics(model_id: str) -> dict[str, Any]:
@@ -183,15 +198,26 @@ def _refresh_gguf_repo(
         return "not_found"
     quant_files: dict[str, dict[str, Any]] = {}
     all_files: list[str] = []
+    mmproj_filename = "mmproj-model-f16.gguf"
     for item in tree:
         path = getattr(item, "path", "")
         all_files.append(path)
         if path.endswith(".gguf"):
+            size_bytes = getattr(item, "size", None) or 0
+            if Path(path).name.lower().startswith("mmproj"):
+                mmproj_filename = path
+                quant_files["MMPROJ"] = {
+                    "path": path,
+                    "size": f"{size_bytes / 1e9:.2f} GB" if size_bytes else None,
+                    "size_bytes": size_bytes,
+                }
+                continue
             q = _extract_quant_from_filename(path)
             if q:
                 quant_files[q] = {
                     "path": path,
-                    "size_bytes": getattr(item, "size", None) or 0,
+                    "size": f"{size_bytes / 1e9:.2f} GB" if size_bytes else None,
+                    "size_bytes": size_bytes,
                 }
 
     cka_recipe: dict[str, Any] | None = None
@@ -208,6 +234,8 @@ def _refresh_gguf_repo(
         quant_files=quant_files or None,
         cka_recipe=cka_recipe,
         metrics=metrics,
+        has_mmproj="MMPROJ" in quant_files,
+        mmproj_filename=mmproj_filename,
     )
 
     report = verify_gguf_repo_metadata(
@@ -259,6 +287,21 @@ def _patch_base_readme(
         fm_raw = re.sub(
             r"^(license:[^\n]*\n)",
             r"\1language: [en, zh, ru]\n",
+            fm_raw,
+            count=1,
+            flags=re.MULTILINE,
+        )
+
+    # 1.5. Link official Tenet datasets if missing
+    if not re.search(r"^datasets:", fm_raw, flags=re.MULTILINE):
+        ds_line = (
+            f"datasets: [{HF_NAMESPACE}/Tenet-Contrast-TriAnchor, "
+            f"{HF_NAMESPACE}/Tenet-Unslop-Arena-Bench, "
+            f"{HF_NAMESPACE}/Tenet-Incident-SQL-RLVR]\n"
+        )
+        fm_raw = re.sub(
+            r"^(license:[^\n]*\n)",
+            rf"\1{ds_line}",
             fm_raw,
             count=1,
             flags=re.MULTILINE,
@@ -354,6 +397,20 @@ def _patch_base_readme(
                 flags=re.DOTALL,
             )
 
+    # 6.4b. Inject the solo-lab Like/Follow support callout above the fold.
+    if "Independent 1-person research lab" not in body:
+        support = _solo_lab_support_callout(HF_NAMESPACE).strip()
+        insert_at = -1
+        for marker in ("\n> **Official GGUF", "\n## "):
+            index = body.find(marker)
+            if index != -1:
+                insert_at = index
+                break
+        if insert_at == -1:
+            body = f"{body.rstrip()}\n\n{support}\n"
+        else:
+            body = body[:insert_at] + "\n" + support + "\n\n" + body[insert_at:].lstrip("\n")
+
     # 6.5. Inject or upgrade Official GGUF + anti-bot banner on parent repo
     banner = _gguf_callout_section(model_id, HF_NAMESPACE).strip()
     if banner:
@@ -417,7 +474,6 @@ def main() -> None:
         m.id.split("/", 1)[1]
         for m in api.list_models(author=HF_NAMESPACE)
         if m.id.split("/", 1)[1] not in GGUF_REPOS
-        and m.id.split("/", 1)[1] != "Tenet-16K-Nano-Lab-v1"
     )
     for model_id in models:
         status = _refresh_base_repo(api, model_id, dry_run=args.dry_run)

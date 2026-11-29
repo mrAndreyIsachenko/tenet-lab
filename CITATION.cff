@@ -1,0 +1,32 @@
+cff-version: 1.2.0
+title: "Tenet Lab: Bi-Projected Subspace Surgery (Lancet & Strata), Subspace-Safe RL, and CKA-Guided Low-Bit Quantization Survival"
+message: "If you use Tenet models, Lancet/Strata subspace surgery, CKA-GGUF / Strata-MLX recipes, or Tenet benchmarks/datasets, please cite this work."
+type: software
+authors:
+  - given-names: Andrey
+    family-names: Isachenko
+    alias: mr-andrey-isachenko
+repository-code: "https://github.com/mrAndreyIsachenko/tenet-lab"
+url: "https://huggingface.co/mr-andrey-isachenko"
+license: Apache-2.0
+version: "3.0.0"
+date-released: "2026-11-29"
+keywords:
+  - llm
+  - weight-surgery
+  - abliteration
+  - unslop
+  - mixture-of-experts
+  - quantization
+  - gguf
+  - mlx
+  - speculative-decoding
+  - grpo
+  - representation-engineering
+abstract: >-
+  End-to-end language model systems and representation-surgery framework
+  introducing Phase-Segmented Tri-Anchor Lancet (H15), Strata Activation-Contrastive
+  Tier-Aware MoE Surgery with zero router/Engram/Hyper-Connection drift (H21),
+  Looped-MoE and Coupled Speculative MTP Drafter Bi-Projection (H22), Subspace-Safe
+  Length-Calibrated GRPO (H10/H16), and CKA-Guided Mixed-Precision GGUF/MLX/FP8
+  Quantization Survival (H7/H11/H14/H18) verified across 3B to 125B models.

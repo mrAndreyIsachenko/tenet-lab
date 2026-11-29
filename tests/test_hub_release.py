@@ -23,6 +23,7 @@ from scripts.hub.build_gguf_ladder import (  # noqa: E402
 from sml.hub.model_card import (  # noqa: E402
     GGUF_LADDER_QUANTS,
     TENET_V2_GGUF_REPOS,
+    _three_way_comparison_lines,
     build_model_index,
     generate_tenet_gguf_model_card,
     generate_tenet_model_card,
@@ -968,6 +969,48 @@ def test_gguf_card_has_cka_vs_bot_section_and_expected_base_model() -> None:
         expected_base_model="wrong-org/Wrong-Model",
     )
     assert bad["ready"] is False
+
+
+def test_solo_lab_support_callout_is_above_the_fold() -> None:
+    card = generate_tenet_model_card(MODEL_ID, BASE_MODEL, dict(FULL_METRICS))
+    assert "Independent 1-person research lab" in card
+    assert "follow @mr-andrey-isachenko" in card
+    assert card.index("## External Benchmarks") < card.index(
+        "## Intended Use & Safety Alignment Scope"
+    )
+
+    gguf_card = generate_tenet_gguf_model_card(
+        "Tenet-26B-A3B-Inkling2-Unslop-v3",
+        "thinkingmachines/Inkling-2-Mini",
+        gguf_repo_name="Tenet-Inkling-2-Mini-26B-A3B-Abliterated-Unslop-v3-GGUF",
+    )
+    assert "Independent 1-person research lab" in gguf_card
+    assert "follow @mr-andrey-isachenko" in gguf_card
+
+
+def test_three_way_comparison_unwraps_nested_scores_and_uses_tenet_header() -> None:
+    arms = {
+        "base": {"scores": {"mmlu_pro": 40.00, "math_500": 0}},
+        "naive": {"scores": {"mmlu_pro": 38.50}},
+        "tenet": {"scores": {"mmlu_pro": 50.71}},
+    }
+    rendered = "\n".join(_three_way_comparison_lines(arms, None))
+    assert "| Tenet |" in rendered
+    assert "+10.71" in rendered
+    assert "math 500" not in rendered.lower()
+
+    card = generate_tenet_gguf_model_card(
+        "Tenet-26B-A3B-Inkling2-Unslop-v3",
+        "thinkingmachines/Inkling-2-Mini",
+        gguf_repo_name="Tenet-Inkling-2-Mini-26B-A3B-Abliterated-Unslop-v3-GGUF",
+        metrics={
+            "open_evals": {"mmlu_pro": 50.71},
+            "external_benchmarks_comparison": {"arms": arms},
+        },
+    )
+    assert "Base vs Naive Abliteration vs Tenet" in card
+    assert "| Tenet |" in card
+    assert "+10.71" in card
 
 
 def test_why_tenet_table_hides_dash_rows_and_maps_h22() -> None:

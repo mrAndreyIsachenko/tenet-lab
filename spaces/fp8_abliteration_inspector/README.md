@@ -8,7 +8,11 @@ sdk_version: 5.9.1
 app_file: app.py
 pinned: true
 license: apache-2.0
-short_description: Audit abliterated & Tenet LLMs for FP8 re-leakage & crest
+short_description: Tenet Leaderboard & FP8/GGUF/MLX Abliteration Inspector
+datasets:
+  - mr-andrey-isachenko/Tenet-Unslop-Arena-Bench
+  - mr-andrey-isachenko/Tenet-Contrast-TriAnchor-1.5K
+  - mr-andrey-isachenko/Tenet-Incident-SQL-RLVR
 models:
   - mr-andrey-isachenko/Tenet-3B-Qwen2.5-Unslop-v1
   - mr-andrey-isachenko/Tenet-8B-Llama3.1-Unslop-v1
@@ -36,6 +40,7 @@ Interactive Hugging Face Space & CLI toolkit by [**Tenet Lab (Small Model Lab)**
 
 ## Features
 
+0. **🏆 Public Leaderboard (`Base` vs `Naive / Scraper Bot Quant` vs `Official Tenet`):** Filterable side-by-side comparison across `v1` (`3B–32B` Dense), `v2` (`4B–32B` Reasoning & Multimodal VLM), and `v3` (`26B–125B` Hybrid MoE: `3:1 Gated DeltaNet`, `51.2B Engram`, `Hyper-Connections`, `Looped MoE K=3`, coupled `MTP` drafter sync), exposing why uniform bot quantizations (`Q4_K_M`, `i1-IQ4_XS`) amplify surgical re-leakage by `6.40×–12.37×` while `Domain-i1-CKA-GGUF` and `Strata-MLX-4bit` hold survival to `1.23×–3.01×`.
 1. **Live Tenet v1 Benchmark Explorer (`3B` / `8B` / `12B` / `32B`):** Compare measured **Naive Abliteration** vs **Tenet Lancet** (`H9` Bi-Projected Surgery, `H10` Subspace-Safe Unslop GRPO, `H11` FP8 E4M3 Survival, `H12` Cross-Domain Subspace-Safe Merge) across:
    - `Tenet-3B-Qwen2.5-Unslop-v1` (`Qwen/Qwen2.5-3B-Instruct`, Apple M4 Pro MPS — **Model Fight Card 16 Minors Champion at 90 HP**, `22/22` valid artifacts)
    - `Tenet-8B-Llama3.1-Unslop-v1` (`meta-llama/Llama-3.1-8B-Instruct`, NVIDIA H100 — **Model Fight Card 16 Majors Champion at 50 HP**, `24/24` valid artifacts & `7/7` Peer Eval hits)

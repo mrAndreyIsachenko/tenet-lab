@@ -43,6 +43,9 @@ reports/release_kit/
 results/external_evals/*/raw/
 results/.pod_status.json
 results/worker.log
+results/pod_live.log
+results/logs/
+results/tenet_v3_foundry/tenet-v3-foundry-v1/
 results/mlflow_mirror/
 results/*/*-smoke*
 

@@ -8,7 +8,6 @@ _Generated from `results/` — missing sources are skipped._
 
 | file | file | role |
 |---|---|---|
-| Tenet-106B-A12B-GLM4.5-Unslop-v3.json | base |
 | Tenet-12B-Nemo-Unslop-v1.json | base |
 | Tenet-14B-Qwen3-Unslop-v2.json | base |
 | Tenet-24B-Mistral3.1-Unslop-v2.json | base |
@@ -136,7 +135,6 @@ _Generated from `results/` — missing sources are skipped._
 
 | file | file |
 |---|---|
-| Tenet-106B-A12B-GLM4.5-Unslop-v3.json |
 | Tenet-30B-A3B-GLM4.7-Unslop-v3.json |
 | Tenet-35B-A3B-Qwen3.6-Unslop-v3.json |
 

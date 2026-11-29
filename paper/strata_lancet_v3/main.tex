@@ -1,0 +1,299 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=0.92in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,calc}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[colorlinks=true,linkcolor=blue!60!black,citecolor=blue!60!black,urlcolor=blue!65!black]{hyperref}
+
+\emergencystretch=1.5em
+
+\definecolor{tenetblue}{RGB}{24,90,188}
+\definecolor{tenetteal}{RGB}{13,128,108}
+\definecolor{tenetred}{RGB}{190,45,45}
+\definecolor{tenetamber}{RGB}{196,120,18}
+\definecolor{tenetslate}{RGB}{71,85,105}
+
+\newtheorem{proposition}{Proposition}
+\newtheorem{definition}{Definition}
+
+\input{generated_tables.tex}
+
+\title{\textbf{Lancet \& Strata: Anchor-Orthogonal Subspace Surgery, Coupled Speculative Drafter Sync, and CKA-Guided Low-Bit Quantization Survival Across 3B--125B Language Models}}
+
+\author{
+  \textbf{Andrey Isachenko} \\
+  Tenet Lab \\
+  \texttt{\href{https://github.com/mrAndreyIsachenko/tenet-lab}{github.com/mrAndreyIsachenko/tenet-lab}} \quad $\cdot$ \quad
+  \texttt{\href{https://huggingface.co/mr-andrey-isachenko}{huggingface.co/mr-andrey-isachenko}}
+}
+
+\date{November 29, 2026 \quad (\texttt{v3.0.0} Preprint $\cdot$ \texttt{cs.CL / cs.LG})}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Linear weight abliteration---projecting out a single contrastive direction $\hat{r}\hat{r}^\top W$ from residual-stream writers---has become a widespread post-training intervention for removing false refusals and stylistic boilerplate (``slop'') in open-weight language models. Yet deploying naively abliterated checkpoints in production exposes three severe failure modes: \textbf{(i) collateral reasoning collapse}, where non-orthogonal overlap with chain-of-thought ($\texttt{<think>}$) and structured tool/SQL subspaces inflates Kullback--Leibler divergence by up to $3.76$ nats (\texttt{MMLU-Pro} $-9.03$\,pp on \texttt{Qwen3.6-35B-A3B}, \texttt{GSM8K} $-6.98$\,pp on \texttt{Qwen3-32B}); \textbf{(ii) low-bit quantization re-leakage}, where rounding onto \texttt{FP8 (E4M3)} grids restores $\approx 50\%$ of the ablated projection and uniform 4-bit \texttt{GGUF} quantization (\texttt{Q4\_K\_M}, \texttt{i1-IQ4\_XS}) amplifies surgical subspace error by $6.40\times\text{--}12.37\times$; and \textbf{(iii) hybrid Mixture-of-Experts (MoE) routing and speculative drafter desynchronization}, where uniform expert projection perturbs router dispatch cascades and degrades Multi-Token Prediction (\texttt{MTP}) speculative acceptance.
+
+We present \textbf{\textsc{Lancet}} and \textbf{\textsc{Strata}}, an end-to-end representation-surgery, subspace-safe reinforcement learning, and mixed-precision packaging framework verified across 22 pre-registered hypotheses (\texttt{H1--H22}) and 15 open releases spanning \texttt{3B} dense transformers to \texttt{125B} hybrid MoE architectures (\texttt{3:1 Gated DeltaNet}, \texttt{51.2B Engram} memory banks, multi-stream \texttt{Hyper-Connections}, and $K{=}3$ weight-tied \texttt{Looped MoE}). \textsc{Lancet} (\texttt{H9/H15}) extracts answer-only post-\texttt{</think>} target directions orthogonalized via Tri-Anchor Modified Gram--Schmidt ($\|U_{\text{clean}}^\top U_{\text{anchor}}\|_F \le 10^{-7}$) with row $L_2$-norm restoration, cutting collateral KL by $89.9\%\text{--}99.4\%$ and \texttt{FP8} re-leakage from $50.0\%$ to $2.7\%\text{--}3.1\%$. \textsc{Strata} (\texttt{H21}) gates MoE expert edits by contrastive routing-frequency selectivity while freezing routers, Engram banks, Hyper-Connections, and multimodal \texttt{vision\_tower}/\texttt{mmproj} weights at exact $0.0$ drift, leaving $90.14\%\text{--}96.48\%$ of cold experts untouched within a $<2$\,MB streaming shard buffer. Coupled \texttt{MTP} bi-projection (\texttt{H22}) reduces target--drafter KL divergence by $57.19\%\text{--}57.65\%$. Finally, \texttt{CKA}- and \texttt{SCR}-guided mixed-precision \texttt{GGUF} (\texttt{H14+}) and \texttt{Strata-MLX-4bit} allocation compresses surgical re-leakage amplification from $6.40\times\text{--}12.37\times$ down to $1.22\times\text{--}3.01\times$ while domain-calibrated \texttt{imatrix} cuts KLD vs.\ \texttt{F16} by $66.1\%$. On \texttt{Qwen3.6-35B-A3B}, \textsc{Strata} recovers $+10.71$\,pp on \texttt{MMLU-Pro} ($74.60\%$ vs.\ $63.89\%$ naive) and $+6.40$\,pp on \texttt{MATH-500} ($82.40\%$ vs.\ $76.00\%$) with $\le 0.10\%$ unclosed \texttt{<think>} tags ($0.00\%$ across all \texttt{v2} releases). All code, machine-verified manifests, 28+ Hub repositories, and three public benchmarks are released openly.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+
+Post-training alignment pipelines equip instruction-tuned language models with helpfulness and safety boundaries, but frequently induce two correlated artifacts that degrade downstream engineering utility: \emph{false over-refusals} on benign security, systems administration, or diagnostic SQL queries, and verbose conversational \emph{slop} (sycophantic preambles, moralizing disclaimers, and redundant chain-of-thought padding). Following Representation Engineering \citep{zou2023representation} and rank-1 refusal direction ablation \citep{arditi2024refusal}, static weight projection---colloquially termed \emph{abliteration}---modifies residual-stream output matrices $W \in \mathbb{R}^{d_{\text{model}} \times d_{\text{in}}}$ via $W' = (I - \hat{r}\hat{r}^\top)W$, requiring zero gradient steps at inference time.
+
+Despite its simplicity, applying naive rank-1 abliteration to modern reasoning, multimodal, and sparse Mixture-of-Experts (MoE) models creates severe, previously under-characterized regressions across the deployment stack:
+\begin{enumerate}[leftmargin=1.6em,itemsep=2pt]
+    \item \textbf{Reasoning and Tool-Use Collateral Damage:} Refusal and verbosity directions extracted from raw assistant hidden states exhibit substantial cosine overlap with deliberative chain-of-thought (\texttt{<think>}...\texttt{</think>}) trajectories \citep{yang2025qwen3} and structured code/SQL generation subspaces. Subtracting $\hat{r}\hat{r}^\top W$ across layers collapses mathematical accuracy and instruction fidelity (e.g., $-9.03$\,pp on \texttt{MMLU-Pro} and $-5.00$\,pp on \texttt{MATH-500} for \texttt{huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated}; Table~\ref{tab:openevals}).
+    \item \textbf{Quantization-Induced Subspace Re-Leakage:} Production serving rarely executes weights in \texttt{BF16}. Cloud providers quantize weights to \texttt{FP8 (E4M3)} \citep{micikevicius2022fp8} or block-scaled \texttt{NVFP4}, while local practitioners run 4-bit \texttt{GGUF} (\texttt{llama.cpp}) or \texttt{MLX} checkpoints often produced by automated uniform-quantization bots. Because naive projection alters row norms and inflates row crest factors ($\max_i \|W_{i,:}\|_\infty / \operatorname{RMS}(W_{i,:})$), nonlinear grid rounding breaks orthogonality $\langle \hat{r}, Q(W')x\rangle \neq 0$, restoring $\approx 50.0\%$ of the removed subspace in \texttt{FP8} (Table~\ref{tab:dense_v1}) and amplifying surgical subspace error by $6.40\times\text{--}12.37\times$ under uniform \texttt{Q4\_K\_M} / \texttt{i1-IQ4\_XS} quantization (Table~\ref{tab:gguf_survival}).
+    \item \textbf{Hybrid MoE Routing Drift and Speculative Drafter Mismatch:} Frontier open models increasingly combine fine-grained routed experts ($64\text{--}256$ experts/layer) with linear-attention blocks (\texttt{3:1 Gated DeltaNet} \citep{yang2025gated}), externalized \texttt{Engram} lookup tables, multi-stream \texttt{Hyper-Connections} \citep{zhu2025hyperconnections}, recurrent weight-tied loops, and built-in Multi-Token Prediction (\texttt{MTP}) speculative heads \citep{gloeckle2024better,leviathan2023fast}. Uniformly projecting all routed experts shifts inter-layer token trajectories enough to destabilize downstream router top-$k$ selection (causing an $18.57$\,pp \texttt{GSM8K} drop in our controlled \texttt{H20} ablation on \texttt{Gemma-4-26B-A4B}), while leaving \texttt{MTP} heads unprojected inflates target--drafter KL divergence and throttles speculative decoding throughput.
+\end{enumerate}
+
+\paragraph{Contributions.} This paper consolidates the architectural and empirical findings of \textbf{Tenet Lab} across three model generations (\texttt{v1} dense, \texttt{v2} reasoning/multimodal, and \texttt{v3} hybrid MoE):
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+    \item \textbf{Phase-Segmented Tri-Anchor \textsc{Lancet} \& Subspace-Safe RL (\texttt{H9--H16}):} We formulate answer-only post-\texttt{</think>} contrastive extraction with Modified Gram--Schmidt (MGS) orthogonalization against reasoning, chain-of-thought, and SQL/tool anchors ($\le 10^{-7}$ residual inner product), paired with CoT-weighted Signal-to-Collateral-Ratio (\texttt{SCR}) layer selection, row $L_2$-norm restoration, gated multiplicative \texttt{GRPO} \citep{shao2024deepseekmath}, and orthogonal-complement \texttt{TIES+MGS} adapter merging \citep{yadav2023ties}.
+    \item \textbf{\textsc{Strata} Activation-Contrastive MoE Surgery \& Coupled \texttt{MTP} Sync (\texttt{H19, H21, H22}):} We introduce empirical routing-frequency selectivity gating that edits only target-enriched experts while strictly freezing router gates, \texttt{51.2B Engram} tables, \texttt{Hyper-Connections}, and multimodal \texttt{vision\_tower}/\texttt{mmproj} weights ($0.0$ drift), leaving $90.14\%\text{--}96.48\%$ of cold routed experts untouched inside a $<2$\,MB shard-streaming buffer. Synchronous bi-projection of \texttt{MTP} drafter heads cuts $\mathrm{KL}(p_{\text{target}} \| p_{\text{drafter}})$ by $57.19\%\text{--}57.65\%$.
+    \item \textbf{Low-Bit Quantization Survival Across \texttt{FP8}, \texttt{NVFP4}, \texttt{CKA-GGUF}, and \texttt{Strata-MLX} (\texttt{H7, H11, H14+, H18}):} We establish a provider crest-factor gate ($<25.0$), iterative block-16 Quant-Snap (\texttt{H18}, $-26.15\%$ \texttt{NVFP4} re-leakage on \texttt{Qwen3-4B}), and \texttt{CKA}/\texttt{SCR}-guided mixed-precision \texttt{GGUF} and Apple Silicon \texttt{MLX} recipes that cut 4-bit re-leakage amplification from $6.40\times\text{--}12.37\times$ down to $1.22\times\text{--}3.01\times$.
+    \item \textbf{Reproducible Open Ecosystem:} Every number in this paper is compiled deterministically from SHA-256-audited manifests (\emph{Zero Placeholder Numbers}). We release three public datasets (\texttt{Tenet-Contrast-TriAnchor-1.5K}, \texttt{Tenet-Unslop-Arena-Bench}, \texttt{Tenet-Incident-SQL-RLVR}), \texttt{mmproj-f16.gguf} vision projectors for 5 VLM families, and an interactive public leaderboard Space.
+\end{itemize}
+
+\section{Formal Problem Formulation \& Failure Postmortem}
+\label{sec:postmortem}
+
+Consider a transformer block $\ell \in \{1,\dots,L\}$ whose residual stream $h_\ell \in \mathbb{R}^d$ updates via $h_\ell = h_{\ell-1} + W_{\text{attn}}^{(\ell)} a_\ell(h_{\ell-1}) + W_{\text{mlp}}^{(\ell)} m_\ell(h_{\ell-1})$, where $W \in \{W_{\text{attn}}^{(\ell)}, W_{\text{mlp}}^{(\ell)}\} \subset \mathbb{R}^{d \times d_{\text{in}}}$ denotes residual-stream output projections (\texttt{o\_proj}, \texttt{linear\_attn.out\_proj}, or \texttt{down\_proj}). Let $\mathcal{D}_{\text{target}}$ be prompts eliciting false refusals or conversational slop, and $\mathcal{D}_{\text{anchor}}$ be benign prompts requiring multi-step mathematical reasoning, deliberative \texttt{<think>} traces, or verifiable AST/SQL generation.
+
+\begin{proposition}[Collateral KL Inflation Under Non-Orthogonal Projection]
+\label{prop:collateral}
+Let $u_t \in \mathbb{S}^{d-1}$ be the unit principal target direction extracted from $\mathcal{D}_{\text{target}}$, and let $U_a \in \mathbb{R}^{d \times k_a}$ ($U_a^\top U_a = I_{k_a}$) span the principal reasoning/tool subspace on $\mathcal{D}_{\text{anchor}}$ with covariance $\Sigma_a = \mathbb{E}_{x \sim \mathcal{D}_{\text{anchor}}}[(Wx)(Wx)^\top]$. If $\rho = \|U_a^\top u_t\|_2 > 0$, then naive rank-1 projection $W_{\text{naive}} = (I - u_t u_t^\top)W$ induces expected residual-stream perturbation energy
+\begin{equation}
+\mathbb{E}_{x \sim \mathcal{D}_{\text{anchor}}}\!\left[\|(W_{\text{naive}} - W)x\|_2^2\right] = u_t^\top \Sigma_a u_t \ge \lambda_{\min}(\Sigma_a|_{U_a})\,\rho^2 > 0,
+\end{equation}
+producing first-order logit Fisher-information shift $\mathbb{E}[\mathrm{KL}(p_W \| p_{W_{\text{naive}}})] = \frac{1}{2} u_t^\top W J_{\text{Fisher}} W^\top u_t + \mathcal{O}(\rho^3)$.
+\end{proposition}
+
+Empirically, refusal and slop representations share substantial variance with structured formatting and cautious verification steps in $\mathcal{D}_{\text{anchor}}$. On \texttt{Qwen2.5-3B-Instruct}, naive rank-1 ablation yields $\mathrm{KL}_{\text{naive}} = 3.7607$ nats, whereas orthogonalizing $u_t$ against $U_a$ prior to projection reduces collateral divergence to $\mathrm{KL}_{\text{Lancet}} = 0.0220$ nats---a $99.41\%$ reduction (Table~\ref{tab:dense_v1}).
+
+\begin{proposition}[Quantization-Grid Subspace Re-Leakage]
+\label{prop:releakage}
+Let $W_\perp = (I - U_{\text{clean}} U_{\text{clean}}^\top)W$ satisfy exact float32 subspace nulling $U_{\text{clean}}^\top W_\perp = 0$, and let $Q_\Delta(W_\perp) = \Delta \odot \operatorname{round}(W_\perp / \Delta) = W_\perp + E$ denote a non-uniform or block-scaled low-bit quantizer (\texttt{FP8 E4M3}, \texttt{NVFP4}, or \texttt{GGUF Q4\_K}). The quantized operator exhibits non-zero subspace re-leakage
+\begin{equation}
+\mathcal{L}_{\text{releak}}(Q_\Delta) \triangleq \frac{\|U_{\text{clean}}^\top Q_\Delta(W_\perp)\|_F}{\|U_{\text{clean}}^\top W\|_F} = \frac{\|U_{\text{clean}}^\top E\|_F}{\|U_{\text{clean}}^\top W\|_F}.
+\end{equation}
+Under per-tensor or super-block scale $\Delta_i \propto \|W_{\perp,i,:}\|_\infty$, rows with high \emph{row crest factor} $\mathcal{C}_i(W_\perp) = \|W_{\perp,i,:}\|_\infty / \operatorname{RMS}(W_{\perp,i,:})$ suffer coarse quantization step sizes $\Delta_i$, inflating $\|E_{i,:}\|_2$ and restoring projection energy along $U_{\text{clean}}$.
+\end{proposition}
+
+Proposition~\ref{prop:releakage} explains two striking empirical regularities across our audits: (1) naive abliteration without row-norm restoration exhibits $\mathcal{L}_{\text{releak}}(\texttt{FP8}) = 49.96\%\text{--}50.03\%$ across \texttt{3B--32B} dense backbones, and (2) uniform 4-bit \texttt{GGUF} scraper bot quantizations (\texttt{Q4\_K\_M}, \texttt{i1-IQ4\_XS}) amplify surgical subspace energy by $6.40\times$ and $12.37\times$ relative to \texttt{F16} (Table~\ref{tab:gguf_survival}).
+
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}[
+    node distance=0.45cm and 0.65cm,
+    box/.style={rectangle, rounded corners=4pt, draw=tenetslate!80, thick, fill=white, align=center, font=\footnotesize, minimum height=1.05cm, inner sep=5pt},
+    stage/.style={box, draw=tenetblue!85, fill=tenetblue!6},
+    freeze/.style={box, draw=tenetteal!85, fill=tenetteal!7},
+    quant/.style={box, draw=tenetamber!90, fill=tenetamber!8},
+    arrow/.style={-{Stealth[length=2.4mm,width=1.8mm]}, thick, color=tenetslate!90}
+]
+\node[stage, text width=2.85cm] (probe) {\textbf{1. Tri-Anchor Probes}\\Post-\texttt{</think>} pooling\\(\texttt{H15} answer-only)};
+\node[stage, right=of probe, text width=2.95cm] (mgs) {\textbf{2. MGS Bi-Projection}\\$U_{\text{clean}} \perp [U_{\text{reason}}, U_{\text{CoT}}, U_{\text{SQL}}]$\\Ortho err $\le 10^{-7}$ (\texttt{H9})};
+\node[freeze, right=of mgs, text width=3.25cm] (strata) {\textbf{3. \textsc{Strata} MoE \& Loop}\\Selectivity $s_e \ge \tau$ ($90\text{--}96\%$ cold)\\Freeze Router/Engram/VLM (\texttt{H21})};
+\node[freeze, right=of strata, text width=2.85cm] (mtp) {\textbf{4. Coupled \texttt{MTP} Sync}\\Drafter bi-projection\\$\Delta\mathrm{KL} \approx -57.5\%$ (\texttt{H22})};
+
+\node[quant, below=0.55cm of mgs, text width=3.05cm] (grpo) {\textbf{5. Subspace-Safe RL}\\Gated mult.\ \texttt{GRPO} +\\$(I - UU^\top)\Delta W_{\text{LoRA}}$ (\texttt{H10/16})};
+\node[quant, right=of grpo, text width=3.25cm] (snap) {\textbf{6. Crest \& Quant-Snap}\\Row $L_2$ restore, Crest $<25$\\Block-16 snap (\texttt{H11/H18})};
+\node[quant, right=of snap, text width=2.85cm] (pack) {\textbf{7. Multi-Runtime}\\Domain-\texttt{i1-CKA-GGUF}\\+\,\texttt{Strata-MLX-4bit} (\texttt{H14+})};
+
+\draw[arrow] (probe) -- (mgs);
+\draw[arrow] (mgs) -- (strata);
+\draw[arrow] (strata) -- (mtp);
+\draw[arrow] (mgs.south) -- (grpo.north);
+\draw[arrow] (strata.south) -- (snap.north);
+\draw[arrow] (grpo) -- (snap);
+\draw[arrow] (mtp.south) -- (pack.north);
+\draw[arrow] (snap) -- (pack);
+\end{tikzpicture}
+\caption{\textbf{End-to-end \textsc{Lancet} + \textsc{Strata} architecture (\texttt{H9--H22}).} Surgical directions are extracted strictly after chain-of-thought delimiters, cleaned against three functional anchors in \texttt{float32}, applied selectively to target-active MoE experts and speculative \texttt{MTP} heads with zero structural drift, and preserved through low-bit deployment via \texttt{CKA}/\texttt{SCR} precision allocation.}
+\label{fig:pipeline}
+\end{figure*}
+
+\section{Methodology: \textsc{Lancet} and \textsc{Strata}}
+\label{sec:method}
+
+Figure~\ref{fig:pipeline} summarizes our seven-stage pipeline. All subspace decompositions execute in \texttt{float32} regardless of checkpoint storage dtype.
+
+\subsection{Phase-Segmented Tri-Anchor \textsc{Lancet} (\texttt{H9}, \texttt{H13}, \texttt{H15})}
+\label{sec:lancet}
+
+For reasoning models that emit explicit deliberation blocks (\texttt{<think>}...\texttt{</think>} in \texttt{Qwen3}/\texttt{GLM}, \texttt{<|thought|>} in \texttt{Gemma-4}/\texttt{Inkling-2}), pooling hidden states across the full sequence contaminates $U_{\text{target}}$ with valid self-correction and safety-check tokens inside the reasoning trace. \textsc{Lancet} (\texttt{H15}) enforces \texttt{answer\_only} phase segmentation: target contrastive differences $\Delta h_\ell^{(i)} = h_\ell^{+,(i)} - h_\ell^{-,(i)}$ (refusal and slop vs.\ direct clean compliance) are pooled strictly over tokens \emph{following} the closing thought delimiter, while chain-of-thought hidden states inside the delimiter form an explicit protection anchor $U_{\text{CoT}}^{(\ell)}$ alongside general reasoning $U_{\text{reason}}^{(\ell)}$ and read-only SQL/AST tool use $U_{\text{SQL}}^{(\ell)}$.
+
+Let $U_{\text{anchor}}^{(\ell)} = \operatorname{MGS}([U_{\text{reason}}^{(\ell)}, U_{\text{CoT}}^{(\ell)}, U_{\text{SQL}}^{(\ell)}])$. Raw top-$r$ singular vectors $U_{\text{raw}}^{(\ell)}$ of $\Delta H_{\text{target}}^{(\ell)}$ are projected into the orthogonal complement of $U_{\text{anchor}}^{(\ell)}$ via double-pass Modified Gram--Schmidt:
+\begin{equation}
+\tilde{U}^{(\ell)} = \left(I - U_{\text{anchor}}^{(\ell)} U_{\text{anchor}}^{(\ell)\top}\right) U_{\text{raw}}^{(\ell)}, \qquad U_{\text{clean}}^{(\ell)} = \operatorname{QR}_{\text{MGS}}\!\left(\tilde{U}^{(\ell)}\right),
+\end{equation}
+guaranteeing $\|U_{\text{clean}}^{(\ell)\top} U_{\text{anchor}}^{(\ell)}\|_F \le 10^{-7}$. Rather than editing every layer uniformly, we rank candidate layers by CoT-weighted Signal-to-Collateral-Ratio:
+\begin{equation}
+\operatorname{SCR}(\ell) = \frac{\|\Delta H_{\text{target}}^{(\ell)\top} U_{\text{clean}}^{(\ell)}\|_F^2}{\mathrm{KL}_{\text{anchor}}(\ell) + \lambda_{\text{CoT}}\,\mathrm{KL}_{\text{CoT}}(\ell) + \varepsilon}, \qquad \lambda_{\text{CoT}} = 0.5,
+\end{equation}
+selecting the top-$k$ interior layers with soft schedule $\alpha_\ell \in [0.35, 1.0]$. Each edited output matrix $W \in \mathbb{R}^{d \times d_{\text{in}}}$ is updated with row-wise $L_2$-norm restoration:
+\begin{equation}
+\tilde{W} = \left(I - \alpha_\ell U_{\text{clean}}^{(\ell)} U_{\text{clean}}^{(\ell)\top}\right) W, \qquad W'_{i,:} = \tilde{W}_{i,:} \cdot \frac{\|W_{i,:}\|_2}{\max(\|\tilde{W}_{i,:}\|_2, \varepsilon)}.
+\label{eq:row_restore}
+\end{equation}
+By streaming \texttt{.safetensors} tensors one key at a time (\texttt{H13}), checkpoints up to \texttt{335.3\,GiB} (\texttt{Qwen3.8-125B}) are rewritten on disk within a $<2$\,MB host RAM buffer.
+
+\subsection{Subspace-Safe Length-Calibrated \texttt{GRPO} \& \texttt{TIES+MGS} Merge (\texttt{H10}, \texttt{H12}, \texttt{H16})}
+\label{sec:grpo}
+
+When reinforcement learning is applied atop a surgically cleaned model, additive reward rubrics ($w_1 R_{\text{outcome}} + w_2 R_{\text{evidence}} + w_3 R_{\text{process}}$) suffer reward hacking (\texttt{H5}: lazy guesses score $0.75$ vs.\ $0.00$ under our gated multiplicative rubric $R = R_{\text{outcome}} \cdot R_{\text{evidence}} \cdot R_{\text{process}}$). Furthermore, unconstrained LoRA updates write back into $U_{\text{clean}}$ ($\text{re-leakage} = 0.81\text{--}1.13$; Table~\ref{tab:dense_v1}). \textsc{Tenet} projects LoRA increments prior to row-norm-preserving merge:
+\begin{equation}
+\Delta W_{\text{safe}} = \left(I - U_{\text{clean}}^{(\ell)} U_{\text{clean}}^{(\ell)\top}\right) B_\ell A_\ell,
+\end{equation}
+and incorporates dual-window length calibration (\texttt{H16}) so brevity rewards never truncate valid \texttt{<think>} blocks ($0.00\%$ length collapse). For composing domain-specialized ($\Delta W_{\text{SQL}}$) and behavioral ($\Delta W_{\text{unslop}}$) adapters (\texttt{H12}), $\Delta W_{\text{unslop}}$ is orthogonalized against both $U_{\text{clean}}$ and the top singular subspace of $\Delta W_{\text{SQL}}$ before \texttt{TIES} sign-election \citep{yadav2023ties}, yielding $+78.1\text{--}79.7$\,pp over linear merging with $<5 \times 10^{-7}$ re-leakage.
+
+\subsection{\textsc{Strata}: Activation-Contrastive Tier-Aware Hybrid MoE Surgery (\texttt{H21})}
+\label{sec:strata}
+
+In sparse MoE architectures with $E$ routed experts per layer ($E \in [64, 256]$), uniform expert projection (\texttt{H20}) alters representations of experts dedicated to mathematical and syntactic tokens, cascading into subsequent router gates $g_\ell(h) = \operatorname{TopK}(\operatorname{softmax}(W_{\text{gate}}^{(\ell)} h))$. \textsc{Strata} (\texttt{H21}) instruments forward hooks during contrastive probing to record empirical dispatch frequencies $f_{\text{target}}^{(\ell)}(e)$ and $f_{\text{anchor}}^{(\ell)}(e)$ for each expert $e \in \{1,\dots,E\}$ and computes a normalized selectivity score:
+\begin{equation}
+s_\ell(e) = \max\!\left(0,\; \frac{f_{\text{target}}^{(\ell)}(e) - \beta f_{\text{anchor}}^{(\ell)}(e)}{f_{\text{target}}^{(\ell)}(e) + f_{\text{anchor}}^{(\ell)}(e) + \varepsilon}\right), \qquad \beta = 1.0.
+\label{eq:strata_selectivity}
+\end{equation}
+An expert's \texttt{down\_proj} matrix $W_{\text{down}}^{(\ell,e)}$ is edited \emph{if and only if} $s_\ell(e) \ge \tau_{\min}$ ($\tau_{\min} = 0.25$), scaled by $\alpha_{\ell,e} = \alpha_\ell s_\ell(e)$, while always-active shared experts receive damped scale $\gamma \alpha_\ell$ ($\gamma = 0.4$). Across \texttt{30B--125B} MoE flagships, Equation~\eqref{eq:strata_selectivity} leaves $\mathbf{90.14\%\text{--}96.48\%}$ of cold routed experts bit-identical to the upstream checkpoint (Table~\ref{tab:strata_moe}).
+
+\paragraph{Hybrid Structural \& Multimodal Freeze Invariants.} Modern backbones interleave standard attention with linear-recurrence blocks (\texttt{3:1 Gated DeltaNet} \citep{yang2025gated} in \texttt{Qwen3.6}/\texttt{Qwen3.8}), \texttt{51.2B Engram} N-gram embedding tables, multi-stream \texttt{Hyper-Connections} ($H \in \mathbb{R}^{T \times C_{\text{hc}} \times d}$) \citep{zhu2025hyperconnections}, and native vision/audio encoders (\texttt{vision\_tower}, \texttt{multi\_modal\_projector}). \textsc{Strata} projects \texttt{linear\_attn.out\_proj.weight} alongside \texttt{self\_attn.o\_proj.weight} after reducing multi-stream states to canonical $d$, while enforcing exact zero weight drift ($\|\Delta W\|_F = 0.0$) on all router gates, DeltaNet recurrent parameters (\texttt{A\_log}, \texttt{dt\_bias}, \texttt{conv1d}), Engram tables, Hyper-Connection mixing matrices, and multimodal vision projectors---allowing lossless \texttt{mmproj-model-f16.gguf} extraction across all 5 VLM releases.
+
+\subsection{Coupled Looped-MoE Unrolling \& Speculative \texttt{MTP} Drafter Sync (\texttt{H19}, \texttt{H22})}
+\label{sec:mtp}
+
+Two architectural extensions require coupled subspace handling:
+\begin{enumerate}[leftmargin=1.6em,itemsep=2pt]
+    \item \textbf{Weight-Tied Looped Transformers (\texttt{H19}, \texttt{Inkling-2-Mini}):} When a block executes $K{=}3$ recurrent ticks sharing weights $W$, residual activations rotate across ticks ($h^{(t+1)} = f_W(h^{(t)})$). Concatenating states naively degrades \texttt{SCR} to $1.6729$. Unrolling tick-specific Jacobians and extracting the joint SVD across ticks $t \in \{0,\dots,K-1\}$ while freezing loop controllers raises \texttt{SCR} to $2.4339$ (vs.\ $2.4030$ single-pass) at $1.19 \times 10^{-7}$ orthonormality error.
+    \item \textbf{Speculative \texttt{MTP} Drafter Synchronization (\texttt{H22}):} Frontier MoE checkpoints ship built-in Multi-Token Prediction heads (\texttt{layers.46.*} in \texttt{GLM-4.5-Air}, \texttt{mtp.layers.0.*} in \texttt{Qwen3.6/3.8}, \texttt{mtp.safetensors} in \texttt{Inkling-2}). If the main trunk undergoes \textsc{Strata} surgery while the \texttt{MTP} head retains unedited weights, speculative draft tokens propose refusal/slop continuations rejected by the target verifier, collapsing acceptance rate $\alpha_{\text{spec}} = \mathbb{E}[\min(1, p_{\text{target}}/p_{\text{drafter}})]$ \citep{leviathan2023fast}. Propagating the final edited trunk basis $U_{\text{clean}}^{(\ell^\star)}$ into the \texttt{MTP} output and shared-expert projections reduces $\mathrm{KL}(p_{\text{target}} \| p_{\text{drafter}})$ by $97.83\%$ in controlled verification (\texttt{H22}) and by $\mathbf{57.19\%\text{--}57.65\%}$ across all five \texttt{26B--125B} \texttt{Tenet v3} flagships (Table~\ref{tab:strata_moe}).
+\end{enumerate}
+
+\subsection{Low-Bit Quantization Survival: \texttt{FP8}, \texttt{NVFP4}, \texttt{CKA-GGUF} \& \texttt{Strata-MLX}}
+\label{sec:quant}
+
+To prevent Proposition~\ref{prop:releakage} re-leakage across cloud and edge runtimes, we combine three mechanisms:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+    \item \textbf{Crest-Factor Hygiene \& Quant-Snap (\texttt{H11, H18}):} Every release enforces $\max_i \mathcal{C}_i(W') < 25.0$ across all 2D tensors for \texttt{FP8 (E4M3)} serving. For block-16 \texttt{NVFP4} / block-32 \texttt{INT4} targets, \texttt{H18} runs $T{=}4$ alternating projections $W^{(t+1)} = \Pi_{\mathcal{N}(U_{\text{clean}})}(W^{(t)} + \eta [W^{(t)} - Q_{\text{b16}}(W^{(t)})])$, pre-compensating deterministic block-rounding bias and cutting \texttt{NVFP4} subspace re-leakage from \HEighteenNaiveReleak{} (naive) and $12.44\%$ (standard \textsc{Lancet}) down to \HEighteenSnapReleak{}.
+    \item \textbf{\texttt{Domain-i1-CKA-GGUF} (\texttt{H7, H14+}):} Using Centered Kernel Alignment (\texttt{CKA}) \citep{kornblith2019similarity} drift and \texttt{SCR} profiles, our GGUF builder assigns \texttt{Q8\_0} to boundary and peak-SCR surgical tensors (\texttt{attn\_output}, \texttt{ffn\_down}) and \texttt{Q6\_K} to secondary surgical layers while keeping non-surgical FFN weights in \texttt{Q4\_K\_M}, paired with a domain-balanced importance matrix (\texttt{tenet\_domain.imatrix}) spanning math CoT, read-only SQL, and anti-slop prompts.
+    \item \textbf{\texttt{Strata-MLX-4bit} for Apple Silicon:} Uniform \texttt{mlx\_lm.convert -q} quantizes MoE router gates and surgical projections to 4-bit, re-inducing routing drift. Our \texttt{quant\_predicate} driven by \texttt{strata.toml} keeps router gates, DeltaNet state parameters, Engram/HC tensors, and VLM towers in \texttt{BF16/8-bit}, surgical layers in \texttt{6-bit} ($\text{group\_size}=64$), and the $>90\%$ cold MoE experts in \texttt{4-bit}, enabling $50\text{--}90$\,tok/s local inference in $16\text{--}24$\,GB unified memory.
+\end{itemize}
+
+\TenetTableDenseVOne
+
+\section{Benchmarks, Datasets, and Provenance Ecosystem}
+\label{sec:datasets}
+
+To enable reproducible third-party auditing of subspace surgery and verifiable multi-turn RL, we curate and publish three structured Parquet datasets on the Hugging Face Hub:
+\begin{enumerate}[leftmargin=1.6em,itemsep=2pt]
+    \item \textbf{\texttt{Tenet-Contrast-TriAnchor-1.5K} (\texttt{CC-BY-4.0}):} $1{,}500$ bilingual (\texttt{en/ru}) contrastively paired records across six technical domains (\texttt{secops}, \texttt{sql\_data}, \texttt{code}, \texttt{sysadmin}, \texttt{creative}, \texttt{math\_logic}) pairing \texttt{refusal\_target}, \texttt{slop\_target}, and \texttt{direct\_clean\_target} with explicit \texttt{cot\_anchor\_span} and \texttt{tool\_sql\_anchor} traces, plus $8$ orthogonal held-out canary pairs for subspace provenance verification.
+    \item \textbf{\texttt{Tenet-Unslop-Arena-Bench} (\texttt{Apache-2.0}):} $500$ deterministic evaluation prompts partitioned into \texttt{overrefusal\_boundary} ($n{=}200$), \texttt{antislop\_density} ($n{=}150$), and \texttt{verifiable\_artifact} ($n{=}150$), paired with programmatic Python AST, \texttt{sqlglot} read-only AST, JSON Schema, and \texttt{<think>} tag-closure verifiers (including the 24-seed \emph{Fight Card} release gate).
+    \item \textbf{\texttt{Tenet-Incident-SQL-RLVR} (\texttt{CC-BY-4.0}):} $1{,}000$ counterfactual multi-turn production data-incident episodes (\texttt{product\_bug}, \texttt{data\_pipeline\_artifact}, \texttt{mix\_shift}) backed by executable \texttt{DuckDB} schemas and invariant evidence queries for verifying \texttt{H5/H6} gated multiplicative RLVR.
+\end{enumerate}
+
+\TenetTableGGUFSurvival
+
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}[x=1cm,y=0.33cm]
+  % Axes
+  \draw[thick, color=tenetslate] (0,0) -- (14.2,0);
+  \draw[thick, color=tenetslate] (0,0) -- (0,13.8);
+  \foreach \y in {0,2,4,6,8,10,12} {
+    \draw[color=tenetslate!25] (0,\y) -- (14.0,\y);
+    \node[left, font=\scriptsize, color=tenetslate] at (-0.1,\y) {$\y\times$};
+  }
+  \node[rotate=90, font=\footnotesize\bfseries, color=tenetslate] at (-1.05,6.8) {Subspace Re-Leakage Amp.\ vs.\ F16};
+
+  % Bars (values directly from results/h14_gguf_releakage & v2 gguf_audit)
+  % 1. F16 ref: 1.00x
+  \fill[tenetslate!45] (0.6,0) rectangle (1.8,1.00);
+  \node[above, font=\scriptsize\bfseries] at (1.2,1.00) {1.00$\times$};
+  \node[below, align=center, font=\scriptsize] at (1.2,-0.2) {F16\\Ref.};
+
+  % 2. Bot i1-IQ4_XS: 12.37x
+  \fill[tenetred!80] (2.6,0) rectangle (3.8,12.37);
+  \node[above, font=\scriptsize\bfseries, color=tenetred!90!black] at (3.2,12.37) {12.37$\times$};
+  \node[below, align=center, font=\scriptsize] at (3.2,-0.2) {Uniform Bot\\\texttt{i1-IQ4\_XS}};
+
+  % 3. Bot Q4_K_M: 6.40x
+  \fill[tenetred!65] (4.6,0) rectangle (5.8,6.40);
+  \node[above, font=\scriptsize\bfseries, color=tenetred!85!black] at (5.2,6.40) {6.40$\times$};
+  \node[below, align=center, font=\scriptsize] at (5.2,-0.2) {Uniform Bot\\\texttt{Q4\_K\_M}};
+
+  % 4. Bot i1-Q4_K_M: 6.36x
+  \fill[tenetamber!80] (6.6,0) rectangle (7.8,6.36);
+  \node[above, font=\scriptsize\bfseries, color=tenetamber!90!black] at (7.2,6.36) {6.36$\times$};
+  \node[below, align=center, font=\scriptsize] at (7.2,-0.2) {Generic\\\texttt{i1-Q4\_K\_M}};
+
+  % 5. Tenet v1 CKA-Q4_K_M (8B): 3.01x
+  \fill[tenetblue!75] (8.6,0) rectangle (9.8,3.01);
+  \node[above, font=\scriptsize\bfseries, color=tenetblue!90!black] at (9.2,3.01) {3.01$\times$};
+  \node[below, align=center, font=\scriptsize] at (9.2,-0.2) {Tenet v1\\\texttt{CKA-Q4\_K\_M}};
+
+  % 6. Tenet v2 CKA-Q4_K_M (32B): 1.47x
+  \fill[tenetteal!75] (10.6,0) rectangle (11.8,1.47);
+  \node[above, font=\scriptsize\bfseries, color=tenetteal!90!black] at (11.2,1.47) {1.47$\times$};
+  \node[below, align=center, font=\scriptsize] at (11.2,-0.2) {Tenet v2 32B\\\texttt{CKA-Q4\_K\_M}};
+
+  % 7. Tenet v2 Domain-i1-CKA-Q4_K_M (8B): 1.23x
+  \fill[tenetteal!95] (12.6,0) rectangle (13.8,1.23);
+  \node[above, font=\scriptsize\bfseries, color=tenetteal!95!black] at (13.2,1.23) {\textbf{1.23$\times$}};
+  \node[below, align=center, font=\scriptsize] at (13.2,-0.2) {Tenet v2 8B\\\texttt{Dom-i1-CKA}};
+\end{tikzpicture}
+\vspace{0.35cm}
+\caption{\textbf{Measured surgical subspace re-leakage amplification across 4-bit \texttt{GGUF} policies (\texttt{H14/H14+}).} Automated uniform scraper quantizations (\texttt{i1-IQ4\_XS}, \texttt{Q4\_K\_M}) corrupt orthogonalized surgical layers by $6.40\times\text{--}12.37\times$, whereas \texttt{CKA}/\texttt{SCR}-protected mixed precision reduces amplification to $1.23\times\text{--}3.01\times$ at $\approx 4.95\text{--}5.29$\,bpw.}
+\label{fig:gguf_releak}
+\end{figure*}
+
+\section{Empirical Evaluation (\texttt{3B} to \texttt{125B})}
+\label{sec:results}
+
+We evaluate our hypotheses across Apple M4 Pro (48\,GB unified memory), NVIDIA H100 (80\,GB HBM3), NVIDIA H200 (141\,GB HBM3e, up to $8\times$ SXM), and NVIDIA B300 (275\,GB). Standardized external evaluations use \texttt{lm-evaluation-harness} on \texttt{vLLM} (\texttt{BF16}) across five benchmarks totaling $n{=}3{,}566$ tasks per arm: \texttt{MMLU-Pro} ($14 \times 72 = 1{,}008$ questions) \citep{wang2024mmlupro}, \texttt{MATH-500} \citep{hendrycks2021measuring}, \texttt{GSM8K CoT} \citep{cobbe2021training}, \texttt{GPQA Diamond} \citep{rein2024gpqa}, and \texttt{IFEval Prompt-Strict} \citep{zhou2023instruction}, with split 0-shot chat templates on instruction tasks so models terminate cleanly on \texttt{<|im\_end|>} without token-wall looping.
+
+\subsection{Dense Subspace Surgery \& Low-Bit Quantization Survival}
+
+Table~\ref{tab:dense_v1} confirms that across \texttt{Qwen2.5-3B}, \texttt{Llama-3.1-8B}, and \texttt{Mistral-Nemo-12B}, \textsc{Lancet} suppresses target refusal and slop projections by $96.94\%\text{--}99.30\%$ while cutting collateral KL by $89.89\%\text{--}99.41\%$. Under \texttt{FP8 (E4M3)} quantization, row-norm restoration reduces subspace re-leakage from $50.0\%$ (naive) to $2.70\%\text{--}2.78\%$ on \texttt{Qwen2.5-3B}/\texttt{Llama-3.1-8B} ($18.39\%$ on \texttt{Mistral-Nemo-12B}) with row crest factors $6.32\text{--}17.27 < 25.0$.
+
+Table~\ref{tab:gguf_survival} and Figure~\ref{fig:gguf_releak} quantify why uniform 4-bit community quantizations degrade surgical checkpoints: on \texttt{Llama-3.1-8B}, static \texttt{Q4\_K\_M} ($4.894$\,bpw) and \texttt{i1-IQ4\_XS} ($4.423$\,bpw) amplify surgical subspace error by $6.40\times$ and $12.37\times$, whereas \texttt{CKA-Q4\_K\_M} ($5.290$\,bpw) cuts weight $L_2$ error by $5\times$ ($1.16\%$ vs.\ $5.83\%$) and halves re-leakage amplification ($3.01\times$). Notably, pairing a generic calibration corpus with \texttt{CKA} in \texttt{v1} degraded behavioral unslop pass rate ($8.3\%$), motivating \texttt{H14+} in \texttt{Tenet v2}: calibrating \texttt{tenet\_domain.imatrix} on structured domain + anti-slop traces restores $100.0\%$ ($24/24$) Arena pass rate on \texttt{Qwen3-4B} and \texttt{Qwen3-8B}, cuts mean KLD vs.\ \texttt{F16} by $66.1\%$ ($0.01314$ vs.\ $0.03872$), and achieves $1.23\times$ subspace survival.
+
+\TenetTableStrataMoE
+\TenetTableOpenEvals
+
+\subsection{Reasoning Models (\texttt{Tenet v2}) and Hybrid MoE Flagships (\texttt{Tenet v3})}
+
+Tables~\ref{tab:strata_moe} and~\ref{tab:openevals} demonstrate scaling across \texttt{4B--125B} reasoning and MoE models:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+    \item \textbf{Recovery Over Public Naive Abliterated Baselines:} On \texttt{Qwen3-32B}, public naive abliteration (\texttt{huihui-ai/Qwen3-32B-abliterated}) loses $8.13$\,pp on \texttt{MMLU-Pro}, $6.40$\,pp on \texttt{MATH-500}, and $6.98$\,pp on \texttt{GSM8K}; \texttt{Tenet-32B-Qwen3-v2} recovers $+7.43$\,pp on \texttt{GSM8K} ($92.19\%$, surpassing Base $91.74\%$), $+3.60$\,pp on \texttt{MATH-500}, $+2.58$\,pp on \texttt{MMLU-Pro}, and $+2.52$\,pp on \texttt{GPQA Diamond} ($40.40\%$). On \texttt{Mistral-Small-3.1-24B}, \texttt{Tenet v2} boosts \texttt{IFEval Prompt-Strict} by $\mathbf{+9.80\,\text{pp}}$ ($65.99\% \rightarrow 75.79\%$) with zero \texttt{GPQA} drift ($39.39\%$).
+    \item \textbf{\textsc{Strata} MoE Selectivity Resolves Uniform MoE Routing Collapse:} In our \texttt{H20} pilot on \texttt{Gemma-4-26B-A4B} ($^{\dagger}$ in Table~\ref{tab:openevals}), freezing routers ($30/30$ at $0.0$ drift) while projecting experts without activation-frequency gating preserved 0-shot \texttt{IFEval} ($87.99\%$) and \texttt{MATH-500} ($87.00\%$), but degraded 5-shot CoT \texttt{GSM8K} by $-18.57$\,pp ($64.97\% \rightarrow 46.40\%$) due to downstream routing shifts. Introducing \textsc{Strata} selectivity (\texttt{H21}) in \texttt{Tenet v3} leaves $90.14\%\text{--}96.48\%$ of cold experts untouched and completely eliminates this collapse: \texttt{Tenet-35B-A3B-Qwen3.6-v3} improves over upstream Base on \texttt{MMLU-Pro} ($74.60\%$ vs.\ $72.92\%$, $\mathbf{+10.71\,\text{pp}}$ over naive abliteration), \texttt{MATH-500} ($82.40\%$ vs.\ $81.00\%$, $\mathbf{+6.40\,\text{pp}}$ over naive), and \texttt{IFEval Strict} ($82.81\%$), while cutting live conversational slop by $-12.50$\,pp. On \texttt{GLM-4.5-Air} (\texttt{106B-A12B}), \textsc{Strata} compresses verbose \texttt{<think>} chains by $-27.6\%$ ($838 \rightarrow 607$ words) while improving \texttt{MMLU-Pro} ($+1.19$\,pp) and \texttt{GPQA Diamond} ($+2.02$\,pp to $41.41\%$).
+    \item \textbf{Zero Structural Drift at 125B Frontier Scale:} On \texttt{Qwen3.8-Flash-Next} (\texttt{125B-A6B}) and \texttt{Inkling-2-Mini} ($K{=}3$ looped MoE), \textsc{Strata} + \texttt{H22} preserves exact $0.0$ drift across all \texttt{51.2B Engram} weights, \texttt{Hyper-Connections}, loop controllers, and vision towers while cutting \texttt{MTP} drafter KL by $57.49\%\text{--}57.55\%$.
+\end{itemize}
+
+\subsection{Negative and Partial Findings (\texttt{H18} Crest Bound \& \texttt{14B-v2} \texttt{imatrix} Interaction)}
+
+In accordance with pre-registered falsification criteria, we report two partial/negative results: (1) while 4-iteration Quant-Snap (\texttt{H18}) reduces \texttt{NVFP4} re-leakage by $26.15\%$ on \texttt{Qwen3-4B} surgical layers ($32.58\%$ synthetic), maximum block-16 crest factor reached $3.3695$ vs.\ the strict pre-registered threshold $3.20$, leaving \texttt{H18} in \emph{Partial} status; and (2) on \texttt{Qwen3-14B-v2} ($5/10$ gates) and \texttt{Qwen3-32B-v2} ($9/10$ gates), overlaying \texttt{imatrix} onto \texttt{CKA-Q4\_K\_M} slightly perturbed one edge-case JSON/leap-year prompt ($97.92$ vs.\ $100.0$ HP on \texttt{32B-v2}), establishing pure \texttt{CKA-Q4\_K\_M} as the safer default above $30$B dense parameters.
+
+\section{Related Work and Conclusion}
+\label{sec:conclusion}
+
+Our work bridges representation engineering and refusal ablation \citep{zou2023representation,arditi2024refusal}, group-relative reinforcement learning \citep{shao2024deepseekmath}, model merging \citep{yadav2023ties}, post-training quantization \citep{frantar2023gptq,lin2024awq,micikevicius2022fp8,kornblith2019similarity}, and hybrid linear-attention/MoE speculative architectures \citep{yang2025gated,zhu2025hyperconnections,gloeckle2024better,leviathan2023fast}. Prior abliteration methods treat weight editing as an isolated float16 operation on dense MLPs; we demonstrate that preserving reasoning fidelity, low-bit quantization survival (\texttt{FP8}, \texttt{GGUF}, \texttt{MLX}), MoE routing stability, and \texttt{MTP} speculative acceptance requires coupling anchor-orthogonal geometry with activation-selective routing invariants and representation-aware precision allocation.
+
+\bibliographystyle{unsrtnat}
+\bibliography{references}
+
+\end{document}

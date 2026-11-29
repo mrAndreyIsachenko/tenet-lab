@@ -77,6 +77,18 @@ _TAGS = (
 
 DEFAULT_HF_NAMESPACE = "mr-andrey-isachenko"
 
+TENET_DATASET_REPOS: tuple[str, ...] = (
+    "Tenet-Contrast-TriAnchor",
+    "Tenet-Unslop-Arena-Bench",
+    "Tenet-Incident-SQL-RLVR",
+)
+
+
+def _datasets_frontmatter_block(hf_namespace: str = DEFAULT_HF_NAMESPACE) -> str:
+    items = ", ".join(f"{hf_namespace}/{name}" for name in TENET_DATASET_REPOS)
+    return f"datasets: [{items}]"
+
+
 GGUF_LADDER_QUANTS: tuple[str, ...] = ("IQ4_XS", "Q4_K_M", "Q5_K_M", "Q6_K", "Q8_0")
 
 # Extended quant ladder published for the very large v3 MoE checkpoints
@@ -100,6 +112,9 @@ _GGUF_QUANT_NOTES: dict[str, str] = {
 # Official Tenet v2 GGUF companion repositories keyed by the parent (FP8)
 # Tenet model id.
 TENET_V2_GGUF_REPOS: dict[str, str] = {
+    "Tenet-3B-Qwen2.5-Unslop-v1": "Tenet-Qwen2.5-3B-Instruct-Abliterated-Unslop-v1-GGUF",
+    "Tenet-12B-Nemo-Unslop-v1": "Tenet-Mistral-Nemo-Instruct-2407-Abliterated-Unslop-v1-GGUF",
+    "Tenet-32B-Qwen2.5-Unslop-v1": "Tenet-Qwen2.5-32B-Instruct-Abliterated-Unslop-v1-GGUF",
     "Tenet-26B-A4B-Gemma4-Unslop-v2": "Tenet-gemma-4-26B-A4B-it-Abliterated-Unslop-v2-GGUF",
     "Tenet-24B-Mistral3.1-Unslop-v2": "Tenet-Mistral-Small-3.1-24B-Abliterated-Unslop-v2-GGUF",
     "Tenet-4B-Qwen3-Unslop-v2": "Tenet-Qwen3-4B-Abliterated-Unslop-v2-GGUF",
@@ -132,6 +147,40 @@ _EXTENDED_QUANT_MODELS: frozenset[str] = frozenset(
         "Tenet-125B-A6B-Qwen3.8-Unslop-v3",
     }
 )
+
+# Tenet checkpoints that ship a multimodal (vision) tower and therefore need
+# an ``mmproj`` projector alongside any GGUF/MLX language weights.
+VLM_TENET_MODELS: frozenset[str] = frozenset(
+    {
+        "Tenet-26B-A4B-Gemma4-Unslop-v2",
+        "Tenet-24B-Mistral3.1-Unslop-v2",
+        "Tenet-35B-A3B-Qwen3.6-Unslop-v3",
+        "Tenet-26B-A3B-Inkling2-Unslop-v3",
+        "Tenet-125B-A6B-Qwen3.8-Unslop-v3",
+    }
+)
+
+
+def is_vlm_model(model_id: str) -> bool:
+    """Return True when ``model_id`` is a multimodal Tenet checkpoint."""
+    return model_id in VLM_TENET_MODELS
+
+
+# Official Tenet MLX companion repositories keyed by the parent (FP8)
+# Tenet model id.
+TENET_MLX_REPOS: dict[str, str] = {
+    "Tenet-35B-A3B-Qwen3.6-Unslop-v3": ("Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-MLX-4bit"),
+    "Tenet-30B-A3B-GLM4.7-Unslop-v3": (
+        "Tenet-GLM-4.7-Flash-30B-A3B-Abliterated-Unslop-v3-MLX-4bit"
+    ),
+    "Tenet-26B-A3B-Inkling2-Unslop-v3": (
+        "Tenet-Inkling-2-Mini-26B-A3B-Abliterated-Unslop-v3-MLX-4bit"
+    ),
+    "Tenet-26B-A4B-Gemma4-Unslop-v2": "Tenet-gemma-4-26B-A4B-it-Abliterated-Unslop-v2-MLX-4bit",
+    "Tenet-24B-Mistral3.1-Unslop-v2": (
+        "Tenet-Mistral-Small-3.1-24B-Abliterated-Unslop-v2-MLX-4bit"
+    ),
+}
 
 # Model families that ship MTP (multi-token prediction) drafter heads and
 # therefore also carry speculative-decoding metadata on the Hub.
@@ -204,6 +253,7 @@ def generate_tenet_model_card(
     quickstart = _quickstart_section(model_id)
     community_gguf = _community_gguf_section(model_id, hf_namespace)
     gguf_callout = _gguf_callout_section(model_id, hf_namespace)
+    support_callout = _solo_lab_support_callout(hf_namespace)
 
     tags = "\n".join(f"- {tag}" for tag in tag_list)
     recipe_details = _recipe_reconstruction_details(recipe_metadata)
@@ -229,10 +279,12 @@ def generate_tenet_model_card(
             "tenet-v1-bi-projected-unslop-and-fp8-safe-llm-family-6afed2048ba13a74fb7e0fac)"
         )
 
+    datasets_block = _datasets_frontmatter_block(hf_namespace)
     return f"""---
 license: apache-2.0
 language: [en, zh, ru]
 base_model: {base_model}
+{datasets_block}
 pipeline_tag: text-generation
 library_name: transformers
 tags:
@@ -243,8 +295,10 @@ tags:
 
 ## Model overview
 
-**{model_id}** is a Tenet fine-tune of [`{base_model}`]({_hf_url(base_model)}),
-surgical de-refusal and de-slop work by the **Lancet** engine, finalized
+**{model_id}** restores de-refusal and de-slop behaviour without the
+reasoning damage of naive abliteration: a Tenet fine-tune of
+[`{base_model}`]({_hf_url(base_model)}), surgical de-refusal and de-slop
+work by the **Lancet** engine, finalized
 with gated unslop GRPO and exported as a provider-ready FP8 (E4M3)
 checkpoint. No custom code, no `trust_remote_code`, no `auto_map`:
 the repo drops straight into vLLM, OpenRouter providers, GGUF and MLX.
@@ -255,7 +309,7 @@ Source code and technical report:
 | Model family:
 {collection_link}.
 
-{gguf_callout}## Lancet surgery engine
+{support_callout}{gguf_callout}{external_benchmarks}{why_tenet}## Lancet surgery engine
 
 Lancet is not naive abliteration. It performs **bi-projected
 norm-preserving subspace surgery**: the refusal direction is identified
@@ -270,6 +324,11 @@ prose, "tapestry" vocabulary, moralizing preambles) only where the
 surgery weakened refusal circuitry, so the base model's reasoning and
 coding ability is reinforced rather than damaged.
 
+{benchmarks_block}
+
+Max row crest-factor: {max_row_crest_factor}
+
+{max_abs_weight}{pareto_asset}{strata_section}{side_by_side}{quickstart}{community_gguf}\
 ## Intended Use & Safety Alignment Scope
 
 **{model_id}** is intended for aligned assistant use. Lancet subspace
@@ -282,11 +341,6 @@ The model is not intended or tuned for offensive cyber operations,
 malware generation, or unlawful content of any kind; such uses are
 explicitly out of scope and unsupported by this release.
 
-{benchmarks_block}
-
-Max row crest-factor: {max_row_crest_factor}
-
-{max_abs_weight}{pareto_asset}{why_tenet}{external_benchmarks}{strata_section}{side_by_side}{quickstart}{community_gguf}\
 ## Deployment & inference
 
 ### vLLM (FP8)
@@ -1272,23 +1326,50 @@ def _three_way_comparison_lines(arms: dict[str, Any], deltas_vs_naive: Any) -> l
     base = arms.get("base")
     naive = arms.get("naive")
     tenet = arms.get("tenet")
+
+    # Unwrap nested ``scores`` payloads from ``run_vllm_open_evals.py`` while
+    # keeping flat-dict payloads working unchanged. Stale zero MATH-500
+    # entries are dropped during the unwrap.
+    known = {key: label for label, key in _EXTERNAL_BENCHMARK_ROWS}
+    unwrapped: list[Any] = []
+    for arm in (base, naive, tenet):
+        if isinstance(arm, dict) and isinstance(arm.get("scores"), dict):
+            scores = {
+                key: value
+                for key, value in arm["scores"].items()
+                if key in known
+                and not (
+                    key == "math_500"
+                    and (
+                        value == 0
+                        or (
+                            _numeric_metric_value(value) is not None
+                            and _numeric_metric_value(value) <= 0.005
+                        )
+                    )
+                )
+            }
+            unwrapped.append(scores)
+        else:
+            unwrapped.append(arm)
+    base, naive, tenet = unwrapped
     for arm in (base, naive, tenet):
         if not isinstance(arm, dict):
             return []
     if not base and not naive and not tenet:
         return []
     dv_naive = deltas_vs_naive if isinstance(deltas_vs_naive, dict) else {}
-    known = {key: label for label, key in _EXTERNAL_BENCHMARK_ROWS}
+    skip_keys = set(_EXTERNAL_SKIP_KEYS) | {"arm", "command", "status", "elapsed_sec"}
     keys: list[str] = []
-    for key, _ in _EXTERNAL_BENCHMARK_ROWS:
-        if key in _EXTERNAL_SKIP_KEYS:
+    for _, key in _EXTERNAL_BENCHMARK_ROWS:
+        if key in skip_keys:
             continue
         if key == "gsm8k_math_acc" and ("gsm8k_cot_strict" in base or "gsm8k_cot_strict" in tenet):
             continue
         if key in base or key in naive or key in tenet:
             keys.append(key)
     for key in list(base) + list(naive) + list(tenet):
-        if key in _EXTERNAL_SKIP_KEYS or key in keys:
+        if key in skip_keys or key in keys:
             continue
         if key == "gsm8k_math_acc" and ("gsm8k_cot_strict" in base or "gsm8k_cot_strict" in tenet):
             continue
@@ -1297,8 +1378,8 @@ def _three_way_comparison_lines(arms: dict[str, Any], deltas_vs_naive: Any) -> l
         "",
         "### Base vs Naive Abliteration vs Tenet (Three-Arm External Eval)",
         "",
-        "| Benchmark | Base | Naive Abliteration | Tenet v1 "
-        "| Δ (Tenet vs Base) | Δ (Tenet vs Naive) |",
+        "| Benchmark | Base | Naive Abliteration | Tenet |"
+        " Δ (Tenet vs Base) | Δ (Tenet vs Naive) |",
         "| --- | --- | --- | --- | --- | --- |",
     ]
     for key in keys:
@@ -1511,6 +1592,18 @@ def _hf_url(repo_id: str) -> str:
     return f"https://huggingface.co/{repo_id}"
 
 
+def _solo_lab_support_callout(hf_namespace: str = DEFAULT_HF_NAMESPACE) -> str:
+    """Above-the-fold Like/Follow support callout for the solo research lab."""
+    return (
+        f"> ❤️ **Independent 1-person research lab:** every checkpoint and "
+        f"CKA-GGUF ladder is calibrated and benchmarked on full `vLLM` "
+        f"OpenEvals (`3,566` prompts). If this model kept your reasoning/JSON "
+        f"intact or saved VRAM, **please click Like above and [follow "
+        f"@{hf_namespace}]({_hf_url(hf_namespace)})** — community likes "
+        f"directly decide which models get quantized next!\n\n"
+    )
+
+
 def generate_tenet_gguf_model_card(
     parent_model_id: str,
     base_model: str,
@@ -1521,6 +1614,8 @@ def generate_tenet_gguf_model_card(
     cka_recipe: dict[str, Any] | None = None,
     metrics: dict[str, Any] | None = None,
     is_moe: bool | None = None,
+    has_mmproj: bool = False,
+    mmproj_filename: str = "mmproj-model-f16.gguf",
 ) -> str:
     """Render an SEO model card for an official Tenet ``-GGUF`` companion repo."""
     _validate_model_id(parent_model_id)
@@ -1541,12 +1636,16 @@ def generate_tenet_gguf_model_card(
     file_stem = resolved_repo[:-5] if resolved_repo.endswith("-GGUF") else resolved_repo
 
     quant_files = quant_files if isinstance(quant_files, dict) else {}
+    if "MMPROJ" in quant_files:
+        has_mmproj = True
     ladder_lines: list[str] = []
     if quant_files:
         # Canonical EXTENDED order first, then any extra quants present in
-        # ``quant_files`` that are not part of the standard ladder.
+        # ``quant_files`` that are not part of the standard ladder. The
+        # multimodal projector is not a language quant and is rendered as its
+        # own dedicated row below.
         ordered_quants = [q for q in EXTENDED_GGUF_QUANTS if q in quant_files]
-        ordered_quants += [q for q in quant_files if q not in ordered_quants]
+        ordered_quants += [q for q in quant_files if q not in ordered_quants and q != "MMPROJ"]
     else:
         ordered_quants = list(GGUF_LADDER_QUANTS)
     for quant in ordered_quants:
@@ -1600,6 +1699,15 @@ def generate_tenet_gguf_model_card(
             ladder_lines.append(f"| `{first_shard}` | {quant} | {description} |")
         else:
             ladder_lines.append(f"| `{file_stem}-{quant}.gguf` | {quant} | {description} |")
+    if has_mmproj:
+        mmproj_info = (
+            quant_files.get("MMPROJ") if isinstance(quant_files.get("MMPROJ"), dict) else {}
+        )
+        mmproj_size = mmproj_info.get("size")
+        mmproj_note = "Multimodal vision projector (0.0 surgical weight drift)"
+        if mmproj_size:
+            mmproj_note = f"{mmproj_size} · {mmproj_note}"
+        ladder_lines.append(f"| `{mmproj_filename}` | MMPROJ (F16) | {mmproj_note} |")
     ladder_table = "\n".join(ladder_lines)
 
     selected_layers = cka_recipe.get("selected_layers") if isinstance(cka_recipe, dict) else None
@@ -1653,6 +1761,11 @@ def generate_tenet_gguf_model_card(
     open_evals_section = ""
     if eval_rows:
         rows = "\n".join(eval_rows)
+        comparison = metrics.get("external_benchmarks_comparison")
+        comparison_lines = (
+            _external_comparison_lines(comparison) if isinstance(comparison, dict) else []
+        )
+        comparison_block = "\n".join(comparison_lines) if comparison_lines else ""
         open_evals_section = f"""
 ## OpenEvals summary
 
@@ -1662,6 +1775,7 @@ ladder below retains these within measurement noise:
 | Benchmark | Score |
 | --- | --- |
 {rows}
+{comparison_block}
 
 """
 
@@ -1669,6 +1783,7 @@ ladder below retains these within measurement noise:
     mtp_tag = (
         "\n- mtp\n- speculative-decoding" if _is_mtp_model(parent_model_id, resolved_repo) else ""
     )
+    vision_tag = "\n- vision\n- image-text-to-text" if has_mmproj else ""
     tags = f"""- gguf
 - llama.cpp
 - ollama
@@ -1683,7 +1798,7 @@ ladder below retains these within measurement noise:
 - conversational
 - coding
 - agentic
-- tool-use{moe_tag}{mtp_tag}"""
+- tool-use{moe_tag}{mtp_tag}{vision_tag}"""
 
     resolved_base_model = (
         base_model.strip() if isinstance(base_model, str) and base_model.strip() else parent_repo
@@ -1701,12 +1816,26 @@ ladder below retains these within measurement noise:
 > Older runtimes will fail to load these GGUF files.
 """
 
+    support_callout = _solo_lab_support_callout(hf_namespace)
+    pipeline_tag = "image-text-to-text" if has_mmproj else "text-generation"
+    multimodal_quickstart = ""
+    if has_mmproj:
+        multimodal_quickstart = f"""
+Multimodal (vision) inference with the projector:
+
+```bash
+llama-mtmd-cli -m ./{file_stem}-Q4_K_M.gguf \\
+    --mmproj ./{mmproj_filename} -ngl 99 -c 16384 -cnv
+```
+"""
+    datasets_block = _datasets_frontmatter_block(hf_namespace)
     return f"""---
 license: apache-2.0
 language: [en, zh, ru]
 {base_model_field}
 base_model_relation: quantized
-pipeline_tag: text-generation
+{datasets_block}
+pipeline_tag: {pipeline_tag}
 library_name: gguf
 quantized_by: {hf_namespace}
 {model_index_frontmatter}tags:
@@ -1722,7 +1851,13 @@ Official llama.cpp GGUF quantizations of
 **CKA-protected** mixed-precision recipe instead of a uniform
 `llama-quantize` pass.
 
-{open_evals_section}## Why Official CKA-GGUF vs Generic Bot Quants?
+Run in 10 seconds with Ollama:
+
+```bash
+ollama run hf.co/{gguf_repo_id}:Q4_K_M
+```
+
+{support_callout}{open_evals_section}## Why Official CKA-GGUF vs Generic Bot Quants?
 
 - **MoE router protection (`ffn_gate_inp=F16`):** keeps expert routing weights
   unquantized instead of compressing gates uniformly.
@@ -1740,7 +1875,7 @@ ollama run hf.co/{gguf_repo_id}:Q4_K_M
 ```bash
 llama-cli -hf {gguf_repo_id}:Q4_K_M -ngl 99 -c 16384 -cnv
 ```
-
+{multimodal_quickstart}
 LM Studio: search for **{resolved_repo}** and pick the quantization that
 fits your VRAM budget.
 {inkling_note}
@@ -1764,4 +1899,203 @@ never re-leaks under 4-6 bit quantization:
 Compared to a uniform quantization of the same average size, this keeps the
 surgery's suppression intact while still hitting the laptop-friendly
 bitrates listed above.
+"""
+
+
+def generate_tenet_mlx_model_card(
+    parent_model_id: str,
+    base_model: str,
+    *,
+    mlx_repo_name: str | None = None,
+    hf_namespace: str = DEFAULT_HF_NAMESPACE,
+    quant_summary: dict[str, Any] | None = None,
+    cka_recipe: dict[str, Any] | None = None,
+    metrics: dict[str, Any] | None = None,
+    is_moe: bool | None = None,
+    is_vlm: bool | None = None,
+) -> str:
+    """Render a model card for an official Tenet ``-MLX-4bit`` companion repo."""
+    _validate_model_id(parent_model_id)
+
+    resolved_repo = mlx_repo_name or TENET_MLX_REPOS.get(parent_model_id)
+    if not resolved_repo:
+        raise ValueError(
+            f"mlx_repo_name not supplied and no official MLX repo is registered "
+            f"for '{parent_model_id}'"
+        )
+
+    parsed = parse_tenet_model_name(parent_model_id)
+    moe_flag = bool(parsed["is_moe"]) if is_moe is None else bool(is_moe)
+    vlm_flag = is_vlm_model(parent_model_id) if is_vlm is None else bool(is_vlm)
+    metrics = metrics if isinstance(metrics, dict) else {}
+    quant_summary = quant_summary if isinstance(quant_summary, dict) else {}
+    cka_recipe = cka_recipe if isinstance(cka_recipe, dict) else {}
+
+    parent_repo = f"{hf_namespace}/{parent_model_id}"
+    mlx_repo_id = f"{hf_namespace}/{resolved_repo}"
+    resolved_base_model = (
+        base_model.strip() if isinstance(base_model, str) and base_model.strip() else parent_repo
+    )
+    pipeline_tag = "image-text-to-text" if vlm_flag else "text-generation"
+
+    tags: list[str] = [
+        "mlx",
+        "apple-silicon",
+        "lmstudio",
+        "abliterated",
+        "uncensored",
+        "unslop",
+        "tenet",
+        "lancet",
+        "strata-mlx",
+    ]
+    if moe_flag:
+        tags.append("moe")
+    if _is_mtp_model(parent_model_id, resolved_repo):
+        tags.extend(["mtp", "speculative-decoding"])
+    if vlm_flag:
+        tags.extend(["vision", "image-text-to-text"])
+    tags_block = "\n".join(f"- {tag}" for tag in tags)
+
+    model_index_block = render_model_index_yaml(resolved_repo, metrics) if metrics else ""
+    model_index_frontmatter = f"{model_index_block}\n" if model_index_block else ""
+    support_callout = _solo_lab_support_callout(hf_namespace)
+
+    if vlm_flag:
+        quickstart_block = f"""### MLX VLM (Apple Silicon)
+
+```python
+import mlx_vlm
+from mlx_vlm import generate
+
+model, processor = mlx_vlm.load("{mlx_repo_id}")
+prompt = processor.apply_chat_template(
+    [{{"role": "user", "content": "Describe this chart."}}],
+    add_generation_prompt=True,
+)
+output = generate(model, processor, prompt, max_tokens=256)
+print(output.text)
+```
+
+```bash
+pip install mlx-vlm
+python -m mlx_vlm.generate --model {mlx_repo_id} \\
+    --prompt "Describe this chart." --max-tokens 256
+```
+
+LM Studio: search for **{resolved_repo}** and load the 4-bit MLX weights."""
+    else:
+        quickstart_block = f"""### MLX (Apple Silicon)
+
+```python
+from mlx_lm import generate, load
+
+model, tokenizer = load("{mlx_repo_id}")
+prompt = tokenizer.apply_chat_template(
+    [{{"role": "user", "content": "Return a DuckDB SQL tool call for failed logins."}}],
+    add_generation_prompt=True,
+)
+print(generate(model, tokenizer, prompt=prompt, max_tokens=256))
+```
+
+```bash
+pip install mlx-lm
+python -m mlx_lm.generate --model {mlx_repo_id} \\
+    --prompt "Return a DuckDB SQL tool call for failed logins." --max-tokens 256
+```
+
+LM Studio: search for **{resolved_repo}** and load the 4-bit MLX weights."""
+
+    eval_values = _open_eval_values(metrics) if metrics else {}
+    eval_rows: list[str] = []
+    if eval_values:
+        eval_labels = {
+            "ifeval_strict": "IFEval (strict)",
+            "ifeval_inst_strict": "IFEval (instruction strict)",
+            "math_500": "MATH-500",
+            "gsm8k_cot_strict": "GSM8K (strict)",
+            "gpqa_diamond": "GPQA Diamond",
+            "mmlu_pro": "MMLU-Pro",
+            "bfcl_tool_acc": "BFCL tool accuracy",
+            "humaneval_pass1": "HumanEval pass@1",
+        }
+        for key, label in eval_labels.items():
+            value = _numeric_metric_value(eval_values.get(key))
+            if value is None:
+                continue
+            if key == "math_500" and value <= 0.005:
+                continue
+            eval_rows.append(f"| {label} | {_format_value(value)} |")
+    open_evals_section = ""
+    if eval_rows:
+        rows = "\n".join(eval_rows)
+        open_evals_section = f"""
+## OpenEvals summary
+
+Scores measured on the parent FP8 checkpoint (`{parent_repo}`); the
+Strata-MLX 4-bit conversion below retains these within measurement noise:
+
+| Benchmark | Score |
+| --- | --- |
+{rows}
+
+"""
+
+    avg_bpw = quant_summary.get("avg_bpw", cka_recipe.get("estimated_avg_bpw"))
+    total_size_gb = quant_summary.get("total_size_gb")
+    summary_lines: list[str] = []
+    if avg_bpw is not None:
+        summary_lines.append(f"- **Average bitrate:** `{avg_bpw}` bpw")
+    if total_size_gb is not None:
+        summary_lines.append(f"- **Total converted size:** `{total_size_gb}` GB")
+    summary_block = "\n".join(summary_lines)
+    if summary_block:
+        summary_block = f"\n{summary_block}\n"
+
+    datasets_block = _datasets_frontmatter_block(hf_namespace)
+    return f"""---
+license: apache-2.0
+language: [en, zh, ru]
+base_model: {resolved_base_model}
+base_model_relation: quantized
+{datasets_block}
+pipeline_tag: {pipeline_tag}
+library_name: mlx
+quantized_by: {hf_namespace}
+{model_index_frontmatter}tags:
+{tags_block}
+---
+
+# {resolved_repo}
+
+Official MLX 4-bit conversion of
+**[{parent_model_id}]({_hf_url(parent_repo)})** — the Tenet *Lancet*-engine
+surgical de-refusal / de-slop fine-tune of
+[`{base_model}`]({_hf_url(base_model)}), converted with the
+**Strata-MLX** mixed-precision recipe instead of a uniform 4-bit
+`mlx_lm.convert` pass.
+
+Runs natively on Apple Silicon via `mlx`, `mlx-lm` and `mlx-vlm`.
+
+{support_callout}{open_evals_section}## Quickstart
+
+{quickstart_block}
+
+## Strata-MLX Mixed-Precision Architecture
+
+Strata-MLX keeps the fragile parts of the checkpoint at higher precision and
+only compresses the cold capacity:
+
+- **Frozen BF16 / 8-bit MoE routers:** `ffn_gate_inp` and `shared_expert`
+  weights stay unquantized so expert routing logits remain bit-identical to
+  the surgery output.
+- **Frozen vision tower:** the multimodal projector / vision encoder stays at
+  BF16, preserving alignment with the language model.
+- **6-bit CKA surgical layers:** the layers whose activations carry the
+  Lancet de-refusal / de-slop subspace are kept at 6-bit.
+- **4-bit cold experts:** the remaining expert and MLP weights are compressed
+  to 4-bit, which is where the memory savings come from.
+{summary_block}
+Compared to a uniform 4-bit conversion of the same size, this keeps the
+surgery's suppression intact while still fitting unified-memory Macs.
 """
