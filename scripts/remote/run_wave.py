@@ -19,6 +19,16 @@ import sys
 from collections.abc import MutableMapping
 from pathlib import Path
 
+# Exit code the wave runner returns when the orchestration itself is
+# misconfigured (bad instance id, missing env contract, etc.).
+EX_CONFIG = 78
+
+# Child processes that exit with these codes failed for deterministic
+# reasons (bad config / unresolvable contract), not transient faults.
+# The wave runner collapses them to EX_CONFIG so the supervisor can tell
+# "retrying won't help" apart from "retry later".
+DETERMINISTIC_EXIT_CODES = (2, 78)
+
 # ModelId -> ReleaseId is 1:1 for this batch (model id equals release id).
 WAVE_SPECS: dict[int, dict[str, list[str]]] = {
     1: {
@@ -152,7 +162,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--env-file", default=".env")
     args = parser.parse_args(argv)
 
-    load_env_file(Path(args.env_file), os.environ)
+    env_file_path = Path(args.env_file)
+    load_env_file(env_file_path, os.environ)
+    # Overlay .env.runtime (if present next to the main env file) so it can
+    # override stale values picked up from .env, e.g. NEBIUS_INSTANCE_ID.
+    runtime_env_path = env_file_path.parent / ".env.runtime"
+    if runtime_env_path.is_file():
+        load_env_file(runtime_env_path, os.environ)
     commands = build_wave_commands(
         args.wave,
         models=args.models,
@@ -168,6 +184,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         for cmd in commands:
             subprocess.run(cmd, check=True)
+    except subprocess.CalledProcessError as exc:
+        if exc.returncode in DETERMINISTIC_EXIT_CODES:
+            # Deterministic failure (bad config / unresolvable contract):
+            # surface it as EX_CONFIG rather than a generic traceback.
+            return EX_CONFIG
+        return exc.returncode or 1
     finally:
         if not args.skip_s3_sync:
             # Best effort: never let the sync failure wedge the worker.

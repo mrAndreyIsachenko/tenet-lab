@@ -195,3 +195,23 @@
   become_user: "{{ tenet_user }}"
   register: runtime_verify
   changed_when: false
+
+- name: Check if flash-linear-attention and causal-conv1d are installed
+  ansible.builtin.command:
+    cmd: "{{ tenet_workdir }}/.venv/bin/python -c 'import fla, causal_conv1d'"
+  become_user: "{{ tenet_user }}"
+  register: hybrid_kernel_check
+  failed_when: false
+  changed_when: false
+
+# Best-effort install of hybrid linear-attention kernels (used by the
+# Qwen3.6 / Qwen3.8 model recipes). Without them, H21/H22 calibration
+# falls back to the slow PyTorch reference implementation, so a failure
+# here is recorded but must not fail provisioning.
+- name: Install flash-linear-attention and causal-conv1d into .venv
+  ansible.builtin.command:
+    cmd: uv pip install --no-build-isolation flash-linear-attention causal-conv1d
+    chdir: "{{ tenet_workdir }}"
+  become_user: "{{ tenet_user }}"
+  when: hybrid_kernel_check.rc != 0
+  failed_when: false

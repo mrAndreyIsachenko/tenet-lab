@@ -6,6 +6,7 @@ import json
 import shutil
 import subprocess
 import tempfile
+from datetime import UTC
 from pathlib import Path
 
 import yaml
@@ -94,12 +95,14 @@ def test_nebius_env_template_matches_nebius_ctl() -> None:
 
 
 def test_hf_token_resolution_and_idle_watchdog_guard() -> None:
-    """Watchdog pgrep covers foundry; runtime role resolves/asserts HF token; watchdog restarts."""
+    """Watchdog is lease-based (no pgrep); runtime resolves HF token; watchdog restarts."""
     watchdog_text = (REPO_ROOT / "scripts" / "remote" / "idle_watchdog.sh").read_text(
         encoding="utf-8"
     )
-    assert "run_tenet_v3_foundry" in watchdog_text
-    assert 'pgrep -f "run_tenet_v3_foundry' in watchdog_text
+    assert "pgrep -f" not in watchdog_text
+    assert ".pod_status.json" in watchdog_text
+    assert ".pod_stop_reason.json" in watchdog_text
+    assert ".env.runtime" in watchdog_text
 
     runtime_path = ANSIBLE_DIR / "roles" / "runtime" / "tasks" / "main.yml"
     runtime_data = yaml.safe_load(runtime_path.read_text(encoding="utf-8"))
@@ -140,6 +143,139 @@ def test_hf_token_resolution_and_idle_watchdog_guard() -> None:
     ]
     assert watchdog_tasks, "expected a systemd task for tenet-idle-watchdog.service"
     assert watchdog_tasks[0]["ansible.builtin.systemd"]["state"] == "restarted"
+
+
+def _write_watchdog_shims(bin_dir: Path, gpu_util: str) -> None:
+    """Mocked nvidia-smi + nebius shims for functional watchdog tests."""
+    nvidia_shim = bin_dir / "nvidia-smi"
+    nvidia_shim.write_text(f"#!/usr/bin/env bash\necho {gpu_util}\n", encoding="utf-8")
+    nvidia_shim.chmod(0o755)
+
+    nebius_shim = bin_dir / "nebius"
+    # The watchdog invokes `nebius --profile tenet-sa compute ...`, so match on
+    # the full argument string rather than fixed positions.
+    nebius_shim.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [[ "$*" == *"compute instance stop"* ]]; then\n'
+        '  printf "%s\\n" "$*" >> "${WATCHDOG_STOP_LOG}"\n'
+        "  exit 0\n"
+        "fi\n"
+        'if [[ "$*" == *"compute instance list"* ]]; then\n'
+        '  echo \'[{"metadata": {"id": "computeinstance-mock-123"}}]\'\n'
+        "  exit 0\n"
+        "fi\n"
+        "exit 1\n",
+        encoding="utf-8",
+    )
+    nebius_shim.chmod(0o755)
+
+
+def _write_watchdog_env(tmp_path: Path) -> tuple[Path, Path]:
+    """Build a fake tenet workdir + results dir; returns (workdir, results_dir)."""
+    workdir = tmp_path / "tenet-lab"
+    results_dir = workdir / "results"
+    results_dir.mkdir(parents=True)
+    scripts = tmp_path / "scripts-remote"
+    scripts.mkdir()
+    shutil.copy(REPO_ROOT / "scripts" / "remote" / "idle_watchdog.sh", scripts / "idle_watchdog.sh")
+    return workdir, results_dir
+
+
+def _watchdog_subprocess_env(tmp_path: Path, bin_dir: Path, results_dir: Path) -> dict:
+    env = dict(subprocess.os.environ)
+    env.update(
+        {
+            "PATH": f"{bin_dir}:{env['PATH']}",
+            # Pin HOME so the watchdog's PATH prefix ($HOME/.nebius/bin) resolves
+            # to the mocked shims instead of a real Nebius CLI installation.
+            "HOME": str(tmp_path / "home"),
+            "TENET_WORKDIR": str(tmp_path),
+            "RESULTS_DIR": str(results_dir),
+            "WATCHDOG_STOP_LOG": str(tmp_path / "stop.log"),
+        }
+    )
+    return env
+
+
+def test_idle_watchdog_functional_lease_and_shutdown(tmp_path: Path) -> None:
+    """Active lease suppresses shutdown; expired lease with idle GPU stops the instance."""
+    import time
+    from datetime import datetime
+
+    # Place the shims in $HOME/.nebius/bin, which idle_watchdog.sh prepends to
+    # PATH ahead of any real nebius/nvidia-smi binaries on the host.
+    bin_dir = tmp_path / "home" / ".nebius" / "bin"
+    bin_dir.mkdir(parents=True)
+    workdir, results_dir = _write_watchdog_env(tmp_path)
+    env = _watchdog_subprocess_env(tmp_path, bin_dir, results_dir)
+    env_file = tmp_path / ".env.runtime"
+    env_file.write_text("NEBIUS_INSTANCE_ID=\nNEBIUS_PROJECT_ID=project-mock\n", encoding="utf-8")
+
+    script = tmp_path / "scripts-remote" / "idle_watchdog.sh"
+
+    def run_watchdog(max_idle: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["bash", str(script), max_idle, "5"],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=30,
+        )
+
+    # --- Case 1: active lease (RUNNING, fresh, live supervisor pid) keeps the VM up.
+    now_iso = datetime.now(UTC).isoformat()
+    (results_dir / ".pod_status.json").write_text(
+        json.dumps(
+            {
+                "status": "RUNNING",
+                "supervisor_pid": subprocess.os.getpid(),
+                "updated_at": now_iso,
+                "last_progress_at": now_iso,
+            }
+        ),
+        encoding="utf-8",
+    )
+    # nvidia-smi reports idle GPU; watchdog loops, lease resets IDLE_COUNT.
+    _write_watchdog_shims(bin_dir, "1")
+    # One idle tick would trigger shutdown (MAX_IDLE_MINUTES=1); kill during the
+    # 60s sleep and verify no stop reason / no API stop call happened.
+    proc = subprocess.Popen(
+        ["bash", str(script), "1", "5"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=env,
+    )
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=10)
+    assert not (results_dir / ".pod_stop_reason.json").exists()
+    assert not (tmp_path / "stop.log").exists()
+
+    # --- Case 2: expired lease (stale updated_at) + idle GPU -> shutdown via Nebius API.
+    stale_iso = datetime.fromtimestamp(time.time() - 3600, tz=UTC).isoformat()
+    (results_dir / ".pod_status.json").write_text(
+        json.dumps(
+            {
+                "status": "RUNNING",
+                "supervisor_pid": subprocess.os.getpid(),
+                "updated_at": stale_iso,
+                "last_progress_at": stale_iso,
+            }
+        ),
+        encoding="utf-8",
+    )
+    result = run_watchdog("1")
+    assert result.returncode == 0, result.stderr
+    stop_reason = json.loads((results_dir / ".pod_stop_reason.json").read_text())
+    assert stop_reason["actor"] == "idle_watchdog"
+    assert stop_reason["reason"] == "idle_gpu"
+    assert stop_reason["instance_id"] == "computeinstance-mock-123"
+    assert "T" in stop_reason["timestamp_utc"]
+    stop_log = (tmp_path / "stop.log").read_text(encoding="utf-8")
+    assert "instance stop" in stop_log
+    assert "computeinstance-mock-123" in stop_log
 
 
 def test_ansible_structure_and_roles() -> None:
