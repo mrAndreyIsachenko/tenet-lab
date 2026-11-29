@@ -26,6 +26,7 @@ from huggingface_hub.errors import EntryNotFoundError, HfHubHTTPError
 
 from sml.hub.model_card import (
     _external_benchmarks_section,
+    _gguf_callout_section,
     _is_mtp_model,
     generate_tenet_gguf_model_card,
     render_model_index_yaml,
@@ -319,6 +320,12 @@ def _patch_base_readme(
                     f"{ext_sec}\n\n## Limitations",
                     1,
                 )
+
+    # 6.5. Inject Official GGUF banner on parent repo if missing
+    if "Official GGUF quants available" not in body:
+        banner = _gguf_callout_section(model_id, HF_NAMESPACE).strip()
+        if banner and "\n## " in body:
+            body = body.replace("\n## ", f"\n{banner}\n\n## ", 1)
 
     # Validate YAML frontmatter parses cleanly
     yaml.safe_load(fm_raw)
