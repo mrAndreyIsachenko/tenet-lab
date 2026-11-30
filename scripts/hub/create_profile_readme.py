@@ -23,7 +23,7 @@ pinned: false
 
 # Tenet Lab — Surgical De-Refusal, Unslop & CKA-Protected Quantization
 
-**Tenet** models are built with **Lancet** (norm-preserving, strata- & tier-aware subspace surgery) + **Gated Unslop GRPO** + **CKA-Protected Mixed-Precision GGUF** (router-frozen for MoE, CKA-protected sensitive layers kept at `Q6_K`/`Q8_0`). No `trust_remote_code`, no `auto_map` — drop-in for `llama.cpp`, `ollama`, `LM Studio`, `vLLM`, and `SGLang`.
+**Tenet** models are built with **Lancet** (norm-preserving, strata- & tier-aware subspace surgery) + **Gated Unslop GRPO** + **CKA-Protected Mixed-Precision GGUF & Strata-MLX** (router-frozen for MoE, CKA-protected sensitive layers kept at `Q6_K`/`Q8_0` or 6-bit MLX). No `trust_remote_code`, no `auto_map` — drop-in for `llama.cpp`, `ollama`, `LM Studio`, `mlx-lm` / `mlx-vlm` (Apple Silicon), `vLLM`, and `SGLang`.
 
 ---
 
@@ -35,13 +35,14 @@ pinned: false
 {JUST_DROPPED}
 ---
 
-## Collections & Tooling
+## Collections, Open Datasets & Tooling
 
-- **[Tenet v3 Collection](https://huggingface.co/collections/mr-andrey-isachenko/tenet-v3-strata-and-tier-aware-moe-lancet-h21-h22-6b095c687e525659415bd6f1)** — Strata & Tier-Aware MoE Lancet (`H21`/`H22`) + MTP-ready MoE checkpoints & GGUFs
-- **[Tenet v2 Collection](https://huggingface.co/collections/mr-andrey-isachenko/tenet-v2-thinking-safe-tri-anchor-unslop-and-domain-cka-gguf-6b00aec98d01429c224654d4)** — Thinking-Safe Tri-Anchor Unslop & Domain CKA-GGUF (`Qwen3`, `Mistral-Small-3.1`, `Gemma-4`)
+- **[Tenet v3 Collection](https://huggingface.co/collections/mr-andrey-isachenko/tenet-v3-strata-and-tier-aware-moe-lancet-h21-h22-6b095c687e525659415bd6f1)** — Strata & Tier-Aware MoE Lancet (`H21`/`H22`) + MTP-ready MoE checkpoints, GGUFs & Strata-MLX
+- **[Tenet v2 Collection](https://huggingface.co/collections/mr-andrey-isachenko/tenet-v2-thinking-safe-tri-anchor-unslop-and-domain-cka-gguf-6b00aec98d01429c224654d4)** — Thinking-Safe Tri-Anchor Unslop, Domain CKA-GGUF & Strata-MLX (`Qwen3`, `Mistral-Small-3.1`, `Gemma-4`)
 - **[Tenet v1 Collection](https://huggingface.co/collections/mr-andrey-isachenko/tenet-v1-bi-projected-unslop-and-fp8-safe-llm-family-6afed2048ba13a74fb7e0fac)** — Bi-Projected Unslop & FP8-Safe LLM Family
+- **Open Datasets:** [Tenet-Unslop-Arena-Bench](https://huggingface.co/datasets/mr-andrey-isachenko/Tenet-Unslop-Arena-Bench) · [Tenet-Contrast-TriAnchor](https://huggingface.co/datasets/mr-andrey-isachenko/Tenet-Contrast-TriAnchor) · [Tenet-Incident-SQL-RLVR](https://huggingface.co/datasets/mr-andrey-isachenko/Tenet-Incident-SQL-RLVR)
 - **[FP8 & Abliteration Inspector Space](https://huggingface.co/spaces/mr-andrey-isachenko/fp8-abliteration-inspector)** — Interactive layer-wise refusal projection, crest factor & surgical telemetry
-- **[GitHub: mrAndreyIsachenko/tenet-lab](https://github.com/mrAndreyIsachenko/tenet-lab)** — Surgery engine, OpenEvals harness & CKA-GGUF recipes
+- **[PyPI: `pip install tenet-lab`](https://pypi.org/project/tenet-lab/)** · **[GitHub: mrAndreyIsachenko/tenet-lab](https://github.com/mrAndreyIsachenko/tenet-lab)** — Open-source surgery CLI, OpenEvals harness, CKA-GGUF & Strata-MLX builders
 """
 
 NEW_V3_GGUF_REPOS = (
@@ -50,17 +51,27 @@ NEW_V3_GGUF_REPOS = (
     "Tenet-Qwen3.8-Flash-Next-125B-A6B-Abliterated-Unslop-v3-GGUF",
 )
 
+NEW_MLX_REPOS = (
+    "Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-MLX-4bit",
+    "Tenet-GLM-4.7-Flash-30B-A3B-Abliterated-Unslop-v3-MLX-4bit",
+    "Tenet-Inkling-2-Mini-26B-A3B-Abliterated-Unslop-v3-MLX-4bit",
+    "Tenet-gemma-4-26B-A4B-it-Abliterated-Unslop-v2-MLX-4bit",
+    "Tenet-Mistral-Small-3.1-24B-Abliterated-Unslop-v2-MLX-4bit",
+)
+
 QUICK_PICKER_ROWS = """| **8–12 GB VRAM / 16 GB Mac** | [Tenet-Qwen3-8B-Abliterated-Unslop-v2-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen3-8B-Abliterated-Unslop-v2-GGUF) | `Q4_K_M` / `Q6_K` | 8B Dense | Fast daily driver, thinking-safe |
 | **8 GB VRAM / Laptop** | [Tenet-Qwen3-4B-Abliterated-Unslop-v2-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen3-4B-Abliterated-Unslop-v2-GGUF) | `Q8_0` | 4B Dense | Compact & near-lossless `Q8_0` |
 | **16–24 GB VRAM / 32 GB Mac** | [Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-GGUF) | `IQ3_M` / `Q4_K_M` | 3B / 35B MoE | **Flagship v3**, MTP speculative decoding, `IQ3_M` fits 24 GB, MATH-500 82.4% |
 | **16–24 GB VRAM / 32 GB Mac** | [Tenet-GLM-4.7-Flash-30B-A3B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-GLM-4.7-Flash-30B-A3B-Abliterated-Unslop-v3-GGUF) | `IQ3_M` / `Q4_K_M` | 3B / 30B MoE | Fast MoE + MTP, `IQ3_M` for 24 GB cards, strong coding & tool-use |
 | **16–24 GB VRAM / 32 GB Mac** | [Tenet-gemma-4-26B-A4B-it-Abliterated-Unslop-v2-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-gemma-4-26B-A4B-it-Abliterated-Unslop-v2-GGUF) | `IQ3_M` / `Q4_K_M` | 4B / 26B MoE | Gemma-4 MoE with router freeze, `IQ3_M` runs in 24 GB |
 | **16–24 GB VRAM / 32 GB Mac** | [Tenet-Mistral-Small-3.1-24B-Abliterated-Unslop-v2-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Mistral-Small-3.1-24B-Abliterated-Unslop-v2-GGUF) | `Q4_K_M` | 24B Dense | Strong instruction following & creative writing |
+| **24–36 GB+ Apple Silicon Mac (`MLX`)** | [Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-MLX-4bit](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-MLX-4bit) · [Tenet-GLM-4.7-Flash-30B-A3B-Abliterated-Unslop-v3-MLX-4bit](https://huggingface.co/mr-andrey-isachenko/Tenet-GLM-4.7-Flash-30B-A3B-Abliterated-Unslop-v3-MLX-4bit) · [Tenet-Inkling-2-Mini-26B-A3B-Abliterated-Unslop-v3-MLX-4bit](https://huggingface.co/mr-andrey-isachenko/Tenet-Inkling-2-Mini-26B-A3B-Abliterated-Unslop-v3-MLX-4bit) | `Strata-MLX 4-bit` | 3B / 26B–35B MoE | Native Apple Silicon (`mlx-lm` / `mlx-vlm` / LM Studio), frozen BF16 routers & vision tower, 6-bit surgical layers |
+| **16–32 GB Apple Silicon Mac (`MLX`)** | [Tenet-gemma-4-26B-A4B-it-Abliterated-Unslop-v2-MLX-4bit](https://huggingface.co/mr-andrey-isachenko/Tenet-gemma-4-26B-A4B-it-Abliterated-Unslop-v2-MLX-4bit) · [Tenet-Mistral-Small-3.1-24B-Abliterated-Unslop-v2-MLX-4bit](https://huggingface.co/mr-andrey-isachenko/Tenet-Mistral-Small-3.1-24B-Abliterated-Unslop-v2-MLX-4bit) | `Strata-MLX 4-bit` | 4B–24B | Multimodal Apple Silicon `mlx-vlm` & LM Studio weights |
 | **32–48+ GB VRAM / 64 GB+ Mac** | [Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-GGUF) | `Q6_K` / `Q8_0` | 3B / 35B MoE | Near-FP8 quality with MoE speed |
 | **Server / Multi-GPU (`vLLM` / `SGLang`)** | [Tenet-106B-A12B-GLM4.5-Unslop-v3](https://huggingface.co/mr-andrey-isachenko/Tenet-106B-A12B-GLM4.5-Unslop-v3) · [Tenet-125B-A6B-Qwen3.8-Unslop-v3](https://huggingface.co/mr-andrey-isachenko/Tenet-125B-A6B-Qwen3.8-Unslop-v3) | `BF16` / `FP8` | 6B–12B active | Frontier-scale open-weight MoEs |
 | **48–64 GB VRAM / Unified Memory** | [Tenet-GLM-4.5-Air-106B-A12B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-GLM-4.5-Air-106B-A12B-Abliterated-Unslop-v3-GGUF) · [Tenet-Qwen3.8-Flash-Next-125B-A6B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Abliterated-Unslop-v3-GGUF) | `IQ2_XS` / `IQ3_M` | 6B–12B active | Frontier MoEs on a single workstation — `IQ2_XS` for 48 GB, `IQ3_M` for 64 GB |"""
 
-JUST_DROPPED = """**Just dropped:** [Tenet-Inkling-2-Mini-26B-A3B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Inkling-2-Mini-26B-A3B-Abliterated-Unslop-v3-GGUF), [Tenet-GLM-4.5-Air-106B-A12B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-GLM-4.5-Air-106B-A12B-Abliterated-Unslop-v3-GGUF), and [Tenet-Qwen3.8-Flash-Next-125B-A6B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Abliterated-Unslop-v3-GGUF) — full v3 GGUF ladders, now with low-bit options so the big MoEs run on 48–64 GB rigs.
+JUST_DROPPED = """**Just dropped:** [Tenet-Inkling-2-Mini-26B-A3B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Inkling-2-Mini-26B-A3B-Abliterated-Unslop-v3-GGUF), [Tenet-GLM-4.5-Air-106B-A12B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-GLM-4.5-Air-106B-A12B-Abliterated-Unslop-v3-GGUF), and [Tenet-Qwen3.8-Flash-Next-125B-A6B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Abliterated-Unslop-v3-GGUF) — full v3 GGUF ladders + native Apple Silicon **Strata-MLX 4-bit** companions.
 
 """
 
@@ -74,10 +85,11 @@ def _new_v3_repo_present(name: str, existing_repos: set[str] | None) -> bool:
 
 def build_profile_readme(existing_repos: set[str] | None = None) -> str:
     """Render the profile README, optionally filtered to uploaded repos."""
+    gated_repos = (*NEW_V3_GGUF_REPOS, *NEW_MLX_REPOS)
     all_rows = [row for row in QUICK_PICKER_ROWS.splitlines() if row.strip()]
     rows: list[str] = []
     for row in all_rows:
-        if any(name in row for name in NEW_V3_GGUF_REPOS) and not _new_v3_repo_present_row(
+        if any(name in row for name in gated_repos) and not _new_v3_repo_present_row(
             row, existing_repos
         ):
             continue
@@ -88,14 +100,25 @@ def build_profile_readme(existing_repos: set[str] | None = None) -> str:
         for name in NEW_V3_GGUF_REPOS
         if _new_v3_repo_present(name, existing_repos)
     ]
+    mlx_links = [
+        f"[{name}](https://huggingface.co/{HF_NAMESPACE}/{name})"
+        for name in NEW_MLX_REPOS[:3]
+        if _new_v3_repo_present(name, existing_repos)
+    ]
+    parts: list[str] = []
     if just_dropped_links:
-        just_dropped = (
-            "**Just dropped:** "
+        parts.append(
+            "**Just dropped (GGUF):** "
             + ", ".join(just_dropped_links)
-            + " — full v3 GGUF ladders, now with low-bit options so the big MoEs run on 48–64 GB rigs.\n"
+            + " — full v3 GGUF ladders with low-bit options for 48–64 GB rigs."
         )
-    else:
-        just_dropped = ""
+    if mlx_links:
+        parts.append(
+            "🍎 **New for Apple Silicon (Strata-MLX 4-bit):** "
+            + ", ".join(mlx_links)
+            + " — frozen BF16 MoE routers & vision towers with 6-bit CKA surgical layers."
+        )
+    just_dropped = ("\n\n".join(parts) + "\n") if parts else ""
 
     return PROFILE_README.replace("{QUICK_PICKER_ROWS}", "\n".join(rows)).replace(
         "{JUST_DROPPED}", just_dropped
@@ -103,10 +126,10 @@ def build_profile_readme(existing_repos: set[str] | None = None) -> str:
 
 
 def _new_v3_repo_present_row(row: str, existing_repos: set[str] | None) -> bool:
-    """A mixed row survives when at least one of its v3 GGUF repos exists."""
+    """A mixed row survives when at least one of its gated repos exists."""
     if existing_repos is None:
         return True
-    mentioned = [name for name in NEW_V3_GGUF_REPOS if name in row]
+    mentioned = [name for name in (*NEW_V3_GGUF_REPOS, *NEW_MLX_REPOS) if name in row]
     if not mentioned:
         return True
     return any(_new_v3_repo_present(name, existing_repos) for name in mentioned)

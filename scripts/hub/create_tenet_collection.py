@@ -162,6 +162,18 @@ V2_OPTIONAL_ITEMS: list[tuple[str, str, str]] = [
         "model",
         f"{_GGUF_LADDER_NOTE} Parent: Tenet-32B-Qwen3-Unslop-v2.",
     ),
+    (
+        "mr-andrey-isachenko/Tenet-gemma-4-26B-A4B-it-Abliterated-Unslop-v2-MLX-4bit",
+        "model",
+        "Official Strata-MLX 4-bit Apple Silicon weights (frozen MoE routers & vision tower, "
+        "6-bit CKA surgical layers). Parent: Tenet-26B-A4B-Gemma4-Unslop-v2.",
+    ),
+    (
+        "mr-andrey-isachenko/Tenet-Mistral-Small-3.1-24B-Abliterated-Unslop-v2-MLX-4bit",
+        "model",
+        "Official Strata-MLX 4-bit Apple Silicon weights (frozen vision tower, 6-bit CKA "
+        "surgical layers). Parent: Tenet-24B-Mistral3.1-Unslop-v2.",
+    ),
 ]
 
 
@@ -247,6 +259,40 @@ V3_OPTIONAL_ITEMS: list[tuple[str, str, str]] = [
         "space",
         "Interactive FP8 & Abliteration Inspector Space: layer-wise refusal "
         "projection, crest factor, and surgical telemetry.",
+    ),
+    (
+        "mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-MLX-4bit",
+        "model",
+        f"{_V3_V3_NOTE} Strata-MLX 4-bit Apple Silicon weights. "
+        "Parent: Tenet-35B-A3B-Qwen3.6-Unslop-v3.",
+    ),
+    (
+        "mr-andrey-isachenko/Tenet-GLM-4.7-Flash-30B-A3B-Abliterated-Unslop-v3-MLX-4bit",
+        "model",
+        f"{_V3_V3_NOTE} Strata-MLX 4-bit Apple Silicon weights. "
+        "Parent: Tenet-30B-A3B-GLM4.7-Unslop-v3.",
+    ),
+    (
+        "mr-andrey-isachenko/Tenet-Inkling-2-Mini-26B-A3B-Abliterated-Unslop-v3-MLX-4bit",
+        "model",
+        f"{_V3_V3_NOTE} Strata-MLX 4-bit Apple Silicon weights. "
+        "Parent: Tenet-26B-A3B-Inkling2-Unslop-v3.",
+    ),
+    (
+        "mr-andrey-isachenko/Tenet-Unslop-Arena-Bench",
+        "dataset",
+        "Tenet Unslop Arena benchmark dataset: paired slop/cliché & over-refusal "
+        "evaluation prompts.",
+    ),
+    (
+        "mr-andrey-isachenko/Tenet-Contrast-TriAnchor",
+        "dataset",
+        "Tri-Anchor contrastive calibration prompts for Lancet surgical subspace extraction.",
+    ),
+    (
+        "mr-andrey-isachenko/Tenet-Incident-SQL-RLVR",
+        "dataset",
+        "Multi-domain incident & DuckDB SQL RLVR dataset with verifiable tool-call rewards.",
     ),
 ]
 

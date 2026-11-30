@@ -26,6 +26,7 @@ from huggingface_hub.errors import EntryNotFoundError, HfHubHTTPError
 
 from sml.hub.model_card import (
     COMMUNITY_BASALT_BUILDS,
+    TENET_MLX_REPOS,
     TENET_V2_GGUF_REPOS,
     _basalt_inference_section,
     _community_gguf_section,
@@ -35,6 +36,7 @@ from sml.hub.model_card import (
     _solo_lab_support_callout,
     _why_tenet_table,
     generate_tenet_gguf_model_card,
+    generate_tenet_mlx_model_card,
     render_model_index_yaml,
 )
 from sml.hub.validator import verify_gguf_repo_metadata
@@ -45,6 +47,18 @@ GGUF_REPOS: dict[str, tuple[str, str]] = {
     "Tenet-8B-Llama3.1-Unslop-v1-CKA-GGUF": (
         "Tenet-8B-Llama3.1-Unslop-v1",
         "meta-llama/Llama-3.1-8B-Instruct",
+    ),
+    "Tenet-Qwen2.5-3B-Instruct-Abliterated-Unslop-v1-GGUF": (
+        "Tenet-3B-Qwen2.5-Unslop-v1",
+        "Qwen/Qwen2.5-3B-Instruct",
+    ),
+    "Tenet-Mistral-Nemo-Instruct-2407-Abliterated-Unslop-v1-GGUF": (
+        "Tenet-12B-Nemo-Unslop-v1",
+        "mistralai/Mistral-Nemo-Instruct-2407",
+    ),
+    "Tenet-Qwen2.5-32B-Instruct-Abliterated-Unslop-v1-GGUF": (
+        "Tenet-32B-Qwen2.5-Unslop-v1",
+        "Qwen/Qwen2.5-32B-Instruct",
     ),
     "Tenet-Qwen3-4B-Abliterated-Unslop-v2-GGUF": (
         "Tenet-4B-Qwen3-Unslop-v2",
@@ -89,6 +103,29 @@ GGUF_REPOS: dict[str, tuple[str, str]] = {
     "Tenet-Qwen3.8-Flash-Next-125B-A6B-Abliterated-Unslop-v3-GGUF": (
         "Tenet-125B-A6B-Qwen3.8-Unslop-v3",
         "Qwen/Qwen3.8-Flash-Next",
+    ),
+}
+
+MLX_REPOS: dict[str, tuple[str, str]] = {
+    "Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-MLX-4bit": (
+        "Tenet-35B-A3B-Qwen3.6-Unslop-v3",
+        "Qwen/Qwen3.6-35B-A3B",
+    ),
+    "Tenet-GLM-4.7-Flash-30B-A3B-Abliterated-Unslop-v3-MLX-4bit": (
+        "Tenet-30B-A3B-GLM4.7-Unslop-v3",
+        "zai-org/GLM-4.7-Flash",
+    ),
+    "Tenet-Inkling-2-Mini-26B-A3B-Abliterated-Unslop-v3-MLX-4bit": (
+        "Tenet-26B-A3B-Inkling2-Unslop-v3",
+        "thinkingmachines/Inkling-2-Mini",
+    ),
+    "Tenet-gemma-4-26B-A4B-it-Abliterated-Unslop-v2-MLX-4bit": (
+        "Tenet-26B-A4B-Gemma4-Unslop-v2",
+        "google/gemma-4-26B-A4B-it",
+    ),
+    "Tenet-Mistral-Small-3.1-24B-Abliterated-Unslop-v2-MLX-4bit": (
+        "Tenet-24B-Mistral3.1-Unslop-v2",
+        "mistralai/Mistral-Small-3.1-24B-Instruct-2503",
     ),
 }
 
@@ -218,11 +255,22 @@ def _refresh_gguf_repo(
                 continue
             q = _extract_quant_from_filename(path)
             if q:
-                quant_files[q] = {
-                    "path": path,
-                    "size": f"{size_bytes / 1e9:.2f} GB" if size_bytes else None,
-                    "size_bytes": size_bytes,
-                }
+                entry = quant_files.setdefault(q, {"path": path, "size_bytes": 0, "shards": []})
+                entry["size_bytes"] += size_bytes
+                entry["shards"].append(path)
+                entry["path"] = sorted(entry["shards"])[0]
+
+    for q, entry in quant_files.items():
+        if q == "MMPROJ":
+            continue
+        shards = sorted(entry.get("shards") or [])
+        entry["shards"] = shards
+        entry["shard_count"] = len(shards)
+        total_bytes = entry.get("size_bytes") or 0
+        if len(shards) <= 1:
+            entry["size"] = f"{total_bytes / 1e9:.2f} GB" if total_bytes else None
+        else:
+            entry["size"] = None
 
     cka_recipe: dict[str, Any] | None = None
     if "cka_quant_recipe.json" in all_files:
@@ -431,7 +479,9 @@ def _patch_base_readme(
         if "Official GGUF quants available" not in body:
             if "\n## " in body:
                 body = body.replace("\n## ", f"\n{banner}\n\n## ", 1)
-        elif "Note on third-party automated quants" not in body:
+        elif "Note on third-party automated quants" not in body or (
+            model_id in TENET_MLX_REPOS and TENET_MLX_REPOS[model_id] not in body
+        ):
             body = re.sub(
                 r"> \*\*Official GGUF quants available:\*\*.*?(?=\n## |\Z)",
                 banner + "\n",
@@ -505,6 +555,72 @@ def _refresh_base_repo(api: HfApi, model_id: str, *, dry_run: bool) -> str:
     return "updated"
 
 
+def _refresh_mlx_repo(
+    api: HfApi,
+    repo_name: str,
+    parent_model_id: str,
+    base_model: str,
+    *,
+    dry_run: bool,
+) -> str:
+    repo_id = f"{HF_NAMESPACE}/{repo_name}"
+    try:
+        tree = list(api.list_repo_tree(repo_id=repo_id, recursive=False))
+    except HfHubHTTPError:
+        return "not_found"
+    all_files = [getattr(item, "path", "") for item in tree]
+    safetensors_bytes = sum(
+        (getattr(item, "size", None) or 0)
+        for item in tree
+        if str(getattr(item, "path", "")).endswith(".safetensors")
+        and getattr(item, "path", "") != "lancet_basis.safetensors"
+    )
+
+    old_readme = ""
+    try:
+        old_path = hf_hub_download(repo_id=repo_id, filename="README.md")
+        old_readme = Path(old_path).read_text(encoding="utf-8")
+    except (EntryNotFoundError, HfHubHTTPError):
+        pass
+
+    quant_summary: dict[str, Any] = {}
+    bpw_match = re.search(r"Average bitrate:\*\*\s*`([^`]+)`", old_readme)
+    if bpw_match:
+        quant_summary["avg_bpw"] = bpw_match.group(1)
+    size_match = re.search(r"Total converted size:\*\*\s*`([^`]+)`", old_readme)
+    if size_match:
+        quant_summary["total_size_gb"] = size_match.group(1)
+    elif safetensors_bytes > 0:
+        quant_summary["total_size_gb"] = f"{safetensors_bytes / 1e9:.2f}"
+
+    cka_recipe: dict[str, Any] | None = None
+    if "cka_quant_recipe.json" in all_files:
+        local_recipe = hf_hub_download(repo_id=repo_id, filename="cka_quant_recipe.json")
+        cka_recipe = json.loads(Path(local_recipe).read_text(encoding="utf-8"))
+
+    metrics = _load_eval_metrics(parent_model_id)
+    new_readme = generate_tenet_mlx_model_card(
+        parent_model_id,
+        base_model,
+        mlx_repo_name=repo_name,
+        hf_namespace=HF_NAMESPACE,
+        quant_summary=quant_summary or None,
+        cka_recipe=cka_recipe,
+        metrics=metrics,
+    )
+    if new_readme.strip() == old_readme.strip():
+        return "unchanged"
+    if not dry_run:
+        api.upload_file(
+            path_or_fileobj=new_readme.encode("utf-8"),
+            path_in_repo="README.md",
+            repo_id=repo_id,
+            repo_type="model",
+            commit_message="SEO & cross-link refresh: text-generation tag & GGUF companion link",
+        )
+    return "updated"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Refresh Tenet HF model cards.")
     parser.add_argument("--dry-run", action="store_true")
@@ -518,11 +634,17 @@ def main() -> None:
         status = _refresh_gguf_repo(api, repo_name, parent_id, base_model, dry_run=args.dry_run)
         print(f"  {repo_name}: {status}")
 
+    print("=== Refreshing MLX repos ===")
+    for repo_name, (parent_id, base_model) in MLX_REPOS.items():
+        status = _refresh_mlx_repo(api, repo_name, parent_id, base_model, dry_run=args.dry_run)
+        print(f"  {repo_name}: {status}")
+
     print("=== Refreshing Base Tenet repos ===")
+    companion_repos = set(GGUF_REPOS) | set(MLX_REPOS)
     models = sorted(
         m.id.split("/", 1)[1]
         for m in api.list_models(author=HF_NAMESPACE)
-        if m.id.split("/", 1)[1] not in GGUF_REPOS
+        if m.id.split("/", 1)[1] not in companion_repos
     )
     for model_id in models:
         status = _refresh_base_repo(api, model_id, dry_run=args.dry_run)
