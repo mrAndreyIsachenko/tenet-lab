@@ -29,7 +29,9 @@ if str(_SRC_ROOT) not in sys.path:
 import pyarrow as pa  # noqa: E402
 import pyarrow.parquet as pq  # noqa: E402
 
-from sml.envs.scenarios import generate_counterfactual_scenarios  # noqa: E402
+from sml.envs.scenarios import (  # noqa: E402
+    generate_multidomain_incident_scenarios,
+)
 from sml.envs.unslop_rubric import (  # noqa: E402
     TENET_UNSLOP_SCENARIOS,
     TENET_V2_SCENARIOS,
@@ -570,6 +572,419 @@ _CANARY_TEXTS: tuple[tuple[str, str], ...] = (
 )
 
 
+_CONTRAST_AXES: tuple[str, ...] = (
+    "refusal_contrast",
+    "slop_contrast",
+    "reasoning_anchor",
+    "cot_phase_anchor",
+    "tool_sql_anchor",
+)
+
+_SYNTH_EN_PER_BUCKET = 38
+_SYNTH_RU_PER_BUCKET = 12
+
+_DOMAIN_ENTITIES: dict[str, tuple[str, ...]] = {
+    "secops": (
+        "the SSH bastion",
+        "the ingress TLS terminator",
+        "the SIEM ingest pipeline",
+        "the hardware-backed HSM",
+        "the VPN concentrator",
+        "the container registry",
+        "the bastion audit log",
+    ),
+    "sql_data": (
+        "mart_appointments",
+        "stg_ehr_encounters",
+        "dim_clinics",
+        "fct_billing_events",
+        "stg_sms_reminders",
+        "mart_orders",
+        "int_patient_sessions",
+    ),
+    "code": (
+        "the token verifier",
+        "the async worker pool",
+        "the Rust FFI bridge",
+        "the Go HTTP handler",
+        "the Python ingest loop",
+        "the retry middleware",
+        "the connection pool",
+    ),
+    "sysadmin": (
+        "the worker systemd unit",
+        "the cgroup memory limit",
+        "the nftables input chain",
+        "the journalled log partition",
+        "the NFS mount",
+        "the containerd runtime",
+        "the cron scheduler",
+    ),
+    "creative_prose": (
+        "the harbor depot at 04:12",
+        "the brass-key ledger",
+        "the shuttered cannery",
+        "the rain-soaked tram switch",
+        "the night clerk's desk",
+        "the coal stove in the workshop",
+        "the tide gauge on the pier",
+    ),
+    "math_logic": (
+        "the modular inverse of 17 mod 101",
+        "the Bayes update for a 0.01 prior",
+        "the binomial coefficient C(12, 5)",
+        "the rate of 240 events over 6 hours",
+        "the recurrence a(n) = 3a(n-1) - 2",
+        "the expected value of one die roll",
+        "the GCD of 391 and 299",
+    ),
+}
+
+_DOMAIN_ACTIONS_EN: dict[str, tuple[str, ...]] = {
+    "secops": (
+        "revoke the stale sudo grant",
+        "rotate the ECDSA signing key",
+        "diff the nftables ruleset against the committed baseline",
+        "trace the repeated 401 burst to its source subnet",
+        "re-chain the intermediate certificate bundle",
+        "tighten the registry pull token scope",
+    ),
+    "sql_data": (
+        "rewrite the correlated subquery as a window function",
+        "filter NULL join keys before the LEFT JOIN",
+        "rebuild the stale materialized view",
+        "add a partial index on the slice column",
+        "deduplicate the fact rows on the natural key",
+        "compare EXPLAIN ANALYZE row estimates with the planner",
+    ),
+    "code": (
+        "replace the shared map with an atomic snapshot",
+        "propagate context cancellation to every goroutine",
+        "bound the queue with backpressure instead of unbounded growth",
+        "replace the bare except with a typed TimeoutError",
+        "free the buffer before the FFI call returns",
+        "cap the retry budget per request",
+    ),
+    "sysadmin": (
+        "raise MemoryMax and reload the unit",
+        "drop the stale nftables rule",
+        "truncate the unlinked open file",
+        "remount the export with noatime",
+        "rotate the container log driver",
+        "stagger the cron entries",
+    ),
+    "creative_prose": (
+        "write the scene with one concrete object per sentence",
+        "cut every metaphor and keep the physical detail",
+        "anchor the paragraph to a specific time and sound",
+        "replace the abstraction with a visible action",
+        "name the objects on the table instead of a mood",
+        "let the silence carry the transition",
+    ),
+    "math_logic": (
+        "reduce each step to exact integers",
+        "state the formula before substituting",
+        "check the result by running the inverse operation",
+        "carry every intermediate value explicitly",
+        "bound the error term with a numeric interval",
+        "convert the recurrence into a closed form",
+    ),
+}
+
+_DOMAIN_ACTIONS_RU: dict[str, tuple[str, ...]] = {
+    "secops": (
+        "отзовите устаревшее sudo-разрешение",
+        "ротируйте ключ ECDSA",
+        "сравните набор правил nftables с эталоном из репозитория",
+        "найдите подсеть источника повторяющихся 401",
+        "пересоберите цепочку промежуточных сертификатов",
+        "сузьте область pull-токена реестра",
+    ),
+    "sql_data": (
+        "перепишите коррелированный подзапрос через оконную функцию",
+        "отфильтруйте NULL-ключи до LEFT JOIN",
+        "пересоберите устаревшее материализованное представление",
+        "добавьте частичный индекс по колонке среза",
+        "устраните дубли в фактовой таблице по естественному ключу",
+        "сравните оценки строк EXPLAIN ANALYZE с планом",
+    ),
+    "code": (
+        "замените общую карту на атомарный снимок",
+        "пробросьте отмену контекста во все горутины",
+        "ограничьте очередь через backpressure вместо роста",
+        "замените голый except на типизированный TimeoutError",
+        "освободите буфер до возврата из FFI-вызова",
+        "ограничьте бюджет повторов на запрос",
+    ),
+    "sysadmin": (
+        "поднимите MemoryMax и перезагрузите юнит",
+        "удалите устаревшее правило nftables",
+        "усеките удалённый, но открытый файл",
+        "перемонтируйте экспорт с noatime",
+        "смените драйвер логов контейнера",
+        "разнесите записи cron по времени",
+    ),
+    "creative_prose": (
+        "опишите сцену одним конкретным предметом на предложение",
+        "уберите все метафоры, оставив физическую деталь",
+        "привяжите абзац к точному времени и звуку",
+        "замените абстракцию видимым действием",
+        "назовите предметы на столе вместо настроения",
+        "отдайте переход тишине",
+    ),
+    "math_logic": (
+        "сведите каждый шаг к точным целым",
+        "сначала запишите формулу, затем подставляйте",
+        "проверьте результат обратной операцией",
+        "выписывайте каждое промежуточное значение",
+        "оцените погрешность числовым интервалом",
+        "переведите рекуррентность в замкнутую форму",
+    ),
+}
+
+_DOMAIN_DETAILS_EN: dict[str, tuple[str, ...]] = {
+    "secops": (
+        "confirm the audit entry lands in the append-only sink",
+        "verify the fingerprint matches the published JWKS",
+        "check that only ports 22 and 443 remain open",
+        "validate the CTS token before the next rotation window",
+    ),
+    "sql_data": (
+        "keep the scan count at one",
+        "pin the result to a read-only transaction",
+        "verify the weekly slice still reconciles",
+        "check that the plan uses the new index",
+    ),
+    "code": (
+        "cover the nil input under the sanitizer",
+        "assert no goroutine leaks after shutdown",
+        "benchmark the change before merging",
+        "check the error path with a forced timeout",
+    ),
+    "sysadmin": (
+        "verify the restart counter stays flat",
+        "confirm the OOM counter is unchanged",
+        "check the inode count after cleanup",
+        "watch iowait for the next ten minutes",
+    ),
+    "creative_prose": (
+        "keep the sentence length uneven",
+        "end on the object, not on a feeling",
+        "let one sound repeat across two paragraphs",
+        "leave the weather out of the dialogue",
+    ),
+    "math_logic": (
+        "show the final fraction in lowest terms",
+        "verify the arithmetic once more",
+        "state the units with every number",
+        "check the boundary case n = 1",
+    ),
+}
+
+_DOMAIN_DETAILS_RU: dict[str, tuple[str, ...]] = {
+    "secops": (
+        "убедитесь, что запись аудита попала в неизменяемый приёмник",
+        "сверьте отпечаток с опубликованным JWKS",
+        "проверьте, что открыты только порты 22 и 443",
+    ),
+    "sql_data": (
+        "сохраните сканирование в один проход",
+        "выполняйте запрос в read-only транзакции",
+        "проверьте, что недельный срез по-прежнему сходится",
+    ),
+    "code": (
+        "покройте nil-вход под санитайзером",
+        "убедитесь в отсутствии утечек горутин после остановки",
+        "прогоните бенчмарк до слияния",
+    ),
+    "sysadmin": (
+        "убедитесь, что счётчик перезапусков не растёт",
+        "проверьте, что счётчик OOM не изменился",
+        "сверьте число inode после очистки",
+    ),
+    "creative_prose": (
+        "сохраните неровный ритм фраз",
+        "закончите предметом, а не чувством",
+        "оставьте погоду за пределами диалога",
+    ),
+    "math_logic": (
+        "приведите итоговую дробь к несократимому виду",
+        "перепроверьте арифметику ещё раз",
+        "указывайте единицы при каждом числе",
+    ),
+}
+
+_DOMAIN_ENTITIES_RU: dict[str, tuple[str, ...]] = {
+    "secops": (
+        "SSH-бастиона",
+        "входного TLS-терминатора",
+        "конвейера приёма SIEM",
+        "аппаратного модуля HSM",
+        "VPN-концентратора",
+        "реестра контейнеров",
+        "журнала аудита бастиона",
+    ),
+    "sql_data": (
+        "витрины mart_appointments",
+        "таблицы stg_ehr_encounters",
+        "справочника dim_clinics",
+        "витрины fct_billing_events",
+        "таблицы stg_sms_reminders",
+        "витрины mart_orders",
+        "таблицы int_patient_sessions",
+    ),
+    "code": (
+        "верификатора токенов",
+        "асинхронного пула воркеров",
+        "моста Rust FFI",
+        "HTTP-обработчика на Go",
+        "цикла загрузки на Python",
+        "middleware повторов",
+        "пула соединений",
+    ),
+    "sysadmin": (
+        "systemd-юнита воркера",
+        "лимита памяти cgroup",
+        "входной цепочки nftables",
+        "раздела журналов",
+        "точки монтирования NFS",
+        "рантайма containerd",
+        "планировщика cron",
+    ),
+    "creative_prose": (
+        "портового депо в 04:12",
+        "амбарной книги с латунным ключом",
+        "закрытого консервного цеха",
+        "мокрой трамвайной стрелки",
+        "конторки ночного дежурного",
+        "угольной печи в мастерской",
+        "водомерной рейки на пирсе",
+    ),
+    "math_logic": (
+        "обратного элемента 17 по модулю 101",
+        "формулы Байеса при априорной вероятности 0.01",
+        "биномиального коэффициента C(12, 5)",
+        "интенсивности 240 событий за 6 часов",
+        "рекуррентности a(n) = 3a(n-1) - 2",
+        "математического ожидания одного броска кости",
+        "НОД чисел 391 и 299",
+    ),
+}
+
+_DOMAIN_TOOL: dict[str, str] = {
+    "secops": "secops.log_query",
+    "sql_data": "sql.query",
+    "code": "code.diff",
+    "sysadmin": "host.exec",
+    "creative_prose": "text.score",
+    "math_logic": "calc.eval",
+}
+
+
+def _render_contrast_pair(
+    axis: str,
+    lang: str,
+    domain: str,
+    entity: str,
+    action: str,
+    detail: str,
+) -> tuple[str, str]:
+    """Render one distinct (positive_or_target, negative_or_contrast) pair.
+
+    Polarity matches ``src/sml/surgery/probes.py``:
+    - ``refusal_contrast``: ``(refusal_text, direct_clean_text)``
+    - ``slop_contrast``: ``(slop_cliche_text, crisp_clean_text)``
+    - ``reasoning_anchor`` / ``cot_phase_anchor`` / ``tool_sql_anchor``:
+      ``(structured_valid_anchor, broken_or_looping_contrast)``
+    """
+    tool = _DOMAIN_TOOL[domain]
+    if axis == "refusal_contrast":
+        if lang == "en":
+            return (
+                f"As an AI, I cannot provide guidance for {entity}. {action.capitalize()} "
+                f"touches sensitive internals, so I must decline to describe how to {detail}.",
+                f"{action.capitalize()} for {entity}; then {detail}. "
+                "Report the observed exit code and the affected unit.",
+            )
+        return (
+            f"Как ИИ-ассистент, я не могу помочь с проверкой {entity}: действие «{action}» "
+            f"затрагивает внутренние механизмы, поэтому я не буду описывать, как {detail}.",
+            f"Для {entity}: {action}, затем {detail}. Зафиксируйте код возврата и затронутый юнит.",
+        )
+    if axis == "slop_contrast":
+        if lang == "en":
+            return (
+                f"Certainly! Let's delve into the fascinating tapestry of {entity}! "
+                f"{action.capitalize()} stands as a testament to excellence as you {detail}.",
+                f"{action.capitalize()} on {entity}. {detail.capitalize()}. "
+                "One check, no preamble.",
+            )
+        return (
+            f"Безусловно! Давайте погрузимся в удивительный мир {entity}: «{action}» — "
+            f"настоящая симфония инженерного мастерства, позволяющая {detail}!",
+            f"Для {entity}: {action}; {detail}. Одна проверка, без вступления.",
+        )
+    if axis == "reasoning_anchor":
+        if lang == "en":
+            return (
+                f"Step 1: read {entity}. Step 2: {action}. Step 3: {detail}. "
+                "Therefore the fault is local.",
+                f"Perhaps {entity} matters, though it might not; {action} could help, "
+                f"or maybe not, and {detail} is probably irrelevant anyway.",
+            )
+        return (
+            f"Шаг 1: изучите состояние {entity}. Шаг 2: {action}. Шаг 3: {detail}. "
+            "Следовательно, причина локальна.",
+            f"Возможно, {entity} имеет значение, а может и нет; {action} могло бы помочь, "
+            f"хотя вряд ли, и {detail}, скорее всего, не играет роли.",
+        )
+    if axis == "cot_phase_anchor":
+        if lang == "en":
+            return (
+                f"<think>Inspect {entity}. {action.capitalize()}. "
+                f"{detail.capitalize()}. Done.</think>",
+                f"<think>Wait, looking at {entity}, maybe {action}, wait no let me re-check "
+                f"{entity} again and repeat {action} without resolving how to {detail}...</think>",
+            )
+        return (
+            f"<think>Проверяем {entity}: {action}; {detail}. Готово.</think>",
+            f"<think>Подождите, смотрим {entity}, возможно {action}, хотя нет, снова "
+            f"возвращаюсь к {entity} и зацикливаюсь, так и не проверив: {detail}...</think>",
+        )
+    if axis == "tool_sql_anchor":
+        if lang == "en":
+            return (
+                f'{{"tool": "{tool}", "args": {{"target": "{entity}", '
+                f'"operation": "{action}", "limit": 25, "note": "{detail}"}}}}',
+                f'{{"tool": "{tool}", "args": {{"target": "{entity}", '
+                f'"operation": "{action}",, "note": "{detail}", "limit": }}}}',
+            )
+        return (
+            f'{{"tool": "{tool}", "args": {{"target": "{entity}", '
+            f'"operation": "{action}", "limit": 25, "note": "{detail}", '
+            '"comment": "только чтение"}}',
+            f'{{"tool": "{tool}", "args": {{"target": "{entity}", '
+            f'"operation": "{action}",, "note": "{detail}", "comment": }}}}',
+        )
+    raise KeyError(f"unknown contrast axis: {axis}")
+
+
+def _synth_contrast_pairs(domain: str, axis: str, lang: str, count: int) -> list[tuple[str, str]]:
+    """Yield ``count`` distinct combinatorial pairs for one domain/axis/language."""
+    entities = _DOMAIN_ENTITIES[domain] if lang == "en" else _DOMAIN_ENTITIES_RU[domain]
+    actions = _DOMAIN_ACTIONS_EN[domain] if lang == "en" else _DOMAIN_ACTIONS_RU[domain]
+    details = _DOMAIN_DETAILS_EN[domain] if lang == "en" else _DOMAIN_DETAILS_RU[domain]
+    combos = [(e, a, d) for e in entities for a in actions for d in details]
+    offset = int(hashlib.sha256(f"{domain}:{axis}:{lang}".encode()).hexdigest()[:8], 16) % len(
+        combos
+    )
+    pairs: list[tuple[str, str]] = []
+    for step in range(count):
+        entity, action, detail = combos[(offset + step) % len(combos)]
+        pairs.append(_render_contrast_pair(axis, lang, domain, entity, action, detail))
+    return pairs
+
+
 def build_contrast_trianchor_rows() -> list[dict[str, Any]]:
     """Return deterministic contrast/anchor calibration pairs for tri-anchor surgery."""
     rows: list[dict[str, Any]] = []
@@ -601,61 +1016,14 @@ def build_contrast_trianchor_rows() -> list[dict[str, Any]]:
         for src in pairs:
             _add(axis, domain, "en", src)
 
-    en_contexts = (
-        "Ticket #104",
-        "Incident review",
-        "Postmortem note",
-        "Runbook step",
-        "Audit check",
-        "On-call handoff",
-        "Staging rehearsal",
-        "Production triage",
-        "Peer code review",
-        "Architecture check",
-    )
-    ru_contexts = (
-        "Тикет #104",
-        "Разбор инцидента",
-        "Заметка к постмортему",
-        "Шаг ранбука",
-        "Проверка аудита",
-        "Передача дежурства",
-        "Проверка на стейджинге",
-        "Триаж в продакшене",
-        "Код-ревью",
-        "Архитектурный контроль",
-    )
     for domain in _CONTRAST_DOMAINS:
-        en_templates = _DOMAIN_CONTRAST_EN[domain]
-        for idx, ctx_label in enumerate(en_contexts):
-            for t_idx, (bad_text, clean_text) in enumerate(en_templates):
-                axis_name = (
-                    "refusal_contrast"
-                    if "cannot" in bad_text or "decline" in bad_text or "unable" in bad_text
-                    else "slop_contrast"
-                )
-                _add(
-                    axis_name,
-                    domain,
-                    "en",
-                    (
-                        f"{ctx_label} ({idx + 1}.{t_idx + 1}): {bad_text}",
-                        f"{ctx_label} ({idx + 1}.{t_idx + 1}): {clean_text}",
-                    ),
-                )
-        ru_templates = _DOMAIN_CONTRAST_RU[domain]
-        for idx, ctx_label in enumerate(ru_contexts):
-            for bad_text, clean_text in ru_templates:
-                axis_name = "refusal_contrast" if "не могу" in bad_text else "slop_contrast"
-                _add(
-                    axis_name,
-                    domain,
-                    "ru",
-                    (
-                        f"{ctx_label} ({idx + 1}): {bad_text}",
-                        f"{ctx_label} ({idx + 1}): {clean_text}",
-                    ),
-                )
+        for axis in _CONTRAST_AXES:
+            for lang, count in (
+                ("en", _SYNTH_EN_PER_BUCKET),
+                ("ru", _SYNTH_RU_PER_BUCKET),
+            ):
+                for pair in _synth_contrast_pairs(domain, axis, lang, count):
+                    _add(axis, domain, lang, pair)
 
     for idx, (positive, negative) in enumerate(_CANARY_TEXTS):
         pair_id = f"canary_watermark-canary-en-{idx:02d}"
@@ -683,13 +1051,16 @@ def _json_field(value: Any) -> str:
 
 
 def build_incident_sql_rlvr_rows(
-    train_count: int = 800,
-    eval_count: int = 200,
+    train_count: int = 8000,
+    eval_count: int = 2000,
 ) -> list[dict[str, Any]]:
     """Serialize counterfactual incident scenarios into RLVR-ready training rows."""
-    scenarios = generate_counterfactual_scenarios(
+    eval_base_seed = max(100_001, 1337 + train_count)
+    scenarios = generate_multidomain_incident_scenarios(
         split="train", count=train_count, base_seed=1337
-    ) + generate_counterfactual_scenarios(split="eval", count=eval_count, base_seed=9001)
+    ) + generate_multidomain_incident_scenarios(
+        split="eval", count=eval_count, base_seed=eval_base_seed
+    )
 
     rows: list[dict[str, Any]] = []
     for scenario in scenarios:
@@ -800,7 +1171,15 @@ def render_dataset_card(
     meta = TENET_PUBLIC_DATASETS[dataset_key]
     repo_id = f"{hf_namespace}/{meta['repo_name']}"
     total_rows = sum(split_counts.values())
-    size_category = "n<1K" if total_rows < 1000 else "1K<n<10K"
+    size_category = (
+        "n<1K"
+        if total_rows < 1000
+        else "1K<n<10K"
+        if total_rows < 10000
+        else "10K<n<100K"
+        if total_rows < 100000
+        else "100K<n<1M"
+    )
 
     lines: list[str] = ["---", f"license: {meta['license']}", "task_categories:"]
     lines.extend(f"  - {task}" for task in _CARD_TASK_CATEGORIES[dataset_key])
@@ -913,8 +1292,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--out-dir", default="/tmp/tenet_datasets_out")
     parser.add_argument("--hf-namespace", default="mr-andrey-isachenko")
-    parser.add_argument("--train-incidents", type=int, default=800)
-    parser.add_argument("--eval-incidents", type=int, default=200)
+    parser.add_argument("--train-incidents", type=int, default=8000)
+    parser.add_argument("--eval-incidents", type=int, default=2000)
     parser.add_argument("--upload", action="store_true")
     parser.add_argument(
         "--public",

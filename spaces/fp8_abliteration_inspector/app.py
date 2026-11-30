@@ -1841,14 +1841,14 @@ TENET_PUBLIC_DATASETS: tuple[tuple[str, str, str], ...] = (
         "500 deterministic prompts (over-refusal, anti-slop density, AST/SQL/JSON verifiers)",
     ),
     (
-        "mr-andrey-isachenko/Tenet-Contrast-TriAnchor-1.5K",
+        "mr-andrey-isachenko/Tenet-Contrast-TriAnchor",
         "CC-BY-4.0",
-        "1,500 bilingual contrastive pairs + CoT/SQL anchors + 8 canary watermark probes",
+        "1,500+ bilingual contrastive pairs + CoT/SQL anchors + 8 canary watermark probes",
     ),
     (
         "mr-andrey-isachenko/Tenet-Incident-SQL-RLVR",
         "CC-BY-4.0",
-        "1,000 counterfactual DuckDB production incident episodes for gated RLVR",
+        "10,000 multi-domain counterfactual DuckDB incident episodes for gated RLVR",
     ),
 )
 

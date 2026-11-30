@@ -11,7 +11,7 @@ license: apache-2.0
 short_description: Tenet Leaderboard & FP8/GGUF/MLX Abliteration Inspector
 datasets:
   - mr-andrey-isachenko/Tenet-Unslop-Arena-Bench
-  - mr-andrey-isachenko/Tenet-Contrast-TriAnchor-1.5K
+  - mr-andrey-isachenko/Tenet-Contrast-TriAnchor
   - mr-andrey-isachenko/Tenet-Incident-SQL-RLVR
 models:
   - mr-andrey-isachenko/Tenet-3B-Qwen2.5-Unslop-v1

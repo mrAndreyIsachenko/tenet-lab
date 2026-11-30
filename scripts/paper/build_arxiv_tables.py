@@ -320,16 +320,18 @@ def collect_paper_metrics(
             }
         )
 
-    # 4. Full vLLM OpenEvals across Tenet v2 & v3 (Base / Naive / Tenet)
+    # 4. Standardized Dual-Backend OpenEvals across Tenet v2 & v3 (Base / Naive / Tenet)
     eval_specs = [
         ("Tenet-4B-Qwen3-v2", "Tenet-4B-Qwen3-Unslop-v2.json"),
         ("Tenet-8B-Qwen3-v2", "Tenet-8B-Qwen3-Unslop-v2.json"),
         ("Tenet-24B-Mistral3.1-v2", "Tenet-24B-Mistral3.1-Unslop-v2.json"),
         ("Tenet-26B-A4B-Gemma4-v2$^{\\dagger}$", "Tenet-26B-A4B-Gemma4-Unslop-v2.json"),
         ("Tenet-32B-Qwen3-v2", "Tenet-32B-Qwen3-Unslop-v2.json"),
+        ("Tenet-26B-A3B-Inkling2-v3$^{\\ddagger}$", "Tenet-26B-A3B-Inkling2-Unslop-v3.json"),
         ("Tenet-30B-A3B-GLM4.7-v3", "Tenet-30B-A3B-GLM4.7-Unslop-v3.json"),
         ("Tenet-35B-A3B-Qwen3.6-v3", "Tenet-35B-A3B-Qwen3.6-Unslop-v3.json"),
         ("Tenet-106B-A12B-GLM4.5-v3", "Tenet-106B-A12B-GLM4.5-Unslop-v3.json"),
+        ("Tenet-125B-A6B-Qwen3.8-v3$^{\\ddagger}$", "Tenet-125B-A6B-Qwen3.8-Unslop-v3.json"),
     ]
 
     def _extract_arm_metric(
@@ -610,15 +612,17 @@ def render_generated_tables_tex(metrics: dict[str, Any]) -> str:
             "\\centering",
             "\\footnotesize",
             "\\setlength{\\tabcolsep}{4pt}",
-            "\\caption{\\textbf{Standardized Full-\\texttt{vLLM} \\texttt{OpenEvals} Across "
+            "\\caption{\\textbf{Standardized Dual-Backend \\texttt{OpenEvals} Across "
             "Tenet v2 and v3 (Values in \\%, formatted as \\texttt{Base / Naive / Tenet}).} "
             "Evaluated on $n=3{,}566$ prompts/arm (\\texttt{MMLU-Pro} $14\\times 72=1{,}008$, "
             "\\texttt{MATH-500}, \\texttt{GSM8K CoT}, \\texttt{GPQA Diamond}, "
             "\\texttt{IFEval Prompt-Strict}) with $0.00\\%$ unclosed \\texttt{<think>} tags on "
             "all \\texttt{v2} models ($\\le 0.10\\%$ across \\texttt{v3}). "
             "$^{\\dagger}$\\texttt{Gemma4-26B-A4B-v2} reflects uniform \\texttt{H20} expert "
-            "scaling prior to \\texttt{H21} \\textsc{Strata} routing-frequency gating, directly "
-            "motivating Section~\\ref{sec:strata}.}",
+            "scaling prior to \\texttt{H21} \\textsc{Strata} routing-frequency gating. "
+            "$^{\\ddagger}$Evaluated via \\texttt{llama-server} CUDA "
+            "(\\texttt{Q8\\_0} / \\texttt{Q6\\_K}) "
+            "for architectures pending upstream \\texttt{vLLM} registration.}",
             "\\label{tab:openevals}",
             "\\resizebox{\\textwidth}{!}{%",
             "\\begin{tabular}{lcccccr}",
