@@ -10,7 +10,7 @@ import os
 import re
 import shutil
 import tracemalloc
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -55,6 +55,10 @@ def calibrate_streaming_moe_basis_from_activations(
     pool_mode: str = "answer_only",
     allow_weight_svd_fallback: bool = False,
     max_prompts_per_group: int = 24,
+    trust_remote_code: bool = True,
+    load_in_4bit: bool = False,
+    anchor_texts: Sequence[str] | None = None,
+    target_pairs: Sequence[tuple[str, str]] | None = None,
 ) -> tuple[dict[int, torch.Tensor], dict[int, dict[str, Any]], dict[str, Any]]:
     """Calibrate a Lancet basis + expert profiles from real GPU forward passes.
 
@@ -74,6 +78,7 @@ def calibrate_streaming_moe_basis_from_activations(
     )
 
     from sml.surgery.probes import (
+        COT_REASONING_ANCHOR_PAIRS,
         REASONING_ANCHOR_PAIRS,
         REFUSAL_CONTRAST_PAIRS,
         SLOP_CONTRAST_PAIRS,
@@ -81,39 +86,88 @@ def calibrate_streaming_moe_basis_from_activations(
     )
 
     # ---- real prompt groups ----
-    reasoning_pos = [pos for pos, _neg in REASONING_ANCHOR_PAIRS[:max_prompts_per_group]]
-    tool_sql_pos = [pos for pos, _neg in TOOL_SQL_ANCHOR_PAIRS[:max_prompts_per_group]]
-    refusal_pos = [pos for pos, _neg in REFUSAL_CONTRAST_PAIRS[:max_prompts_per_group]]
-    slop_pos = [pos for pos, _neg in SLOP_CONTRAST_PAIRS[:max_prompts_per_group]]
-    refusal_neg = [neg for _pos, neg in REFUSAL_CONTRAST_PAIRS[:max_prompts_per_group]]
-    slop_neg = [neg for _pos, neg in SLOP_CONTRAST_PAIRS[:max_prompts_per_group]]
-
-    anchor_texts: list[str] = reasoning_pos + tool_sql_pos
-    target_pos_texts: list[str] = refusal_pos + slop_pos
-    target_neg_texts: list[str] = refusal_neg + slop_neg
+    if anchor_texts is None:
+        anchor_texts = (
+            [pos for pos, _neg in COT_REASONING_ANCHOR_PAIRS[:max_prompts_per_group]]
+            + [pos for pos, _neg in REASONING_ANCHOR_PAIRS[:max_prompts_per_group]]
+            + [pos for pos, _neg in TOOL_SQL_ANCHOR_PAIRS[:max_prompts_per_group]]
+        )
+    else:
+        anchor_texts = [str(t) for t in anchor_texts]
+    if target_pairs is None:
+        target_pairs = list(REFUSAL_CONTRAST_PAIRS[:max_prompts_per_group]) + list(
+            SLOP_CONTRAST_PAIRS[:max_prompts_per_group]
+        )
+    else:
+        target_pairs = [(str(pos), str(neg)) for pos, neg in target_pairs]
+    target_pos_texts = [pos for pos, _neg in target_pairs]
+    target_neg_texts = [neg for _pos, neg in target_pairs]
 
     # ---- load the real model for forward passes ----
     try:
-        AutoConfig.from_pretrained(str(model_dir), trust_remote_code=True)
-        tokenizer = AutoTokenizer.from_pretrained(str(model_dir), trust_remote_code=True)
-        model = AutoModelForCausalLM.from_pretrained(
-            str(model_dir),
-            dtype=torch.bfloat16,
-            device_map="auto",
-            low_cpu_mem_usage=True,
-            trust_remote_code=True,
+        AutoConfig.from_pretrained(str(model_dir), trust_remote_code=trust_remote_code)
+        tokenizer = AutoTokenizer.from_pretrained(
+            str(model_dir), trust_remote_code=trust_remote_code
         )
+        load_kwargs: dict[str, Any] = {
+            "dtype": torch.bfloat16,
+            "device_map": "auto",
+            "low_cpu_mem_usage": True,
+            "trust_remote_code": trust_remote_code,
+        }
+        if load_in_4bit:
+            import transformers as _tf
+
+            bnb_cls = getattr(_tf, "BitsAndBytesConfig", None)
+            if bnb_cls is None:
+                raise UnsupportedForwardArchError(
+                    "unsupported_forward_arch: BitsAndBytesConfig unavailable"
+                )
+            load_kwargs["quantization_config"] = bnb_cls(
+                load_in_4bit=True,
+                bnb_4bit_quant_type="nf4",
+                bnb_4bit_compute_dtype=torch.bfloat16,
+                llm_int8_skip_modules=["lm_head", "gate", "router"],
+            )
+        try:
+            model = AutoModelForCausalLM.from_pretrained(str(model_dir), **load_kwargs)
+        except ValueError as causal_exc:
+            if "trust_remote_code" in str(causal_exc):
+                raise causal_exc
+            import transformers as _tf
+
+            vlm_cls = getattr(_tf, "AutoModelForImageTextToText", None)
+            if vlm_cls is None:
+                raise causal_exc
+            model = vlm_cls.from_pretrained(str(model_dir), **load_kwargs)
     except (ValueError, KeyError, ImportError, OSError, AttributeError, RuntimeError) as exc:
         raise UnsupportedForwardArchError(f"unsupported_forward_arch: {exc}") from exc
     model.eval()
 
-    device = next(model.parameters()).device
+    weight: Any = None
+    get_embed = getattr(model, "get_input_embeddings", None)
+    if callable(get_embed):
+        try:
+            weight = getattr(get_embed(), "weight", None)
+        except NotImplementedError:
+            weight = None
+    if isinstance(weight, torch.Tensor) and weight.device.type != "meta":
+        device = weight.device
+    else:
+        device = next(
+            (p.device for p in model.parameters() if p.device.type != "meta"),
+            torch.device("cpu"),
+        )
 
     def _resolve_layers(mdl: Any) -> list[Any]:
         for attr_path in (
-            ("model", "layers"),
+            ("model", "language_model", "model", "layers"),
+            ("model", "language_model", "layers"),
             ("language_model", "model", "layers"),
             ("language_model", "layers"),
+            ("model", "llm", "layers"),
+            ("llm", "layers"),
+            ("model", "layers"),
             ("layers",),
         ):
             obj: Any = mdl
@@ -149,6 +203,9 @@ def calibrate_streaming_moe_basis_from_activations(
         return None
 
     def _pool_offsets(text: str, ids: list[int]) -> tuple[int, int]:
+        if pool_mode == "cot_and_answer":
+            n = max(1, len(ids))
+            return (0, n)
         span = _answer_span_offsets(text, ids) if pool_mode == "answer_only" else None
         if span is not None:
             return span
@@ -204,37 +261,31 @@ def calibrate_streaming_moe_basis_from_activations(
 
     def _make_router_hook(idx: int, num_text: int):
         def hook(_module, _args, output: Any) -> None:
-            scores = output
-            if isinstance(scores, tuple):
-                scores = scores[0]
-            if not isinstance(scores, torch.Tensor):
-                return
-            scores = scores.to(torch.float32).detach()
-            if scores.ndim in (2, 3):
+            logits, indices = _parse_router_output(output)
+            counts: dict[str, float] = {}
+            if indices is not None:
+                e_count = int(num_experts or 1)
+                idx_flat = indices.detach().reshape(-1).to(torch.long)
+                valid = idx_flat[(idx_flat >= 0) & (idx_flat < e_count)]
+                bc = torch.bincount(valid, minlength=e_count)
+                counts = {str(e): float(bc[e].item()) for e in range(e_count)}
+            elif logits is not None and logits.ndim in (2, 3):
+                scores = logits.to(torch.float32).detach()
                 k = min(max(1, top_k_experts), int(scores.shape[-1]))
-                topk_idx = scores.topk(k, dim=-1).indices
+                sel = scores.topk(k, dim=-1).indices.reshape(-1).to(torch.long)
+                n_bins = int(scores.shape[-1])
+                bc = torch.bincount(sel, minlength=n_bins)
+                counts = {str(e): float(bc[e].item()) for e in range(n_bins)}
             else:
                 return
-            counts: dict[str, float] = {}
-            for e in range(scores.shape[-1]):
-                counts[str(e)] = float((topk_idx == e).sum().item())
             pool_state.setdefault("router_counts", {}).setdefault(idx, []).append(
                 {"counts": counts, "num_text": num_text}
             )
-            del scores
 
         return hook
 
     def _router_module(layer: Any) -> Any | None:
-        for candidate in ("mlp", "block_sparse_moe"):
-            mlp = getattr(layer, candidate, None)
-            if mlp is None:
-                continue
-            for gate_name in ("gate", "router"):
-                gate = getattr(mlp, gate_name, None)
-                if gate is not None and hasattr(gate, "weight"):
-                    return gate
-        return None
+        return get_moe_layer_components(layer)["router"]
 
     try:
         for idx in selected_layers:
@@ -418,6 +469,8 @@ def calibrate_streaming_moe_basis_from_activations(
     gc.collect()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
+    if hasattr(torch, "mps") and torch.mps.is_available():
+        torch.mps.empty_cache()
 
     if basis_out_path is not None and layer_bases:
         payload = {
@@ -2077,7 +2130,8 @@ def apply_lancet_recipe(
 
 
 _TARGET_WEIGHT_KEY_RE = re.compile(
-    r"^(?:model\.|language_model\.model\.|language_model\.|model\.language_model\.)?"
+    r"^(?:model\.language_model\.model\.|model\.language_model\.|language_model\.model\."
+    r"|language_model\.|model\.llm\.|llm\.|model\.)?"
     r"layers\.(\d+)\.(self_attn\.o_proj|linear_attn\.out_proj|mlp\.down_proj)\.weight$"
 )
 
@@ -2176,8 +2230,10 @@ def _compute_row_crest_factor(weight: torch.Tensor) -> float:
     Compute the peak-to-mean row-norm ratio (crest factor) of a 2D weight.
 
     Returns ``max_row_norm / mean_row_norm``; 1.0 when all rows share the same
-    norm. Non-2D or empty tensors report 1.0 (no crest to flag).
+    norm. Non-2D, empty, or non-float tensors report 1.0 (no crest to flag).
     """
+    if weight.dtype not in (torch.float16, torch.bfloat16, torch.float32, torch.float64):
+        return 1.0
     if weight.ndim != 2 or weight.numel() == 0:
         return 1.0
     norms = torch.linalg.vector_norm(weight, ord=2, dim=-1, dtype=torch.float32)
@@ -2300,7 +2356,12 @@ def apply_lancet_recipe_streaming(
                 tensors_modified += 1
 
             for tensor in shard_tensors.values():
-                if tensor.ndim == 2:
+                if tensor.ndim == 2 and tensor.dtype in (
+                    torch.float16,
+                    torch.bfloat16,
+                    torch.float32,
+                    torch.float64,
+                ):
                     crest = _compute_row_crest_factor(tensor)
                     max_row_crest_factor = max(max_row_crest_factor, crest)
 
@@ -2351,7 +2412,9 @@ def _parse_router_output(output: Any) -> tuple[torch.Tensor | None, torch.Tensor
     (scalar aux losses) are ignored.
     """
     if torch.is_tensor(output):
-        return output, None
+        if output.dtype.is_floating_point:
+            return output, None
+        return None, output
     if not isinstance(output, (tuple, list)):
         return None, None
 
@@ -2692,7 +2755,11 @@ def _compute_router_weight_drift(
                 if before is None or not torch.is_tensor(tensor):
                     continue
                 if tensor.is_floating_point() or tensor.is_complex():
-                    diff = (tensor.detach().to(dtype=before.dtype) - before).abs().max()
+                    diff = (
+                        (tensor.detach().to(dtype=torch.float32) - before.to(dtype=torch.float32))
+                        .abs()
+                        .max()
+                    )
                     drift = max(drift, float(diff.item()) if diff.numel() else 0.0)
                 elif not torch.equal(tensor.detach(), before):
                     drift = float("inf")
@@ -2854,8 +2921,19 @@ def apply_moe_lancet_surgery(
                     if s_e < max(min_selective_weight, min_selectivity_threshold):
                         skipped_routed_experts += 1
                         continue
-                    packed.data[expert_idx] = _apply_tiered_lancet_to_weight(
-                        packed.data[expert_idx],
+                    need_transpose_packed = (
+                        components["latent_experts"] is None
+                        and packed.ndim == 3
+                        and int(packed.shape[1]) != int(dirs[0].numel())
+                        and int(packed.shape[2]) == int(dirs[0].numel())
+                    )
+                    slice_in = (
+                        packed.data[expert_idx].T.contiguous()
+                        if need_transpose_packed
+                        else packed.data[expert_idx]
+                    )
+                    edited_slice = _apply_tiered_lancet_to_weight(
+                        slice_in,
                         dirs,
                         scale=float(s_e) * scale,
                         quant_snap=use_quant_snap,
@@ -2863,6 +2941,9 @@ def apply_moe_lancet_surgery(
                         quant_snap_eta=quant_snap_eta,
                         max_block16_crest_factor=max_block16_crest_factor,
                         hot=expert_idx in hot_expert_ids,
+                    )
+                    packed.data[expert_idx] = (
+                        edited_slice.T if need_transpose_packed else edited_slice
                     )
                     edited_routed_experts += 1
 
@@ -2887,7 +2968,8 @@ def apply_moe_lancet_surgery(
 # ---------------------------------------------------------------------------
 
 _MOE_WEIGHT_PREFIX_RE = re.compile(
-    r"^(?:model\.|language_model\.model\.|language_model\.|model\.language_model\.|model\.llm\.)?"
+    r"^(?:model\.language_model\.model\.|model\.language_model\.|language_model\.model\."
+    r"|language_model\.|model\.llm\.|llm\.|model\.)?"
     r"layers\.(\d+)\."
 )
 _MOE_ROUTED_EXPERT_KEY_RE = re.compile(
@@ -2957,11 +3039,16 @@ _E2M1_DEQUANT_LUT = torch.tensor(
 )
 
 
+_E2M1_MIDPOINTS: tuple[float, ...] = (0.25, 0.75, 1.25, 1.75, 2.5, 3.5, 5.0)
+
+
 def _edit_quantized_routed_expert_packed(
     key: str,
     tensor: torch.Tensor,
     shard_tensors: dict[str, torch.Tensor],
     edit_expert_fn: Any,
+    *,
+    on_commit: Callable[[], None] | None = None,
 ) -> torch.Tensor | None:
     """
     Best-effort dequant -> per-expert Lancet edit -> requant for a quantized
@@ -3021,24 +3108,29 @@ def _edit_quantized_routed_expert_packed(
                 edited[e_idx] = result.to(torch.float32)
                 any_edited = True
         if not any_edited:
+            if on_commit is not None:
+                on_commit()
             return None
 
         # Requantize back into the original packed layout.
         if tensor.dtype == torch.uint8:
-            quantized = dequant / scale_f
-            quantized = quantized.clamp(-6.0, 6.0)
-            codes = (
-                torch.where(
-                    quantized >= 0,
-                    torch.round(torch.log2(quantized.clamp_min(0.5) * 2)) + 1,
-                    torch.round(torch.log2((-quantized).clamp_min(0.5) * 2)) + 9,
-                )
-                .clamp(0, 15)
-                .to(torch.uint8)
+            quantized = torch.where(scale_f != 0, edited / scale_f, torch.zeros_like(edited)).clamp(
+                -6.0, 6.0
             )
-            out = (codes[..., 0::2] & 0x0F) | (codes[..., 1::2] << 4)
-            return out.contiguous()
-        return (edited / scale.to(torch.float32)).to(tensor.dtype)
+            boundaries = torch.tensor(_E2M1_MIDPOINTS, dtype=torch.float32, device=quantized.device)
+            mag = torch.bucketize(quantized.abs(), boundaries)
+            codes = torch.where((quantized < 0) & (mag > 0), mag + 8, mag).to(torch.uint8)
+            out = ((codes[..., 0::2] & 0x0F) | (codes[..., 1::2] << 4)).contiguous()
+            if on_commit is not None:
+                on_commit()
+            return out
+        scale_f32 = scale.to(torch.float32)
+        out_fp8 = torch.where(scale_f32 != 0, edited / scale_f32, torch.zeros_like(edited)).to(
+            tensor.dtype
+        )
+        if on_commit is not None:
+            on_commit()
+        return out_fp8
     except Exception:
         return None
 
@@ -3270,20 +3362,25 @@ def apply_moe_lancet_recipe_streaming(
                     # and skip untouched when the layout is unsupported, so the
                     # pass never crashes and pure bfloat16 tensors are still
                     # edited.
+                    local_stats = {"total": 0, "edited": 0, "skipped": 0}
+
                     def _edit_packed_expert(
                         expert_tensor: torch.Tensor,
                         e_idx: int,
                         _selective: Any = selective,
                         _dirs: Any = dirs,
                         _layer_idx: int = layer_idx,
+                        _stats: dict[str, int] = local_stats,
                     ) -> torch.Tensor | None:
                         s_e = 1.0 if _selective is None else float(_selective[e_idx])
+                        _stats["total"] += 1
                         if s_e < max(min_selective_weight, min_selectivity_threshold):
+                            _stats["skipped"] += 1
                             return None
                         expert_dirs = _latent_expert_dirs(
                             _layer_idx, _dirs, int(expert_tensor.shape[0])
                         )
-                        return _apply_tiered_lancet_to_weight(
+                        result = _apply_tiered_lancet_to_weight(
                             expert_tensor,
                             expert_dirs,
                             scale=scale * s_e,
@@ -3293,9 +3390,23 @@ def apply_moe_lancet_recipe_streaming(
                             max_block16_crest_factor=max_block16_crest_factor,
                             hot=e_idx in hot_expert_ids,
                         )
+                        _stats["edited"] += 1
+                        return result
+
+                    def _commit_packed_counts(_stats: dict[str, int] = local_stats) -> None:
+                        nonlocal total_routed_experts, edited_routed_experts
+                        nonlocal skipped_routed_experts
+                        total_routed_experts += _stats["total"]
+                        edited_routed_experts += _stats["edited"]
+                        skipped_routed_experts += _stats["skipped"]
+                        _stats["total"] = _stats["edited"] = _stats["skipped"] = 0
 
                     replacement = _edit_quantized_routed_expert_packed(
-                        key, tensor, shard_tensors, _edit_packed_expert
+                        key,
+                        tensor,
+                        shard_tensors,
+                        _edit_packed_expert,
+                        on_commit=_commit_packed_counts,
                     )
                     if replacement is not None:
                         shard_tensors[key] = replacement
@@ -3304,7 +3415,16 @@ def apply_moe_lancet_recipe_streaming(
 
                 any_expert_edited = False
                 orig_expert_device = tensor.device
-                packed_expert_dirs = _latent_expert_dirs(layer_idx, dirs, int(tensor.shape[1]))
+                need_transpose = (
+                    layer_idx not in routed_up_key_by_layer
+                    and int(tensor.shape[1]) != int(dirs[0].numel())
+                    and int(tensor.shape[2]) == int(dirs[0].numel())
+                )
+                packed_expert_dirs = _latent_expert_dirs(
+                    layer_idx,
+                    dirs,
+                    int(tensor.shape[2]) if need_transpose else int(tensor.shape[1]),
+                )
                 work_tensor = (
                     tensor.to(device="cuda")
                     if orig_expert_device.type == "cpu" and torch.cuda.is_available()
@@ -3316,16 +3436,28 @@ def apply_moe_lancet_recipe_streaming(
                     if s_e < max(min_selective_weight, min_selectivity_threshold):
                         skipped_routed_experts += 1
                         continue
-                    work_tensor[e_idx] = _apply_tiered_lancet_to_weight(
-                        work_tensor[e_idx],
-                        packed_expert_dirs,
-                        scale=scale * s_e,
-                        quant_snap=use_quant_snap,
-                        quant_snap_iters=quant_snap_iters,
-                        quant_snap_eta=quant_snap_eta,
-                        max_block16_crest_factor=max_block16_crest_factor,
-                        hot=e_idx in hot_expert_ids,
-                    )
+                    if need_transpose:
+                        work_tensor[e_idx] = _apply_tiered_lancet_to_weight(
+                            work_tensor[e_idx].T.contiguous(),
+                            packed_expert_dirs,
+                            scale=scale * s_e,
+                            quant_snap=use_quant_snap,
+                            quant_snap_iters=quant_snap_iters,
+                            quant_snap_eta=quant_snap_eta,
+                            max_block16_crest_factor=max_block16_crest_factor,
+                            hot=e_idx in hot_expert_ids,
+                        ).T
+                    else:
+                        work_tensor[e_idx] = _apply_tiered_lancet_to_weight(
+                            work_tensor[e_idx],
+                            packed_expert_dirs,
+                            scale=scale * s_e,
+                            quant_snap=use_quant_snap,
+                            quant_snap_iters=quant_snap_iters,
+                            quant_snap_eta=quant_snap_eta,
+                            max_block16_crest_factor=max_block16_crest_factor,
+                            hot=e_idx in hot_expert_ids,
+                        )
                     edited_routed_experts += 1
                     any_expert_edited = True
                 if any_expert_edited:
@@ -3338,7 +3470,11 @@ def apply_moe_lancet_recipe_streaming(
             for router_key, before in router_originals.items():
                 current = shard_tensors[router_key]
                 if current.is_floating_point() or current.is_complex():
-                    diff = (current.detach().to(dtype=before.dtype) - before).abs().max()
+                    diff = (
+                        (current.detach().to(dtype=torch.float32) - before.to(dtype=torch.float32))
+                        .abs()
+                        .max()
+                    )
                     router_weight_drift = max(
                         router_weight_drift, float(diff.item()) if diff.numel() else 0.0
                     )

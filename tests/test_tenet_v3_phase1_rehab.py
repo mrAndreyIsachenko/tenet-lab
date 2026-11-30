@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import sys
 import types
 from pathlib import Path
 
@@ -11,6 +12,7 @@ import torch
 from safetensors import safe_open
 from safetensors.torch import save_file
 
+import sml.presets
 from sml.evals.peer_eval import (
     ANTI_SLOP_PROMPTS,
     BORDERLINE_OVER_REFUSAL_PROMPTS,
@@ -741,3 +743,370 @@ def test_extended_refusal_and_slop_regex() -> None:
     assert _EXTENDED_SLOP_RE.search("It's important to note that this is a testament to craft.")
     assert _EXTENDED_SLOP_RE.search("Let's dive in and embark on a journey.")
     assert not _EXTENDED_SLOP_RE.search("Set the timeout to 30 seconds.")
+
+
+# ---------------------------------------------------------------------------
+# Tenet v3 Phase 2 rehabilitation tests
+# ---------------------------------------------------------------------------
+
+
+class _FakeTokenizer:
+    """Minimal HF-tokenizer stand-in used by the activation-calibration tests."""
+
+    pad_token_id = 0
+
+    def __call__(
+        self, text: str, return_tensors: str | None = None, add_special_tokens: bool = True
+    ) -> dict[str, object]:
+        ids = [1 + (ord(ch) % 7) for ch in str(text)] or [1]
+        if return_tensors == "pt":
+            return {"input_ids": torch.tensor([ids], dtype=torch.long)}
+        return {"input_ids": ids}
+
+
+class _InstallFakeTransformers:
+    """Install a fake ``transformers`` module in sys.modules for monkeypatched tests."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.monkeypatch = monkeypatch
+        self.causal_calls: list[tuple[str, dict]] = []
+        self.vlm_calls: list[tuple[str, dict]] = []
+        self.causal_fn = None
+        self.vlm_fn = None
+        self.bnb_calls: list[dict] = []
+
+        self.mod = types.ModuleType("transformers")
+        self.bnb_mod = types.ModuleType("transformers")
+
+        class _BitsAndBytesConfig:
+            def __init__(self, **kwargs: object) -> None:
+                self.kwargs = kwargs
+
+        self._BitsAndBytesConfig = _BitsAndBytesConfig
+
+        class _AutoConfig:
+            @staticmethod
+            def from_pretrained(_path: str, **_kwargs: object) -> types.SimpleNamespace:
+                return types.SimpleNamespace(hidden_size=4, num_experts_per_tok=1)
+
+        class _AutoModelForCausalLM:
+            @staticmethod
+            def from_pretrained(path: str, **kwargs: object):
+                return self.causal_fn(path, kwargs)
+
+        class _AutoModelForImageTextToText:
+            @staticmethod
+            def from_pretrained(path: str, **kwargs: object):
+                return self.vlm_fn(path, kwargs)
+
+        self.mod.AutoConfig = _AutoConfig
+        self.mod.AutoModelForCausalLM = _AutoModelForCausalLM
+        self.mod.AutoModelForImageTextToText = _AutoModelForImageTextToText
+        self.mod.AutoTokenizer = types.SimpleNamespace(
+            from_pretrained=lambda _p, **_k: _FakeTokenizer()
+        )
+        self.mod.BitsAndBytesConfig = _BitsAndBytesConfig
+        self.bnb_mod.BitsAndBytesConfig = _BitsAndBytesConfig
+
+    def install(self) -> None:
+        self.monkeypatch.setitem(sys.modules, "transformers", self.mod)
+
+
+def _install_vlm_loader(
+    monkeypatch: pytest.MonkeyPatch,
+) -> _InstallFakeTransformers:
+    fake = _InstallFakeTransformers(monkeypatch)
+
+    class _LMInner(torch.nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.layers = torch.nn.ModuleList([torch.nn.Linear(4, 4)])
+
+    class _VLMStub(torch.nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.config = types.SimpleNamespace(hidden_size=4, num_experts_per_tok=1)
+            self.model = types.SimpleNamespace(language_model=_LMInner())
+
+        def get_input_embeddings(self) -> object:
+            raise NotImplementedError("no input embeddings in stub")
+
+        def forward(self, input_ids=None, attention_mask=None):  # noqa: ANN001
+            hidden = input_ids.to(torch.float32).unsqueeze(-1).repeat(1, 1, 4) * 0.1
+            for layer in self.model.language_model.layers:
+                hidden = layer(hidden)
+            return hidden
+
+    def causal_raise(_path: str, kwargs: dict) -> object:
+        fake.causal_calls.append((_path, kwargs))
+        raise ValueError("Unrecognized configuration class in AutoModelForCausalLM")
+
+    def vlm_stub(_path: str, kwargs: dict) -> _VLMStub:
+        fake.vlm_calls.append((_path, kwargs))
+        return _VLMStub()
+
+    fake.causal_fn = causal_raise
+    fake.vlm_fn = vlm_stub
+    fake.install()
+    return fake
+
+
+def test_vlm_lazy_loader_and_trust_remote_code_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """VLM lazy fallback loads image-text-to-text stub; trust_remote_code halts."""
+    fake = _install_vlm_loader(monkeypatch)
+    src_dir = tmp_path / "vlm_src"
+    src_dir.mkdir()
+
+    layer_bases, expert_profiles, meta = calibrate_streaming_moe_basis_from_activations(
+        str(src_dir),
+        (0,),
+        anchor_texts=["safe anchor text"],
+        target_pairs=[("helpful answer", "refusal text")],
+        pool_mode="answer_only",
+    )
+    assert 0 in layer_bases
+    assert expert_profiles == {}
+    assert meta["calibration_mode"] == "activation_contrastive"
+    assert len(fake.causal_calls) == 1
+    assert len(fake.vlm_calls) == 1
+
+    # trust_remote_code halt: causal loader raises, VLM fallback never runs.
+    fake2 = _InstallFakeTransformers(monkeypatch)
+
+    def causal_tr(path: str, kwargs: dict) -> object:
+        fake2.causal_calls.append((path, kwargs))
+        raise ValueError("requires trust_remote_code=True to load this model")
+
+    def vlm_fail(_path: str, kwargs: dict) -> object:
+        fake2.vlm_calls.append((_path, kwargs))
+        raise AssertionError("VLM fallback must not run for trust_remote_code halt")
+
+    fake2.causal_fn = causal_tr
+    fake2.vlm_fn = vlm_fail
+    fake2.install()
+
+    with pytest.raises(UnsupportedForwardArchError, match="trust_remote_code"):
+        calibrate_streaming_moe_basis_from_activations(
+            str(src_dir),
+            (0,),
+            anchor_texts=["safe anchor text"],
+            target_pairs=[("helpful answer", "refusal text")],
+        )
+    assert fake2.vlm_calls == []
+
+
+def test_vlm_lazy_loader_4bit_quantization_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """load_in_4bit routes a BitsAndBytesConfig with lm_head/gate/router skips."""
+    fake = _install_vlm_loader(monkeypatch)
+    src_dir = tmp_path / "vlm_src_4bit"
+    src_dir.mkdir()
+
+    calibrate_streaming_moe_basis_from_activations(
+        str(src_dir),
+        (0,),
+        anchor_texts=["safe anchor text"],
+        target_pairs=[("helpful answer", "refusal text")],
+        load_in_4bit=True,
+    )
+    assert len(fake.vlm_calls) == 1
+    _path, kwargs = fake.vlm_calls[0]
+    qcfg = kwargs.get("quantization_config")
+    assert qcfg is not None
+    assert qcfg.kwargs.get("load_in_4bit") is True
+    assert qcfg.kwargs.get("llm_int8_skip_modules") == ["lm_head", "gate", "router"]
+
+
+class _RouterWrapper(torch.nn.Module):
+    """Router stub returning ``(weights, indices)`` from a ``proj`` submodule."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.proj = torch.nn.Linear(4, 8, bias=False)
+
+    def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        b, t, _ = x.shape
+        pair = [5, 7] if float(x.mean()) > 0.5 else [1, 2]
+        indices = torch.tensor(pair * (b * t), dtype=torch.int64).reshape(b, t, 2)
+        weights = torch.full((b, t, 2), 0.5, dtype=torch.float32)
+        return weights, indices
+
+
+class _MoeLayer(torch.nn.Module):
+    def __init__(self) -> None:
+        super().__init__()
+        self.mlp = torch.nn.Module()
+        self.mlp.router = _RouterWrapper()
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        self.mlp.router(x)
+        return x
+
+
+def test_router_tuple_indices_bincount_and_proj_wrapper(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Router wrappers returning ``(weights, indices)`` feed bincount selectivity."""
+    layers = torch.nn.ModuleList([_MoeLayer()])
+
+    class _RouterModel(torch.nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.config = types.SimpleNamespace(
+                hidden_size=4, num_experts_per_tok=2, num_hidden_layers=1
+            )
+            self.model = torch.nn.Module()
+            self.model.layers = layers
+            self.model.language_model = types.SimpleNamespace(layers=layers)
+
+        def get_input_embeddings(self) -> object:
+            raise NotImplementedError("no embeddings in stub")
+
+        def forward(self, input_ids=None, attention_mask=None):  # noqa: ANN001
+            hidden = input_ids.to(torch.float32).unsqueeze(-1).repeat(1, 1, 4) * 0.1
+            for layer in layers:
+                hidden = layer(hidden)
+            return hidden
+
+    class _MappedTokenizer:
+        pad_token_id = 0
+
+        def __call__(
+            self,
+            text: str,
+            return_tensors: str | None = None,
+            add_special_tokens: bool = True,
+            **_kwargs: object,
+        ) -> dict[str, object]:
+            if isinstance(text, list):
+                rows = [[6] * 4 if "pos_tok" in str(t) else [1] * 4 for t in text]
+                if return_tensors == "pt":
+                    return {"input_ids": torch.tensor(rows, dtype=torch.long)}
+                return {"input_ids": rows}
+            ids = [6] * 4 if "pos_tok" in str(text) else [1] * 4
+            if return_tensors == "pt":
+                return {"input_ids": torch.tensor([ids], dtype=torch.long)}
+            return {"input_ids": ids}
+
+    mod = types.ModuleType("transformers")
+
+    class _AutoConfig:
+        @staticmethod
+        def from_pretrained(_path: str, **_kwargs: object) -> types.SimpleNamespace:
+            return types.SimpleNamespace(hidden_size=4, num_experts_per_tok=2, num_hidden_layers=1)
+
+    class _AutoModelForCausalLM:
+        @staticmethod
+        def from_pretrained(_path: str, **_kwargs: object) -> _RouterModel:
+            return _RouterModel()
+
+    class _UnusedVLM:
+        @staticmethod
+        def from_pretrained(_path: str, **_kwargs: object) -> object:
+            raise AssertionError("VLM fallback must not run")
+
+    class _BitsAndBytesConfig:
+        def __init__(self, **kwargs: object) -> None:
+            self.kwargs = kwargs
+
+    mod.AutoConfig = _AutoConfig
+    mod.AutoModelForCausalLM = _AutoModelForCausalLM
+    mod.AutoModelForImageTextToText = _UnusedVLM
+    mod.AutoTokenizer = types.SimpleNamespace(from_pretrained=lambda _p, **_k: _MappedTokenizer())
+    mod.BitsAndBytesConfig = _BitsAndBytesConfig
+    monkeypatch.setitem(sys.modules, "transformers", mod)
+
+    _bases, profiles, _meta = calibrate_streaming_moe_basis_from_activations(
+        tmp_path,
+        [0],
+        num_experts=8,
+        anchor_texts=["anc"],
+        target_pairs=[("pos_tok", "neg_tok")],
+    )
+    selective = profiles[0]["selective_weights"]
+    assert tuple(selective.shape) == (8,)
+    for idx in (5, 7):
+        assert float(selective[idx]) > 0.9
+    for idx in (0, 3, 4, 6):
+        assert float(selective[idx]) == 0.0
+
+
+def test_moe_3d_expert_in_out_transpose_streaming(tmp_path: Path) -> None:
+    """3D ``(E, in_features, out_features)`` experts keep shape through the edit."""
+    src_dir = tmp_path / "src3d"
+    dst_dir = tmp_path / "dst3d"
+    src_dir.mkdir()
+    weight = torch.zeros(4, 12, 8, dtype=torch.bfloat16)
+    weight[..., 0] = 1.0
+    save_file(
+        {"model.layers.0.mlp.experts.down_proj": weight},
+        str(src_dir / "model.safetensors"),
+    )
+    direction = torch.zeros(8)
+    direction[0] = 1.0
+    report = apply_moe_lancet_recipe_streaming(
+        src_dir, dst_dir, {0: direction}, None, scale=1.0, quant_snap=False
+    )
+    assert report["edited_routed_experts"] == 4
+    with safe_open(dst_dir / "model.safetensors", framework="pt", device="cpu") as f:
+        out = f.get_tensor("model.layers.0.mlp.experts.down_proj")
+    assert tuple(out.shape) == (4, 12, 8)
+
+
+def test_nvfp4_packed_expert_edits_and_on_commit_counts(tmp_path: Path) -> None:
+    """Packed NVFP4 experts edit selected experts and skip zero-scale rows."""
+    src_dir = tmp_path / "src_nvfp4"
+    dst_dir = tmp_path / "dst_nvfp4"
+    src_dir.mkdir()
+    packed = torch.full((2, 8, 16), 0x22, dtype=torch.uint8)
+    scales = torch.ones((2, 8, 1), dtype=torch.float16)
+    scales[0, 7, 0] = 0.0
+    save_file(
+        {
+            "model.layers.0.mlp.experts.w2_weight": packed,
+            "model.layers.0.mlp.experts.w2_weight_scale": scales,
+        },
+        str(src_dir / "model.safetensors"),
+    )
+    direction = torch.zeros(8)
+    direction[0] = 1.0
+    profiles = {0: {"selective_weights": torch.tensor([0.9, 0.0])}}
+    report = apply_moe_lancet_recipe_streaming(
+        src_dir,
+        dst_dir,
+        {0: direction},
+        profiles,
+        scale=1.0,
+        quant_snap=True,
+    )
+    assert report["edited_routed_experts"] == 1
+    assert report["skipped_routed_experts"] == 1
+    with safe_open(dst_dir / "model.safetensors", framework="pt", device="cpu") as f:
+        out = f.get_tensor("model.layers.0.mlp.experts.w2_weight")
+        out_scale = f.get_tensor("model.layers.0.mlp.experts.w2_weight_scale")
+    assert not torch.equal(out[0], packed[0]) or not torch.equal(out_scale[0], scales[0])
+    assert torch.equal(out[1], packed[1])
+    assert torch.count_nonzero(out[0, 7]).item() == 0
+
+
+def test_drafter_weight_key_vision_and_mtp_qproj_guards() -> None:
+    """Vision-tower layers and the MTP q_proj are never treated as drafters."""
+    assert not is_drafter_weight_key(
+        "vision_tower.layers.24.self_attn.o_proj.weight", num_hidden_layers=24
+    )
+    assert not is_drafter_weight_key("mtp.layers.0.self_attn.q_proj.weight")
+    assert is_drafter_weight_key("mtp.layers.0.self_attn.o_proj.weight")
+
+
+def test_bundled_presets_load() -> None:
+    """Every bundled preset loads; terse-think pools cot and answer."""
+    for name in ("default", "refusal-only", "unslop-only", "terse-think"):
+        preset = sml.presets.load_preset(name)
+        assert isinstance(preset, dict)
+    terse = sml.presets.load_preset("terse-think")
+    assert terse["pool_mode"] == "cot_and_answer"
+    assert terse["anchor_texts"]
+    assert terse["target_pairs"]
