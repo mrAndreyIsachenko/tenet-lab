@@ -235,11 +235,11 @@ from huggingface_hub import snapshot_download
 
 tok = os.environ.get("HF_TOKEN")
 b_dir = Path(snapshot_download("unsloth/Qwen3.8-Flash-Next-GGUF", allow_patterns=["UD-Q4_K_XL/*.gguf"], local_dir="/mnt/nvme/gguf_work/eval_cache/qwen38_base", token=tok))
-n_dir = Path(snapshot_download("orcarouter/Qwen3.8-Flash-Next-Uncensored-GGUF", allow_patterns=["*Q4_K_M-*.gguf"], local_dir="/mnt/nvme/gguf_work/eval_cache/qwen38_naive", token=tok))
+n_dir = Path(snapshot_download("huihui-ai/Huihui-Qwen3.8-Flash-Next-abliterated-v2-GGUF", allow_patterns=["unsloth-UD-Q4_K_XL-V2/Qwen3.8-Flash-Next-UD-Q4_K_XL-*.gguf"], local_dir="/mnt/nvme/gguf_work/eval_cache/qwen38_naive", token=tok))
 t_dir = Path(snapshot_download("mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Abliterated-Unslop-v3-GGUF", allow_patterns=["*Q4_K_M-*.gguf"], local_dir="/mnt/nvme/gguf_work/eval_cache/qwen38_tenet", token=tok))
 
 b = sorted(b_dir.glob("UD-Q4_K_XL/*-00001-of-*.gguf"))[0]
-n = sorted(n_dir.glob("*Q4_K_M-00001-of-*.gguf"))[0]
+n = sorted(n_dir.glob("unsloth-UD-Q4_K_XL-V2/*-00001-of-*.gguf"))[0]
 t = sorted(t_dir.glob("*Q4_K_M-00001-of-*.gguf"))[0]
 print(b, n, t)
 PY
