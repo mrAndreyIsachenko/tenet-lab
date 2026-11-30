@@ -37,6 +37,7 @@ from sml.hub.model_card import (  # noqa: E402
     parse_tenet_model_name,
 )
 from sml.hub.release import render_ollama_modelfile  # noqa: E402
+from sml.surgery.quantization import build_tensor_type_args  # noqa: E402
 
 try:
     import torch  # noqa: E402
@@ -50,22 +51,6 @@ except ImportError:  # pragma: no cover
     save_file = None  # type: ignore[assignment]
 
 DEFAULT_HF_NAMESPACE = "mr-andrey-isachenko"
-
-# Rank ladder: higher rank = higher fidelity. Assignments at a strictly
-# higher rank than the target quant are re-applied verbatim on top of the
-# ladder run being produced (CKA subspace protection).
-QUANT_RANK: dict[str, int] = {
-    "Q2_K": 1,
-    "IQ2_XS": 1,
-    "IQ3_M": 2,
-    "IQ4_XS": 3,
-    "Q4_K_M": 4,
-    "Q5_K_M": 5,
-    "Q6_K": 6,
-    "Q8_0": 7,
-    "F16": 8,
-    "BF16": 9,
-}
 
 BASE_MODELS: dict[str, str] = {
     "Tenet-3B-Qwen2.5-Unslop-v1": "Qwen/Qwen2.5-3B-Instruct",
@@ -142,63 +127,6 @@ def resolve_gguf_repo_spec(
         "base_model": BASE_MODELS[model_id],
         "is_moe": bool(parse_tenet_model_name(model_id)["is_moe"]),
     }
-
-
-def build_tensor_type_args(
-    cka_recipe: dict[str, Any], target_quant: str, *, is_moe: bool = False
-) -> list[str]:
-    """Build llama-quantize ``--tensor-type`` args for one ladder run.
-
-    Only assignments whose quant rank is strictly higher than the target
-    run's rank are applied: lower-rank protections would be overwritten by
-    the target quant anyway, and same-rank flags are redundant.
-    """
-    target_quant_upper = target_quant.upper()
-    if target_quant_upper not in QUANT_RANK:
-        raise ValueError(f"Unsupported target_quant: {target_quant!r}")
-    target_rank = QUANT_RANK[target_quant_upper]
-    args: list[str] = []
-
-    assignments = cka_recipe.get("layer_assignments")
-    if not isinstance(assignments, list) or not assignments:
-        assignments = []
-        for key, quant in (("q8_0_layers", "Q8_0"), ("q6_k_layers", "Q6_K")):
-            for layer in cka_recipe.get(key) or []:
-                assignments.append(
-                    {"layer": layer, "quant": quant, "tensors": list(_PROTECTED_TENSORS)}
-                )
-
-    for assignment in assignments:
-        if not isinstance(assignment, dict):
-            continue
-        quant = assignment.get("quant")
-        if QUANT_RANK.get(str(quant).upper(), 0) <= target_rank:
-            continue
-        try:
-            layer = int(assignment.get("layer"))
-        except (TypeError, ValueError):
-            continue
-        for tensor in assignment.get("tensors") or []:
-            if is_moe and tensor == "ffn_down":
-                pattern = rf"blk\.{layer}\.ffn_down(_exps|_shexp)?\.weight={quant}"
-            else:
-                pattern = rf"blk\.{layer}\.{tensor}\.weight={quant}"
-            args.extend(["--tensor-type", pattern])
-
-    if is_moe:
-        # Router gate always stays F16: quantized expert-routing gates
-        # collapse the top-2 expert selection.
-        args.extend(["--tensor-type", "ffn_gate_inp\\.weight=F16"])
-        if target_rank < QUANT_RANK["Q8_0"]:
-            args.extend(
-                [
-                    "--tensor-type",
-                    "ffn_down_shexp\\.weight=Q8_0",
-                    "--tensor-type",
-                    "shared_expert.*=Q8_0",
-                ]
-            )
-    return args
 
 
 def default_quants_for_model(model_id: str) -> tuple[str, ...]:

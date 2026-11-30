@@ -29,6 +29,7 @@ from sml.hub.model_card import (  # noqa: E402
     generate_tenet_model_card,
 )
 from sml.hub.validator import (  # noqa: E402
+    CHECK_NAMES,
     STANDARD_ARCHITECTURES,
     verify_gguf_repo_metadata,
     verify_provider_readiness,
@@ -1031,3 +1032,180 @@ def test_why_tenet_table_hides_dash_rows_and_maps_h22() -> None:
     assert "| MoE Router Weight Drift |" in rendered
     assert "| Untouched Expert Ratio |" in rendered
     assert "| Loop Controller Drift |" in rendered
+
+
+def test_basalt_section_renders_for_inkling2_v3_and_absent_elsewhere() -> None:
+    from sml.hub.model_card import COMMUNITY_BASALT_BUILDS, _basalt_inference_section
+
+    assert set(COMMUNITY_BASALT_BUILDS) == {"Tenet-26B-A3B-Inkling2-Unslop-v3"}
+
+    basalt_id = "Tenet-26B-A3B-Inkling2-Unslop-v3"
+    card = generate_tenet_model_card(
+        basalt_id,
+        "thinkingmachines/Inkling-2-Mini",
+        dict(FULL_METRICS),
+    )
+    expected_link = (
+        "[Mattres/Tenet-Inkling2-Unslop-v3-Basalt]"
+        "(https://huggingface.co/Mattres/Tenet-Inkling2-Unslop-v3-Basalt)"
+    )
+    assert "## Native Blackwell Inference (Basalt `.basalt` — NVFP4/MXFP8 + DSpark MTP)" in card
+    assert expected_link in card
+    assert "18.26 GiB" in card
+    assert "2,560" in card and "512" in card and "54" in card and "422" in card
+    assert "--model ./Tenet-Inkling2-Unslop-v3.basalt" in card
+    assert "### Quickstart (16 GB VRAM / 32 GB RAM daily profile)" in card
+    assert "### Verified RTX 5060 Ti 16 GB Benchmarks" in card
+    assert "**109.9 tok/s**" in card and "**41.3–51.2 tok/s**" in card
+    assert "**64–76%**" in card
+    assert "- basalt" in card
+
+    other_card = generate_tenet_model_card(MODEL_ID, BASE_MODEL, dict(FULL_METRICS))
+    assert "## Native Blackwell Inference (Basalt" not in other_card
+    assert "- basalt" not in other_card
+
+    assert _basalt_inference_section(MODEL_ID) == ""
+    section = _basalt_inference_section(basalt_id)
+    assert section.endswith("\n\n")
+    assert section.startswith("## Native Blackwell Inference (Basalt")
+
+
+def test_patch_base_readme_basalt_and_community_gguf_upgrade_idempotent() -> None:
+    import scripts.hub.refresh_hub_cards as refresh
+
+    basalt_id = "Tenet-26B-A3B-Inkling2-Unslop-v3"
+    assert basalt_id in refresh.COMMUNITY_BASALT_BUILDS
+    assert basalt_id in refresh.TENET_V2_GGUF_REPOS
+
+    readme = f"""---
+license: apache-2.0
+tags:
+- llama-cpp
+- gguf
+---
+
+# {basalt_id}
+
+Some overview text.
+
+## Community GGUF / Local Inference (llama.cpp, Ollama, LM Studio)
+
+Stale community section with mradermacher links.
+
+## Deployment & inference
+
+```bash
+vllm serve {basalt_id} --quantization fp8
+```
+"""
+
+    once = refresh._patch_base_readme(basalt_id, readme, None)
+
+    # Community GGUF section upgraded to the official companion registry entry.
+    assert "## Official GGUF / Local Inference" in once
+    assert "Tenet-Inkling-2-Mini-26B-A3B-Abliterated-Unslop-v3-GGUF" in once
+    assert "mradermacher" not in once.split("## Official GGUF")[1].split("## ")[0]
+
+    # Basalt section injected before ## Deployment & inference, tag added.
+    assert "## Native Blackwell Inference (Basalt" in once
+    assert once.index("## Native Blackwell Inference (Basalt") < once.index(
+        "## Deployment & inference"
+    )
+    frontmatter = once.split("---\n")[1].split("\n---\n")[0]
+    assert "\n- basalt" in frontmatter
+
+    twice = refresh._patch_base_readme(basalt_id, once, None)
+    assert twice == once
+
+
+# ---------------------------------------------------------------------------
+# Community Tenet model cards & extended architecture readiness
+# ---------------------------------------------------------------------------
+
+
+def test_community_tenet_model_card_frontmatter_and_datasets() -> None:
+    import yaml
+
+    from sml.hub.model_card import generate_community_tenet_model_card
+
+    card = generate_community_tenet_model_card(
+        "community-user/Qwen4-27B-Tenet",
+        "Qwen/Qwen4-27B",
+        preset="terse-think",
+        is_moe=True,
+        has_mtp=True,
+        is_vlm=True,
+    )
+
+    assert card.startswith("---\n")
+    frontmatter = yaml.safe_load(card.split("\n---\n", 1)[0].removeprefix("---\n"))
+    assert frontmatter is not None
+    assert "tenet" in frontmatter["tags"]
+    assert frontmatter["pipeline_tag"] == "image-text-to-text"
+    assert frontmatter["base_model"] == "Qwen/Qwen4-27B"
+
+    for dataset in frontmatter["datasets"]:
+        assert not dataset.startswith("community-user/")
+    assert any(
+        dataset == "mr-andrey-isachenko/Tenet-Contrast-TriAnchor"
+        for dataset in frontmatter["datasets"]
+    )
+
+    assert "# Qwen4-27B-Tenet" in card
+    assert "pip install tenet-lab" in card
+    assert "tenet Qwen/Qwen4-27B --preset terse-think" in card
+    assert "https://github.com/mrAndreyIsachenko/tenet-lab" in card
+    assert "https://huggingface.co/mr-andrey-isachenko" in card
+    assert "MoE" in card and "MTP" in card and "vision tower" in card
+    assert "quantize_tenet.sh Q4_K_M" in card
+    assert "cka_quant_recipe.json" in card and "strata.toml" in card
+
+
+@pytest.mark.parametrize(
+    "architecture",
+    ["Qwen4ForCausalLM", "Qwen4MoeForCausalLM", "Qwen4ForConditionalGeneration"],
+)
+def test_qwen4_architectures_are_ready(tmp_path: Path, architecture: str) -> None:
+    tensors = {
+        "model.layers.0.self_attn.q_proj.weight": torch.randn(16, 16),
+        "model.layers.0.mlp.gate_proj.weight": (torch.randn(16, 16) * 200.0).to(
+            torch.float8_e4m3fn
+        ),
+    }
+    checkpoint = make_checkpoint(tmp_path, architecture=architecture, tensors=tensors)
+    report = verify_provider_readiness(checkpoint)
+    assert report["ready"] is True
+    assert report["checks"]["standard_architecture"] is True
+    assert report["architectures"] == [architecture]
+    assert report["errors"] == []
+    assert set(CHECK_NAMES) == set(report["checks"].keys())
+    assert len(CHECK_NAMES) == 7
+
+
+def test_custom_arch_and_trust_remote_code_opt_in(tmp_path: Path) -> None:
+    checkpoint = make_checkpoint(tmp_path, architecture="CustomCommunityForCausalLM")
+    cfg = json.loads((checkpoint / "config.json").read_text(encoding="utf-8"))
+    cfg["auto_map"] = {"AutoModel": "modeling_custom.Custom"}
+    cfg["trust_remote_code"] = True
+    (checkpoint / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+    tok_cfg = json.loads((checkpoint / "tokenizer_config.json").read_text(encoding="utf-8"))
+    tok_cfg["trust_remote_code"] = True
+    (checkpoint / "tokenizer_config.json").write_text(json.dumps(tok_cfg), encoding="utf-8")
+    strict_report = verify_provider_readiness(checkpoint)
+    assert strict_report["ready"] is False
+    relaxed_report = verify_provider_readiness(
+        checkpoint,
+        allow_custom_architecture=True,
+        allow_trust_remote_code=True,
+    )
+    assert relaxed_report["ready"] is True
+    assert set(CHECK_NAMES) == set(relaxed_report["checks"].keys())
+
+
+def test_build_cka_quant_recipe_moe_tensor_type_args() -> None:
+    from sml.hub.release import build_cka_quant_recipe
+
+    recipe = build_cka_quant_recipe([1, 2], 4, is_moe=True)
+    args = recipe["llama_cpp_tensor_type_args"]
+    assert "ffn_gate_inp\\.weight=F16" in args
+    assert r"blk\.1\.ffn_down(_exps|_shexp)?\.weight=Q8_0" in args

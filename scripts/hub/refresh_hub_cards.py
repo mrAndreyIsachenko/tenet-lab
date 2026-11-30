@@ -25,6 +25,10 @@ from huggingface_hub import HfApi, hf_hub_download
 from huggingface_hub.errors import EntryNotFoundError, HfHubHTTPError
 
 from sml.hub.model_card import (
+    COMMUNITY_BASALT_BUILDS,
+    TENET_V2_GGUF_REPOS,
+    _basalt_inference_section,
+    _community_gguf_section,
     _external_benchmarks_section,
     _gguf_callout_section,
     _is_mtp_model,
@@ -319,6 +323,16 @@ def _patch_base_readme(
                     flags=re.MULTILINE,
                 )
 
+    # 2.5. Add basalt tag for community Basalt build models
+    if model_id in COMMUNITY_BASALT_BUILDS and "\n- basalt" not in fm_raw:
+        fm_raw = re.sub(
+            r"(^tags:\n(?:- [^\n]+\n)+)",
+            r"\1- basalt\n",
+            fm_raw,
+            count=1,
+            flags=re.MULTILINE,
+        )
+
     # 3. Inject/replace model-index if we have local eval metrics
     if eval_metrics:
         model_index_block = render_model_index_yaml(model_id, eval_metrics).strip()
@@ -425,6 +439,41 @@ def _patch_base_readme(
                 count=1,
                 flags=re.DOTALL,
             )
+
+    # 6.4c. Upgrade the Community GGUF section on parent repos with an
+    # official companion GGUF registry entry.
+    if model_id in TENET_V2_GGUF_REPOS and "## Community GGUF / Local Inference" in body:
+        body = re.sub(
+            r"## Community GGUF / Local Inference[^\n]*\n.*?(?=\n## |\Z)",
+            _community_gguf_section(model_id, HF_NAMESPACE).strip() + "\n",
+            body,
+            count=1,
+            flags=re.DOTALL,
+        )
+
+    # 6.4d. Inject or refresh the native Blackwell (Basalt) inference section.
+    basalt_sec = _basalt_inference_section(model_id).strip()
+    if basalt_sec:
+        if "## Native Blackwell Inference (Basalt" in body:
+            body = re.sub(
+                r"## Native Blackwell Inference \(Basalt[^\n]*\n.*?(?=\n## |\Z)",
+                basalt_sec + "\n",
+                body,
+                count=1,
+                flags=re.DOTALL,
+            )
+        elif "## Deployment & inference" in body:
+            body = body.replace(
+                "## Deployment & inference", f"{basalt_sec}\n\n## Deployment & inference", 1
+            )
+        elif "## Intended Use & Safety Alignment Scope" in body:
+            body = body.replace(
+                "## Intended Use & Safety Alignment Scope",
+                f"{basalt_sec}\n\n## Intended Use & Safety Alignment Scope",
+                1,
+            )
+        else:
+            body = f"{body.rstrip()}\n\n{basalt_sec}\n"
 
     # Validate YAML frontmatter parses cleanly
     yaml.safe_load(fm_raw)

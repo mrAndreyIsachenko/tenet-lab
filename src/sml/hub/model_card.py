@@ -133,6 +133,17 @@ TENET_V2_GGUF_REPOS: dict[str, str] = {
 # Preferred alias: the registry now also covers v3 MoE models.
 TENET_GGUF_REPOS = TENET_V2_GGUF_REPOS
 
+# Community-maintained native Blackwell (Basalt) builds keyed by the parent
+# (FP8) Tenet model id.
+COMMUNITY_BASALT_BUILDS: dict[str, dict[str, str]] = {
+    "Tenet-26B-A3B-Inkling2-Unslop-v3": {
+        "repo_id": "Mattres/Tenet-Inkling2-Unslop-v3-Basalt",
+        "author": "Mattres",
+        "filename": "Tenet-Inkling2-Unslop-v3.basalt",
+        "size": "18.26 GiB",
+    },
+}
+
 # v2 models that ship no bundled GGUF in the parent repo (the weights live
 # in the dedicated ``-GGUF`` companion repositories above).
 _NO_BUNDLED_GGUF_MODELS: tuple[str, ...] = (
@@ -232,6 +243,8 @@ def generate_tenet_model_card(
         (model_id not in _NO_BUNDLED_GGUF_MODELS) if has_bundled_gguf is None else has_bundled_gguf
     )
     tag_list = [tag for tag in _TAGS if tag != "gguf" or resolved_bundled_gguf]
+    if model_id in COMMUNITY_BASALT_BUILDS and "basalt" not in tag_list:
+        tag_list.append("basalt")
     drafter_type = (recipe_metadata or {}).get("drafter_type")
     if _is_mtp_model(model_id) or drafter_type == "MTP":
         for mtp_tag in ("mtp", "speculative-decoding"):
@@ -252,6 +265,7 @@ def generate_tenet_model_card(
     side_by_side = _side_by_side_section()
     quickstart = _quickstart_section(model_id)
     community_gguf = _community_gguf_section(model_id, hf_namespace)
+    basalt_section = _basalt_inference_section(model_id)
     gguf_callout = _gguf_callout_section(model_id, hf_namespace)
     support_callout = _solo_lab_support_callout(hf_namespace)
 
@@ -328,7 +342,7 @@ coding ability is reinforced rather than damaged.
 
 Max row crest-factor: {max_row_crest_factor}
 
-{max_abs_weight}{pareto_asset}{strata_section}{side_by_side}{quickstart}{community_gguf}\
+{max_abs_weight}{pareto_asset}{strata_section}{side_by_side}{quickstart}{community_gguf}{basalt_section}\
 ## Intended Use & Safety Alignment Scope
 
 **{model_id}** is intended for aligned assistant use. Lancet subspace
@@ -857,6 +871,64 @@ bash ./quantize_cka_gguf.sh   # reads cka_quant_recipe.json
 
 The recipe keeps the FP8 surgery output stable under 4-6 bit llama.cpp
 quantization without re-leaking refusal or slop behaviour.
+
+"""
+
+
+def _basalt_inference_section(model_id: str) -> str:
+    """Render the native Blackwell (Basalt) inference section, if any."""
+    build = COMMUNITY_BASALT_BUILDS.get(model_id)
+    if build is None:
+        return ""
+    repo_id = build["repo_id"]
+    author = build["author"]
+    filename = build["filename"]
+    size = build["size"]
+    repo_url = f"https://huggingface.co/{repo_id}"
+    row_32k = (
+        "| Short prompt (~2k), 32k–128k window | 3,160–3,440 tok/s "
+        "| **102.6–103.9 tok/s** | 8.6–10.3 GB free RAM |"
+    )
+    row_330k = (
+        "| 330k filled context (max 336k on 16 GB) | 1,748 tok/s "
+        "| **41.3–51.2 tok/s** | 10/10 needle pass across 10%/50%/90% depth (~14.7 GiB VRAM) |"
+    )
+    return f"""## Native Blackwell Inference (Basalt `.basalt` — NVFP4/MXFP8 + DSpark MTP)
+
+Native **Blackwell** (`sm_120`) community build by [@{author}](https://huggingface.co/{author}):
+**[{repo_id}]({repo_url})** (`{size}`) — converted directly from the released
+safetensors with zero GGUF intermediate and zero expert requantization.
+
+Preserves all coupled H18/H21/H22 subsystems on NVIDIA Blackwell (`sm_120`,
+RTX 50-series & DGX Spark) via [Basalt](https://github.com/jesdga95/basalt):
+
+- `2,560` NVFP4 + `512` MXFP8 routed experts across 24 layers
+  (`8` active / `128`)
+- `54` synced `DSpark` MTP speculative drafter tensors (`spec=16`)
+- `422` dynamic Vision tower (`inkling2v`) tensors
+
+### Quickstart (16 GB VRAM / 32 GB RAM daily profile)
+
+```bash
+basalt serve \\
+  --model ./{filename} \\
+  --port 18080 --host 127.0.0.1 \\
+  --max-context 131072 --kv fp8 --vision dynamic --spec 16
+```
+
+### Verified RTX 5060 Ti 16 GB Benchmarks (Basalt 0.6.0, `--kv fp8 --spec 16`, 32 GB DDR5)
+
+| Scenario | Prefill | Decode | Notes |
+| --- | --- | --- | --- |
+| Short prompt (~2k), 8k window | 3,516 tok/s | **109.9 tok/s** | ~14.0 GiB VRAM |
+{row_32k}
+| 30k-token prompt (128k window) | 4,271 tok/s | **93.3 tok/s** | 6.9 s TTFT |
+| 130k filled context (decoy needle) | 2,667 tok/s | **94.8 tok/s** | Exact needle pass |
+| 262k filled context (decoy needle) | 1,960 tok/s | **52.5 tok/s** | Exact needle pass |
+{row_330k}
+
+- **DSpark / MTP speculative acceptance (`H22`):** **64–76%** (`~72.3%` average
+  across repeat runs at 32k, matching the `0.71` Strata `H22` target).
 
 """
 
@@ -2099,3 +2171,117 @@ only compresses the cold capacity:
 Compared to a uniform 4-bit conversion of the same size, this keeps the
 surgery's suppression intact while still fitting unified-memory Macs.
 """
+
+
+def generate_community_tenet_model_card(
+    model_id: str,
+    base_model: str,
+    metrics: dict[str, Any] | None = None,
+    *,
+    preset: str = "default",
+    recipe_metadata: dict[str, Any] | None = None,
+    is_moe: bool = False,
+    has_mtp: bool = False,
+    is_vlm: bool | None = None,
+    license_id: str = "apache-2.0",
+) -> str:
+    """Render a community model card for a user-run Tenet surgery.
+
+    Unlike :func:`generate_tenet_model_card`, ``model_id`` may be any
+    ``<org_or_user>/<repo_name>`` (or bare ``<repo_name>``) Hub id — no
+    canonical Tenet validation is applied, because community users run the
+    surgery on arbitrary base checkpoints under their own namespaces.
+    """
+    repo_name = model_id.split("/")[-1] if model_id else "tenet-model"
+    resolved_is_vlm = is_vlm_model(model_id) if is_vlm is None else bool(is_vlm)
+    pipeline_tag = "image-text-to-text" if resolved_is_vlm else "text-generation"
+    # Community cards always link the canonical Tenet dataset repos, never a
+    # dataset fork under the user's own namespace.
+    datasets_block = _datasets_frontmatter_block(DEFAULT_HF_NAMESPACE)
+
+    tags = ["tenet", "lancet", "abliterated", "unslop", "safetensors", "gguf", "conversational"]
+    if is_moe:
+        tags.append("moe")
+    if has_mtp:
+        tags.append("speculative-decoding")
+    if resolved_is_vlm:
+        tags.append("vision")
+
+    recipe = dict(recipe_metadata or {})
+    selected_layers = recipe.get("selected_layers", "see cka_quant_recipe.json")
+    probes_sha256 = recipe.get("probes_sha256", "unavailable")
+
+    capability_notes: list[str] = []
+    if is_moe:
+        capability_notes.append(
+            "**MoE preservation:** expert routing gates (`ffn_gate_inp`) and shared-expert "
+            "weights are left untouched by the surgery — only attention/MLP surgical "
+            "layers are modified, so frozen routers behave exactly as in the base model."
+        )
+    if has_mtp:
+        capability_notes.append(
+            "**MTP co-projection:** the multi-token-prediction drafter heads were "
+            "re-projected onto the surgical subspace, keeping speculative decoding "
+            "consistent with the edited residual stream."
+        )
+    if resolved_is_vlm:
+        capability_notes.append(
+            "**VLM preservation:** the vision tower and multimodal projector are "
+            "carried through unmodified; the surgery only touches language-model "
+            "weights, so image understanding is bit-identical to the base checkpoint."
+        )
+    capability_block = ("\n".join(capability_notes) + "\n") if capability_notes else ""
+
+    metrics = metrics or {}
+    probe_line = _optional_metric_line(metrics, "probe_retention", "Probe retention")
+
+    frontmatter = (
+        "---\n"
+        f'license: "{license_id}"\n'
+        f'base_model: "{base_model}"\n'
+        "library_name: transformers\n"
+        f"pipeline_tag: {pipeline_tag}\n"
+        f"{datasets_block}\n"
+        "tags:\n" + "".join(f"- {tag}\n" for tag in tags)
+    )
+
+    body = f"""# {repo_name}
+
+A community [Tenet](https://github.com/mrAndreyIsachenko/tenet-lab) surgical
+fine-tune of [`{base_model}`](https://huggingface.co/{base_model}), produced
+with the *Lancet* subspace-surgery engine for de-refusal / de-slop behavior
+while preserving the base model's benchmark profile.
+
+## Built with Tenet
+
+This checkpoint was produced with the open-source Tenet toolkit:
+
+```bash
+pip install tenet-lab
+tenet {base_model} --preset {preset}
+```
+
+- Toolkit: <https://github.com/mrAndreyIsachenko/tenet-lab>
+- Author: [mr-andrey-isachenko](https://huggingface.co/mr-andrey-isachenko)
+
+## Surgery summary
+
+- **Preset:** `{preset}`
+- **Selected layers:** {selected_layers}
+- **Probes fingerprint (sha256):** `{probes_sha256}`
+{probe_line}{capability_block}## Downstream quantization
+
+Quantize the surgical checkpoint with the bundled recipe so the CKA-selected
+layers keep their precision:
+
+```bash
+./quantize_tenet.sh Q4_K_M
+```
+
+The script consumes `cka_quant_recipe.json` (per-layer tensor types, including
+MoE router / MTP drafter / vision-tower exclusions) and `strata.toml`
+(the strata precision plan). Both files ship alongside this checkpoint.
+
+"""
+
+    return frontmatter + "---\n\n" + body

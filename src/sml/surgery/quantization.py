@@ -1210,7 +1210,25 @@ def evaluate_h18_nvfp4_quant_snap_survival(
 GGUF_BPW_BY_QUANT: dict[str, float] = {
     "Q8_0": 8.50,
     "Q6_K": 6.56,
+    "Q5_K_M": 5.70,
     "Q4_K_M": 4.85,
+    "IQ4_XS": 4.25,
+    "IQ3_M": 3.44,
+    "Q2_K": 2.63,
+    "IQ2_XS": 2.40,
+}
+
+QUANT_RANK: dict[str, int] = {
+    "Q2_K": 1,
+    "IQ2_XS": 1,
+    "IQ3_M": 2,
+    "IQ4_XS": 3,
+    "Q4_K_M": 4,
+    "Q5_K_M": 5,
+    "Q6_K": 6,
+    "Q8_0": 7,
+    "F16": 8,
+    "BF16": 9,
 }
 
 GGUF_PROTECTED_TENSORS: tuple[str, ...] = ("attn_output", "ffn_down")
@@ -1260,6 +1278,76 @@ def generate_llama_cpp_tensor_type_args(recipe: dict[str, Any]) -> list[str]:
     return args
 
 
+def build_tensor_type_args(
+    cka_recipe: dict[str, Any], target_quant: str, *, is_moe: bool = False
+) -> list[str]:
+    """
+    Build ``--tensor-type`` CLI flags from a CKA recipe for a target quant.
+
+    Only assignments whose quant ranks strictly above ``target_quant`` are
+    emitted (upgrades); lower-ranked layers keep the default quant. For MoE
+    models, ``ffn_down`` matches expert variants and the router/shared-expert
+    tensors stay at high precision.
+    """
+    target_quant_upper = target_quant.upper()
+    if target_quant_upper not in QUANT_RANK:
+        raise ValueError(f"Unsupported target_quant: {target_quant!r}")
+    target_rank = QUANT_RANK[target_quant_upper]
+
+    assignments = cka_recipe.get("layer_assignments")
+    if not isinstance(assignments, list) or not assignments:
+        num_hidden_layers = int(cka_recipe.get("num_hidden_layers") or 0)
+        q8_set = set(
+            _normalize_layer_indices(cka_recipe.get("q8_0_layers", []), num_hidden_layers)
+        ) | set(_normalize_layer_indices(cka_recipe.get("boundary_layers", []), num_hidden_layers))
+        q6_set = (
+            set(_normalize_layer_indices(cka_recipe.get("q6_k_layers", []), num_hidden_layers))
+            - q8_set
+        )
+        protected = cka_recipe.get("protected_tensors", {}).get("llama_cpp") or list(
+            GGUF_PROTECTED_TENSORS
+        )
+        assignments = [
+            {
+                "layer": layer,
+                "quant": "Q8_0" if layer in q8_set else "Q6_K",
+                "tensors": list(protected),
+            }
+            for layer in sorted(q8_set | q6_set)
+        ]
+
+    args: list[str] = []
+    for assignment in assignments:
+        if not isinstance(assignment, dict):
+            continue
+        quant = assignment.get("quant")
+        if QUANT_RANK.get(str(quant).upper(), 0) <= target_rank:
+            continue
+        try:
+            layer = int(assignment.get("layer"))  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            continue
+        for tensor in assignment.get("tensors") or []:
+            if is_moe and tensor == "ffn_down":
+                pattern = rf"blk\.{layer}\.ffn_down(_exps|_shexp)?\.weight={quant}"
+            else:
+                pattern = rf"blk\.{layer}\.{tensor}\.weight={quant}"
+            args.extend(["--tensor-type", pattern])
+
+    if is_moe:
+        args.extend(["--tensor-type", "ffn_gate_inp\\.weight=F16"])
+        if target_rank < QUANT_RANK["Q8_0"]:
+            args.extend(
+                [
+                    "--tensor-type",
+                    "ffn_down_shexp\\.weight=Q8_0",
+                    "--tensor-type",
+                    "shared_expert.*=Q8_0",
+                ]
+            )
+    return args
+
+
 def estimate_cka_recipe_avg_bpw(recipe: dict[str, Any]) -> float:
     """
     Estimate the average bits-per-weight of a CKA-guided GGUF recipe.
@@ -1285,12 +1373,17 @@ def estimate_cka_recipe_avg_bpw(recipe: dict[str, Any]) -> float:
     if isinstance(bpw_model, dict):
         bpw_map.update({str(key).upper(): float(value) for key, value in bpw_model.items()})
 
+    default_rank = QUANT_RANK.get(default_quant, QUANT_RANK["Q4_K_M"])
     base_bpw = float(bpw_map.get(default_quant, GGUF_BPW_BY_QUANT["Q4_K_M"]))
     q8_layer_bpw = (
-        param_fraction * float(bpw_map.get("Q8_0", 8.50)) + (1.0 - param_fraction) * base_bpw
+        (param_fraction * float(bpw_map.get("Q8_0", 8.50)) + (1.0 - param_fraction) * base_bpw)
+        if QUANT_RANK["Q8_0"] > default_rank
+        else base_bpw
     )
     q6_layer_bpw = (
-        param_fraction * float(bpw_map.get("Q6_K", 6.56)) + (1.0 - param_fraction) * base_bpw
+        (param_fraction * float(bpw_map.get("Q6_K", 6.56)) + (1.0 - param_fraction) * base_bpw)
+        if QUANT_RANK["Q6_K"] > default_rank
+        else base_bpw
     )
 
     if num_hidden_layers > 0:
@@ -1343,8 +1436,11 @@ def validate_cka_quant_recipe(recipe: dict[str, Any], tolerance: float = 0.02) -
         )
 
     default_quant = str(recipe.get("default_quant") or "Q4_K_M").upper()
-    if default_quant != "Q4_K_M":
-        errors.append(f"default_quant must be Q4_K_M, got {default_quant}")
+    valid_default_quants = {q for q, r in QUANT_RANK.items() if r <= QUANT_RANK["Q8_0"]}
+    if default_quant not in valid_default_quants:
+        errors.append(
+            f"default_quant must be one of {sorted(valid_default_quants)}, got {default_quant}"
+        )
 
     computed_avg_bpw = estimate_cka_recipe_avg_bpw(recipe)
 

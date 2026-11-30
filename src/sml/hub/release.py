@@ -24,6 +24,7 @@ from sml.hub.model_card import generate_tenet_model_card
 from sml.hub.validator import verify_provider_readiness, verify_recipe_provenance
 from sml.surgery.quantization import (
     build_llama_quantize_command,
+    build_tensor_type_args,
     estimate_cka_recipe_avg_bpw,
     evaluate_cka_gguf_kl_vs_uniform,
     generate_llama_cpp_tensor_type_args,
@@ -320,6 +321,8 @@ def build_cka_quant_recipe(
     selected_layers: list[int],
     num_hidden_layers: int,
     layer_scr_profile: list[dict[str, Any]] | None = None,
+    *,
+    is_moe: bool = False,
 ) -> dict[str, Any]:
     """Build a CKA-aware mixed-precision quant recipe for llama.cpp / MLX.
 
@@ -452,7 +455,13 @@ def build_cka_quant_recipe(
     # Single source of truth: the llama.cpp tensor-type flags and the average
     # bits-per-weight estimate come from sml.surgery.quantization instead of
     # being re-derived here.
-    recipe["llama_cpp_tensor_type_args"] = list(generate_llama_cpp_tensor_type_args(recipe))
+    if is_moe:
+        recipe["is_moe"] = True
+        recipe["llama_cpp_tensor_type_args"] = list(
+            build_tensor_type_args(recipe, str(recipe.get("default_quant", "Q4_K_M")), is_moe=True)
+        )
+    else:
+        recipe["llama_cpp_tensor_type_args"] = list(generate_llama_cpp_tensor_type_args(recipe))
     recipe["estimated_avg_bpw"] = round(float(estimate_cka_recipe_avg_bpw(recipe)), 3)
 
     return recipe
