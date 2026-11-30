@@ -39,6 +39,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -819,9 +820,11 @@ def managed_llama_server(
     port: int = 8080,
     ctx_size: int = 16384,
     parallel: int = 16,
-    startup_timeout_sec: int = 300,
+    startup_timeout_sec: int = 600,
+    keepalive_interval_sec: float = 2.0,
+    log_path: Path | None = None,
 ):
-    """Launch and tear down a ``llama-server`` process for one eval arm.
+    """Launch, supervise (auto-respawn on crash), and tear down ``llama-server``.
 
     ``model_spec`` may be a local ``.gguf`` file path (passed as ``-m``) or an
     HF repo id such as ``org/repo:Q8_0`` (passed natively as ``-hf``).
@@ -848,37 +851,101 @@ def managed_llama_server(
         "-c",
         str(ctx_size * max(1, min(parallel, 4))),
     ]
-    proc = _ORIG_SUBPROCESS_POPEN(
-        cmd,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
     health_url = f"http://127.0.0.1:{port}/health"
-    deadline = time.monotonic() + startup_timeout_sec
+    log_fh = None
+    if log_path is not None:
+        Path(log_path).parent.mkdir(parents=True, exist_ok=True)
+        log_fh = open(log_path, "ab")  # noqa: SIM115
+
+    def _spawn_and_wait_healthy() -> Any:
+        stream = log_fh if log_fh is not None else subprocess.DEVNULL
+        p = _ORIG_SUBPROCESS_POPEN(
+            cmd,
+            stdout=stream,
+            stderr=stream,
+            start_new_session=True,
+        )
+        deadline = time.monotonic() + startup_timeout_sec
+        try:
+            while True:
+                if p.poll() is not None:
+                    raise RuntimeError(
+                        f"llama-server exited early (rc={p.returncode}) while starting"
+                    )
+                try:
+                    with urllib.request.urlopen(health_url, timeout=2) as resp:
+                        if getattr(resp, "status", 200) == 200:
+                            return p
+                except Exception:
+                    pass
+                if time.monotonic() >= deadline:
+                    raise RuntimeError(
+                        f"llama-server did not become healthy within {startup_timeout_sec}s"
+                    )
+                time.sleep(1.0)
+        except Exception:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(p.pid, signal.SIGKILL)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                p.wait(timeout=5)
+            raise
+
+    lock = threading.Lock()
+    state: dict[str, Any] = {"proc": None}
+    stop_event = threading.Event()
+
+    def _keepalive_worker() -> None:
+        while not stop_event.wait(keepalive_interval_sec):
+            with lock:
+                if stop_event.is_set():
+                    return
+                cur = state["proc"]
+                if cur is None or cur.poll() is None:
+                    continue
+                rc = cur.returncode
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    cur.wait(timeout=2)
+                print(
+                    f"[llama-server] process {cur.pid} exited mid-eval "
+                    f"(rc={rc}); auto-respawning...",
+                    flush=True,
+                )
+                try:
+                    state["proc"] = _spawn_and_wait_healthy()
+                    print(
+                        f"[llama-server] respawned healthy pid={state['proc'].pid}",
+                        flush=True,
+                    )
+                except Exception as exc:
+                    print(
+                        f"[llama-server] respawn attempt failed ({exc}); retrying shortly",
+                        flush=True,
+                    )
+
     try:
-        while True:
-            if proc.poll() is not None:
-                raise RuntimeError(
-                    f"llama-server exited early (rc={proc.returncode}) while starting"
-                )
-            try:
-                with urllib.request.urlopen(health_url, timeout=2) as resp:
-                    if getattr(resp, "status", 200) == 200:
-                        break
-            except Exception:
-                pass
-            if time.monotonic() >= deadline:
-                raise RuntimeError(
-                    f"llama-server did not become healthy within {startup_timeout_sec}s"
-                )
-            time.sleep(1.0)
+        proc = _spawn_and_wait_healthy()
+        state["proc"] = proc
+        watcher: threading.Thread | None = None
+        if keepalive_interval_sec > 0:
+            watcher = threading.Thread(
+                target=_keepalive_worker, name="llama-server-keepalive", daemon=True
+            )
+            watcher.start()
         yield proc
     finally:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(proc.pid, signal.SIGKILL)
-        with contextlib.suppress(subprocess.TimeoutExpired):
-            proc.wait(timeout=10)
+        stop_event.set()
+        if "watcher" in locals() and watcher is not None:
+            watcher.join(timeout=5.0)
+        with lock:
+            cur = state.get("proc")
+        if cur is not None:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(cur.pid, signal.SIGKILL)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                cur.wait(timeout=10)
+        if log_fh is not None:
+            with contextlib.suppress(OSError):
+                log_fh.close()
 
 
 # ---------------------------------------------------------------------------
@@ -1783,7 +1850,9 @@ def main(argv: list[str] | None = None) -> int:
                 args.llama_server_bin,
                 model_refs[arm],
                 port=llama_port,
+                ctx_size=args.max_model_len,
                 parallel=args.llama_parallel,
+                log_path=(base_raw / arm) / "llama_server.log",
             )
             if llama_managed and not args.dry_run
             else contextlib.nullcontext()

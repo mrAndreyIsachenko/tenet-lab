@@ -182,8 +182,11 @@ done
 # ---------------------------------------------------------------------------
 # Stage 3A: Dual-Backend OpenEvals — Inkling-2-Mini (26B-A3B, Matched Q8_0)
 # ---------------------------------------------------------------------------
-log "Stage 3A (OpenEvals): staging Inkling-2-Mini Q8_0 arms"
-read -r INKLING_BASE INKLING_NAIVE INKLING_TENET < <(uv run --no-sync python - <<'PY' | tail -n 1
+if [ -s results/external_evals/Tenet-26B-A3B-Inkling2-Unslop-v3.json ]; then
+  log "Stage 3A (OpenEvals): Tenet-26B-A3B-Inkling2-Unslop-v3.json already complete; skipping"
+else
+  log "Stage 3A (OpenEvals): staging Inkling-2-Mini Q8_0 arms"
+  read -r INKLING_BASE INKLING_NAIVE INKLING_TENET < <(uv run --no-sync python - <<'PY' | tail -n 1
 import os
 from huggingface_hub import hf_hub_download
 
@@ -195,30 +198,31 @@ print(b, n, t)
 PY
 )
 
-log "Stage 3A (OpenEvals): running 3-arm suite for Tenet-26B-A3B-Inkling2-Unslop-v3"
-uv run --no-sync python scripts/eval/run_vllm_open_evals.py \
-  --release-id Tenet-26B-A3B-Inkling2-Unslop-v3 \
-  --backend llama-server \
-  --llama-server-bin /mnt/nvme/llama.cpp/build/bin/llama-server \
-  --llama-parallel 8 \
-  --num-concurrent 8 \
-  --max-model-len 32768 \
-  --base-model "${INKLING_BASE}" \
-  --naive-model "${INKLING_NAIVE}" \
-  --tenet-repo "${INKLING_TENET}" \
-  --think-end-token "<|thought|>" \
-  --mmlu-pro-limit 72 \
-  --split-chat-0shot \
-  --sanity-gate \
-  --resume \
-  --max-retries 2
+  log "Stage 3A (OpenEvals): running 3-arm suite for Tenet-26B-A3B-Inkling2-Unslop-v3"
+  uv run --no-sync python scripts/eval/run_vllm_open_evals.py \
+    --release-id Tenet-26B-A3B-Inkling2-Unslop-v3 \
+    --backend llama-server \
+    --llama-server-bin /mnt/nvme/llama.cpp/build/bin/llama-server \
+    --llama-parallel 4 \
+    --num-concurrent 4 \
+    --max-model-len 16384 \
+    --base-model "${INKLING_BASE}" \
+    --naive-model "${INKLING_NAIVE}" \
+    --tenet-repo "${INKLING_TENET}" \
+    --think-end-token "<|thought|>" \
+    --mmlu-pro-limit 72 \
+    --split-chat-0shot \
+    --sanity-gate \
+    --resume \
+    --max-retries 2
 
-uv run --no-sync python scripts/eval/export_model_index.py \
-  --eval-json results/external_evals/Tenet-26B-A3B-Inkling2-Unslop-v3.json \
-  --model-id Tenet-26B-A3B-Inkling2-Unslop-v3 \
-  --also-release-dir
-uv run --no-sync python scripts/hub/refresh_hub_cards.py
-rm -rf /mnt/nvme/gguf_work/eval_cache/inkling_* /mnt/nvme/gguf_work/hf_cache/hub
+  uv run --no-sync python scripts/eval/export_model_index.py \
+    --eval-json results/external_evals/Tenet-26B-A3B-Inkling2-Unslop-v3.json \
+    --model-id Tenet-26B-A3B-Inkling2-Unslop-v3 \
+    --also-release-dir
+  uv run --no-sync python scripts/hub/refresh_hub_cards.py
+  rm -rf /mnt/nvme/gguf_work/eval_cache/inkling_* /mnt/nvme/gguf_work/hf_cache/hub
+fi
 
 # ---------------------------------------------------------------------------
 # Stage 3B: Dual-Backend OpenEvals — Qwen3.8-125B (125B-A6B, Matched Q4_K_M / UD-Q4_K_XL)

@@ -204,3 +204,48 @@ class TestManagedLlamaServer:
             runner.managed_llama_server(Path("/opt/llama-server"), "org/repo:Q8_0"),
         ):
             pass  # pragma: no cover - startup must fail first
+
+    def test_keepalive_respawns_crashed_server_mid_run(self, runner, monkeypatch):
+        import time as _real_time
+
+        spawned: list[int] = []
+        killed: list[tuple[int, int]] = []
+
+        class _CrashThenLiveProc:
+            def __init__(self, pid: int, crash: bool) -> None:
+                self.pid = pid
+                self._crash = crash
+                self.crashed = False
+                self.returncode: int | None = None
+
+            def poll(self) -> int | None:
+                if self._crash and self.crashed:
+                    self.returncode = -11
+                    return -11
+                return None
+
+            def wait(self, timeout: float | None = None) -> int:
+                return self.returncode or 0
+
+        procs = [_CrashThenLiveProc(1001, True), _CrashThenLiveProc(1002, False)]
+
+        def factory(cmd, **kwargs):
+            p = procs[len(spawned)]
+            spawned.append(p.pid)
+            return p
+
+        monkeypatch.setattr(runner, "_ORIG_SUBPROCESS_POPEN", factory)
+        monkeypatch.setattr(runner.urllib.request, "urlopen", lambda *a, **k: _FakeResp())
+        monkeypatch.setattr(runner.os, "killpg", lambda pid, sig: killed.append((pid, sig)))
+
+        with runner.managed_llama_server(
+            Path("/opt/llama-server"), "org/repo:Q8_0", keepalive_interval_sec=0.05
+        ) as first_proc:
+            assert first_proc.pid == 1001
+            first_proc.crashed = True
+            deadline = _real_time.monotonic() + 2.0
+            while len(spawned) < 2 and _real_time.monotonic() < deadline:
+                _real_time.sleep(0.02)
+            assert spawned == [1001, 1002]
+
+        assert killed == [(1002, signal.SIGKILL)]
