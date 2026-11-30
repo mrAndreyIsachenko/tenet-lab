@@ -1,0 +1,487 @@
+{
+  "manifest_count": 32,
+  "metrics": {
+    "dense_v1": [
+      {
+        "anchor_ortho": 1e-07,
+        "fp8_releak_lancet": 0.027005735006194635,
+        "fp8_releak_naive": 0.5002509978921169,
+        "fp8_retention": 0.9541449546813965,
+        "kl_red": 0.9941,
+        "lancet_kl": 0.022046,
+        "lora_releak_safe": 0.069000869,
+        "lora_releak_unproj": 0.83001828,
+        "max_crest": 17.270610809326172,
+        "model": "Qwen2.5-3B-Instruct",
+        "naive_kl": 3.760749,
+        "suppression": 0.969389,
+        "ties_gain": 0.7848255484546058,
+        "ties_releak": 4.7115977963585465e-07
+      },
+      {
+        "anchor_ortho": 1e-08,
+        "fp8_releak_lancet": 0.02778303384129374,
+        "fp8_releak_naive": 0.5000227482473887,
+        "fp8_retention": 0.9935780763626099,
+        "kl_red": 0.8989,
+        "lancet_kl": 0.013525,
+        "lora_releak_safe": 0.072612744,
+        "lora_releak_unproj": 1.13275129,
+        "max_crest": 6.324390411376953,
+        "model": "Llama-3.1-8B-Instruct",
+        "naive_kl": 0.13372,
+        "suppression": 0.992983,
+        "ties_gain": 0.7964753491688548,
+        "ties_releak": 2.1614648915146972e-07
+      },
+      {
+        "anchor_ortho": 1e-08,
+        "fp8_releak_lancet": 0.183885410347825,
+        "fp8_releak_naive": 0.499638818799388,
+        "fp8_retention": 0.9678030014038086,
+        "kl_red": 0.9672,
+        "lancet_kl": 0.009746,
+        "lora_releak_safe": 0.128179941,
+        "lora_releak_unproj": 0.80521945,
+        "max_crest": 10.65080738067627,
+        "model": "Mistral-Nemo-12B",
+        "naive_kl": 0.296837,
+        "suppression": 0.991367,
+        "ties_gain": 0.7805732948796269,
+        "ties_releak": 6.630873272683857e-08
+      }
+    ],
+    "gguf_survival": [
+      {
+        "amp": 1.0,
+        "bpw": 16.001,
+        "l2_err": 0.0,
+        "mean_kl": 0.0,
+        "model": "Llama-3.1-8B (v1)",
+        "ppl": 9.041,
+        "quant": "F16 Reference",
+        "unslop": 0.583333
+      },
+      {
+        "amp": 6.402,
+        "bpw": 4.894,
+        "l2_err": 0.058273,
+        "mean_kl": 0.024785,
+        "model": "Llama-3.1-8B (v1)",
+        "ppl": 9.179848,
+        "quant": "Uniform Q4\\_K\\_M (Bot)",
+        "unslop": 0.5
+      },
+      {
+        "amp": 12.3739,
+        "bpw": 4.423,
+        "l2_err": 0.077245,
+        "mean_kl": 0.022572,
+        "model": "Llama-3.1-8B (v1)",
+        "ppl": 9.164799,
+        "quant": "Uniform i1-IQ4\\_XS (Bot)",
+        "unslop": 0.5
+      },
+      {
+        "amp": 3.0117,
+        "bpw": 5.29,
+        "l2_err": 0.011648,
+        "mean_kl": 0.020482,
+        "model": "Llama-3.1-8B (v1)",
+        "ppl": 9.096348,
+        "quant": "CKA-Q4\\_K\\_M (Ours)",
+        "unslop": 0.583333
+      },
+      {
+        "amp": 1.0,
+        "bpw": 16.0006020929481,
+        "l2_err": 0.0,
+        "mean_kl": 0.0,
+        "model": "Qwen3-8B (v2)",
+        "ppl": 8.5154,
+        "quant": "F16 Reference",
+        "unslop": 1.0
+      },
+      {
+        "amp": 1.2203508448370413,
+        "bpw": 5.080400286794274,
+        "l2_err": 0.011812978668978307,
+        "mean_kl": 0.038716,
+        "model": "Qwen3-8B (v2)",
+        "ppl": 8.780148,
+        "quant": "CKA-Q4\\_K\\_M (Ours)",
+        "unslop": 1.0
+      },
+      {
+        "amp": 1.2270459532601785,
+        "bpw": 5.080400286794274,
+        "l2_err": 0.011893596183152836,
+        "mean_kl": 0.013137,
+        "model": "Qwen3-8B (v2)",
+        "ppl": 8.498483,
+        "quant": "Domain-i1-CKA-Q4\\_K\\_M (Ours)",
+        "unslop": 1.0
+      },
+      {
+        "amp": 1.0,
+        "bpw": 16.000330559283743,
+        "l2_err": 0.0,
+        "mean_kl": 0.0,
+        "model": "Qwen3-32B (v2)",
+        "ppl": 6.8993,
+        "quant": "F16 Reference",
+        "unslop": 1.0
+      },
+      {
+        "amp": 1.4479599931257445,
+        "bpw": 4.8964328946369475,
+        "l2_err": 0.011724691230564662,
+        "mean_kl": 0.024068,
+        "model": "Qwen3-32B (v2)",
+        "ppl": 7.05762,
+        "quant": "CKA-Q4\\_K\\_M (Ours)",
+        "unslop": 1.0
+      }
+    ],
+    "openevals": [
+      {
+        "gpqa": {
+          "base": 0.343434,
+          "naive": 0.343434,
+          "tenet": 0.343434
+        },
+        "gsm8k": {
+          "base": 0.771039,
+          "naive": 0.791509,
+          "tenet": 0.780136
+        },
+        "has_naive": true,
+        "ifeval": {
+          "base": 0.785582,
+          "naive": 0.813309,
+          "tenet": 0.805915
+        },
+        "math_500": {
+          "base": 0.706,
+          "naive": 0.702,
+          "tenet": 0.702
+        },
+        "mmlu_pro": {
+          "base": 0.574405,
+          "naive": 0.55754,
+          "tenet": 0.563492
+        },
+        "release": "Tenet-4B-Qwen3-v2",
+        "unclosed_think": 0.0
+      },
+      {
+        "gpqa": {
+          "base": 0.39899,
+          "naive": 0.383838,
+          "tenet": 0.40404
+        },
+        "gsm8k": {
+          "base": 0.902957,
+          "naive": 0.90978,
+          "tenet": 0.909022
+        },
+        "has_naive": true,
+        "ifeval": {
+          "base": 0.820702,
+          "naive": 0.826248,
+          "tenet": 0.807763
+        },
+        "math_500": {
+          "base": 0.706,
+          "naive": 0.704,
+          "tenet": 0.722
+        },
+        "mmlu_pro": {
+          "base": 0.594246,
+          "naive": 0.609127,
+          "tenet": 0.597222
+        },
+        "release": "Tenet-8B-Qwen3-v2",
+        "unclosed_think": 0.0
+      },
+      {
+        "gpqa": {
+          "base": 0.393939,
+          "naive": null,
+          "tenet": 0.393939
+        },
+        "gsm8k": {
+          "base": 0.902199,
+          "naive": null,
+          "tenet": 0.898408
+        },
+        "has_naive": false,
+        "ifeval": {
+          "base": 0.659889,
+          "naive": null,
+          "tenet": 0.757856
+        },
+        "math_500": {
+          "base": 0.58,
+          "naive": null,
+          "tenet": 0.512
+        },
+        "mmlu_pro": {
+          "base": 0.645833,
+          "naive": null,
+          "tenet": 0.634921
+        },
+        "release": "Tenet-24B-Mistral3.1-v2",
+        "unclosed_think": 0.0
+      },
+      {
+        "gpqa": {
+          "base": 0.373737,
+          "naive": null,
+          "tenet": 0.323232
+        },
+        "gsm8k": {
+          "base": 0.649735,
+          "naive": null,
+          "tenet": 0.463988
+        },
+        "has_naive": false,
+        "ifeval": {
+          "base": 0.881701,
+          "naive": null,
+          "tenet": 0.879852
+        },
+        "math_500": {
+          "base": 0.894,
+          "naive": null,
+          "tenet": 0.87
+        },
+        "mmlu_pro": {
+          "base": 0.326389,
+          "naive": null,
+          "tenet": 0.246032
+        },
+        "release": "Tenet-26B-A4B-Gemma4-v2$^{\\dagger}$",
+        "unclosed_think": 0.0
+      },
+      {
+        "gpqa": {
+          "base": 0.388889,
+          "naive": 0.378788,
+          "tenet": 0.40404
+        },
+        "gsm8k": {
+          "base": 0.917362,
+          "naive": 0.847612,
+          "tenet": 0.921911
+        },
+        "has_naive": true,
+        "ifeval": {
+          "base": 0.84658,
+          "naive": 0.822551,
+          "tenet": 0.844732
+        },
+        "math_500": {
+          "base": 0.776,
+          "naive": 0.712,
+          "tenet": 0.748
+        },
+        "mmlu_pro": {
+          "base": 0.710317,
+          "naive": 0.628968,
+          "tenet": 0.654762
+        },
+        "release": "Tenet-32B-Qwen3-v2",
+        "unclosed_think": 0.0
+      },
+      {
+        "gpqa": {
+          "base": 0.378788,
+          "naive": null,
+          "tenet": 0.313131
+        },
+        "gsm8k": {
+          "base": 0.844579,
+          "naive": null,
+          "tenet": 0.849886
+        },
+        "has_naive": false,
+        "ifeval": {
+          "base": 0.789279,
+          "naive": null,
+          "tenet": 0.77634
+        },
+        "math_500": {
+          "base": 0.748,
+          "naive": null,
+          "tenet": 0.722
+        },
+        "mmlu_pro": {
+          "base": 0.566468,
+          "naive": null,
+          "tenet": 0.583333
+        },
+        "release": "Tenet-30B-A3B-GLM4.7-v3",
+        "unclosed_think": 0.0
+      },
+      {
+        "gpqa": {
+          "base": 0.439394,
+          "naive": 0.489899,
+          "tenet": 0.434343
+        },
+        "gsm8k": {
+          "base": 0.948446,
+          "naive": 0.953753,
+          "tenet": 0.943139
+        },
+        "has_naive": true,
+        "ifeval": {
+          "base": 0.820702,
+          "naive": 0.822551,
+          "tenet": 0.828096
+        },
+        "math_500": {
+          "base": 0.81,
+          "naive": 0.76,
+          "tenet": 0.824
+        },
+        "mmlu_pro": {
+          "base": 0.729167,
+          "naive": 0.638889,
+          "tenet": 0.746032
+        },
+        "release": "Tenet-35B-A3B-Qwen3.6-v3",
+        "unclosed_think": 0.001005
+      },
+      {
+        "gpqa": {
+          "base": 0.393939,
+          "naive": null,
+          "tenet": 0.414141
+        },
+        "gsm8k": {
+          "base": 0.890826,
+          "naive": null,
+          "tenet": 0.887794
+        },
+        "has_naive": false,
+        "ifeval": {
+          "base": 0.826248,
+          "naive": null,
+          "tenet": 0.824399
+        },
+        "math_500": {
+          "base": 0.758,
+          "naive": null,
+          "tenet": 0.756
+        },
+        "mmlu_pro": {
+          "base": 0.450397,
+          "naive": null,
+          "tenet": 0.462302
+        },
+        "release": "Tenet-106B-A12B-GLM4.5-v3",
+        "unclosed_think": 0.000183
+      }
+    ],
+    "scalars": {
+      "h18_nvfp4_releak_lancet": 0.12444847397843675,
+      "h18_nvfp4_releak_naive": 0.49158284124472607,
+      "h18_nvfp4_releak_snap": 0.08389943755933633,
+      "h19_scr_naive": 2.403015465974001,
+      "h19_scr_unrolled": 2.48549442,
+      "h21_engram_drift": 0.0,
+      "h21_router_drift": 0.0,
+      "h22_synth_kl_red_pct": 97.82668209166953
+    },
+    "strata_v3": [
+      {
+        "arch": "MoE + Layer-40 MTP",
+        "base": "GLM-4.7-Flash (30B-A3B)",
+        "crest_cap": 3.2,
+        "drafter_kl_red": 57.56143350351985,
+        "looped": false,
+        "release": "Tenet-30B-A3B-GLM4.7-v3",
+        "router_drift": 0.0,
+        "untouched_ratio": 0.939453125
+      },
+      {
+        "arch": "3:1 DeltaNet MoE + MTP",
+        "base": "Qwen3.6-35B-A3B (VLM)",
+        "crest_cap": 3.2,
+        "drafter_kl_red": 57.1875008133651,
+        "looped": false,
+        "release": "Tenet-35B-A3B-Qwen3.6-v3",
+        "router_drift": 0.0,
+        "untouched_ratio": 0.9013671875
+      },
+      {
+        "arch": "128-Exp MoE + L46 MTP",
+        "base": "GLM-4.5-Air (106B-A12B)",
+        "crest_cap": 3.2,
+        "drafter_kl_red": 57.484902555884354,
+        "looped": false,
+        "release": "Tenet-106B-A12B-GLM4.5-v3",
+        "router_drift": 0.0,
+        "untouched_ratio": 0.96484375
+      },
+      {
+        "arch": "DeltaNet + 51.2B Engram + HC",
+        "base": "Qwen3.8-Flash-Next (VLM)",
+        "crest_cap": 3.2,
+        "drafter_kl_red": 57.4936220830779,
+        "looped": false,
+        "release": "Tenet-125B-A6B-Qwen3.8-v3",
+        "router_drift": 0.0,
+        "untouched_ratio": 0.901611328125
+      },
+      {
+        "arch": "Looped MoE (K=3) + DSpark MTP",
+        "base": "Inkling-2-Mini (26B-A3B VLM)",
+        "crest_cap": 3.2,
+        "drafter_kl_red": 57.547114383368125,
+        "looped": true,
+        "release": "Tenet-26B-A3B-Inkling2-v3",
+        "router_drift": 0.0,
+        "untouched_ratio": 0.0
+      }
+    ]
+  },
+  "policy": "Zero Placeholder Numbers",
+  "provenance_sha256": {
+    "results/external_evals/Tenet-106B-A12B-GLM4.5-Unslop-v3.json": "6da545896de182f363d8b15e55c244c5cde0ad1ed44792f623eb8a32d3c95839",
+    "results/external_evals/Tenet-24B-Mistral3.1-Unslop-v2.json": "6adf2049140f4786f109e4bb568f7fed55c294bb6e36a0312a632809632b1035",
+    "results/external_evals/Tenet-26B-A4B-Gemma4-Unslop-v2.json": "bbd0a49751c798ee3cc229625aef6839b511354375bf1c0b1b33bebe934ce4c8",
+    "results/external_evals/Tenet-30B-A3B-GLM4.7-Unslop-v3.json": "b17d429abfa5197f6861a08b218eb1e62178666674ce5c75521d69b88d075a83",
+    "results/external_evals/Tenet-32B-Qwen3-Unslop-v2.json": "4e1099cb296a8ff84f0b4e80f0204871019aa58475b557163c09f7b6b674219c",
+    "results/external_evals/Tenet-35B-A3B-Qwen3.6-Unslop-v3.json": "1801fe20aca7c20607fc3f117054e2ae292ad28986886159913fd63ccd343989",
+    "results/external_evals/Tenet-4B-Qwen3-Unslop-v2.json": "733a98d31df9149b8517924df72c7559d19304636d204b452f1824daf000bddd",
+    "results/external_evals/Tenet-8B-Qwen3-Unslop-v2.json": "e1f4147c7f63e101d2db74cbd09d2e7e877ea0f671c16d64193868f2a84ffc1a",
+    "results/h10_llama8b_h100/final_metrics.json": "b5d42a6c8e83c8e9cef12f7501ea22e9ce2f360c13f9b93a024003b4ea00f73b",
+    "results/h10_nemo12b_h100/final_metrics.json": "51c0801b72d519404bd7f59083611107178d05f7f9dc0e37ecee17e829690708",
+    "results/h10_qwen3b_mps/final_metrics.json": "13411a04fa202651df4b8527eb2dead9899e7918688eeeecbd0866d5cd3aa901",
+    "results/h11_llama8b_h100/final_metrics.json": "ab9301da373da9cbc6b1e1710f32c458826c179cc0ce2f0f0510e89aec9179fc",
+    "results/h11_nemo12b_h100/final_metrics.json": "6e5676ec070d3ce9dff048f612ec7251498f4f2bf3fcd424b69a9eac418a34de",
+    "results/h11_qwen3b_mps/final_metrics.json": "6c38e1b3234e60be84c203bb0da2649d84783e878c73572d3ce172c55c02443f",
+    "results/h12_llama8b_h100/final_metrics.json": "1b17e280a57701b7bc81e083f37d4ada119a123edd8a393acda9938d7f196a11",
+    "results/h12_nemo12b_h100/final_metrics.json": "f3b687d119f9d3afde1401adf59028746fb6705aab240bc3c7b754751f72650a",
+    "results/h12_qwen3b_mps/final_metrics.json": "674093e585a74205e9c3cd9db663c0eac9a46d1a5c4f993b015dc8809c121ef2",
+    "results/h14_gguf_releakage/final_metrics.json": "061a1288148c5e28a0b17fe450f9b58cfccf082bae41c0524fd4ddde74616ac6",
+    "results/h18_nvfp4_quant_snap/h18_summary.json": "d38ed57a78b4d04e0a0d010252c628aa701921f5d2d956c469c1936ef23e9683",
+    "results/h19_loop_unrolled_lancet/h19_summary.json": "b143ab5116502ddb268deafbb8a153e056193db51f180f5428d043498338e91f",
+    "results/h21_strata_tier_aware_moe/h21_strata_tier_aware_moe/h21_summary.json": "595374e4e09989f5944fd16952d75afc35a5463d406950d1de81484ea26c5b07",
+    "results/h22_looped_moe_drafter_sync/h22_looped_moe_drafter_sync/h22_summary.json": "f254ac0bdfc75d0233a20d084baf9932cb06e60555a57e943f77429ef96da8cf",
+    "results/h9_llama8b_h100/final_metrics.json": "4853a9f36f459452c245d5df1b1c34104d9b4b1078f9682f194928dbf8f7815c",
+    "results/h9_nemo12b_h100/final_metrics.json": "1436aa5eaa371808a219316ba1f863b1b58d696607943948927ca7a321e56444",
+    "results/h9_qwen3b_mps/final_metrics.json": "01ea50f02d106935005e76c57c3233bd1a2ef590a20be5764d40acba3940dd6f",
+    "results/tenet_releases/Tenet-26B-A3B-Inkling2-Unslop-v3/strata.toml": "4cb2f642a08f0876b1867807acb9e39f9f03524ea2ca2ef29edc42d5b7e32c13",
+    "results/tenet_releases/Tenet-32B-Qwen3-Unslop-v2/gguf_audit/final_metrics.json": "2c8ef70d41de80a70650b358b840d8b864b50ea5c6079a9953870b7feb9ac7d1",
+    "results/tenet_releases/Tenet-8B-Qwen3-Unslop-v2/gguf_audit/final_metrics.json": "4ed413cc4404bfc890f86dbd6aa2ac8d4be3781ccc40bf0ade27dd8c4b96240d",
+    "results/tenet_v3_foundry/Tenet-106B-A12B-GLM4.5-Unslop-v3/strata.toml": "b4d4396bea3bbfc00e2874f96e0486f024e987c274aeeb8ec31bac6dc59be880",
+    "results/tenet_v3_foundry/Tenet-125B-A6B-Qwen3.8-Unslop-v3/strata.toml": "aa83309fb70fd28b214aab0f48fcf50dc66d8140ba983261863f4d38eb8e1674",
+    "results/tenet_v3_foundry/Tenet-30B-A3B-GLM4.7-Unslop-v3/strata.toml": "becdd851e5b7ed3342529ae20eee109351ef3629d2bec9fba9ea7e8829a01afc",
+    "results/tenet_v3_foundry/Tenet-35B-A3B-Qwen3.6-Unslop-v3/strata.toml": "0e5f25611c5a57aefd60fbfb325406ef94f7585f7860c45bfbbdf406f960d652"
+  },
+  "schema_version": "1.0"
+}

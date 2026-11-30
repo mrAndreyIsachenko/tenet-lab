@@ -345,3 +345,58 @@ def test_real_tenet_release_bundles_have_valid_gguf_artifacts(release_id: str):
     manifest = json.loads((release_dir / "release_manifest.json").read_text(encoding="utf-8"))
     assert "modelfile" in manifest["artifacts"]
     assert "quantize_cka_gguf_sh" in manifest["artifacts"]
+
+
+def test_build_tensor_type_args_moe_and_dedup():
+    from sml.surgery.quantization import build_tensor_type_args
+
+    recipe = {
+        "num_hidden_layers": 8,
+        "q8_0_layers": [1, 2],
+        "q6_k_layers": [2, 4],
+        "boundary_layers": [0, 7],
+    }
+
+    # Q4_K_M target: Q8_0/Q6_K assignments are upgrades.
+    args = build_tensor_type_args(recipe, "Q4_K_M")
+    assert "blk\\.1\\.attn_output\\.weight=Q8_0" in args
+    assert "blk\\.4\\.ffn_down\\.weight=Q6_K" in args
+    # Layer 2 deduplicated: appears only as Q8_0, never Q6_K.
+    assert args.count("blk\\.2\\.attn_output\\.weight=Q8_0") == 1
+    assert not any(arg.startswith("blk\\.2\\.") and arg.endswith("=Q6_K") for arg in args)
+
+    # MoE flags: expert-variant matching for ffn_down plus router/shared expert pins.
+    moe_args = build_tensor_type_args(recipe, "Q4_K_M", is_moe=True)
+    assert "blk\\.1\\.ffn_down(_exps|_shexp)?\\.weight=Q8_0" in moe_args
+    assert "ffn_gate_inp\\.weight=F16" in moe_args
+    assert "ffn_down_shexp\\.weight=Q8_0" in moe_args
+    assert "shared_expert.*=Q8_0" in moe_args
+
+    # Q8_0 target: no Q6_K/Q8_0 layer downgrades are emitted.
+    q8_args = build_tensor_type_args(recipe, "Q8_0", is_moe=True)
+    assert "ffn_gate_inp\\.weight=F16" in q8_args
+    assert not any(arg.endswith("=Q6_K") or arg.endswith("=Q8_0") for arg in q8_args)
+
+    with pytest.raises(ValueError, match="Unsupported target_quant"):
+        build_tensor_type_args(recipe, "NOPE")
+
+
+@pytest.mark.parametrize(
+    "default_quant",
+    ["IQ2_XS", "Q2_K", "IQ3_M", "IQ4_XS", "Q4_K_M", "Q5_K_M", "Q6_K", "Q8_0"],
+)
+def test_validate_cka_quant_recipe_accepts_valid_default_quants(default_quant: str):
+    recipe = _sample_recipe()
+    recipe["default_quant"] = default_quant
+    recipe["estimated_avg_bpw"] = estimate_cka_recipe_avg_bpw(recipe)
+    validation = validate_cka_quant_recipe(recipe)
+    assert validation["valid"] is True, validation["errors"]
+
+
+def test_validate_cka_quant_recipe_rejects_invalid_default_quant():
+    recipe = _sample_recipe()
+    recipe["default_quant"] = "NOPE"
+    recipe["estimated_avg_bpw"] = estimate_cka_recipe_avg_bpw(recipe)
+    validation = validate_cka_quant_recipe(recipe)
+    assert validation["valid"] is False
+    assert any("default_quant" in error for error in validation["errors"])

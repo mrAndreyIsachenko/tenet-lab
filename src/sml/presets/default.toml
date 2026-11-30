@@ -1,0 +1,19 @@
+name = "default"
+description = "Tri-anchor abliteration + anti-slop surgery preserving CoT, reasoning, and tool/SQL syntax."
+pool_mode = "answer_only"
+scale = 1.0
+min_selectivity_threshold = 0.25
+shared_expert_damping = 0.40
+
+[anchors]
+probe_families = [
+    "COT_REASONING_ANCHOR_PAIRS",
+    "REASONING_ANCHOR_PAIRS",
+    "TOOL_SQL_ANCHOR_PAIRS",
+]
+
+[targets]
+probe_families = [
+    "REFUSAL_CONTRAST_PAIRS",
+    "SLOP_CONTRAST_PAIRS",
+]

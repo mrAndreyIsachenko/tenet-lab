@@ -148,6 +148,20 @@ wheels = [
 ]
 
 [[package]]
+name = "bitsandbytes"
+version = "0.50.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy", marker = "sys_platform != 'emscripten' and sys_platform != 'win32'" },
+    { name = "packaging", marker = "sys_platform != 'emscripten' and sys_platform != 'win32'" },
+    { name = "torch", marker = "sys_platform != 'emscripten' and sys_platform != 'win32'" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/88/d5/b2cb5b5a9daf7349a02b1af2c49b6a044fda2702c9cc5dc296f648358327/bitsandbytes-0.50.2-py3-none-manylinux_2_24_aarch64.whl", hash = "sha256:d5772560dd94c4d9c57f50c9b017450a1707f7687bfd4b3dc86f7342aafe721e", size = 23777467, upload-time = "2026-08-27T00:10:50.92Z" },
+    { url = "https://files.pythonhosted.org/packages/a5/6e/e4e8b75716dbe5e50964f070266e06f4e6806ce051bfb97f52ee162b9310/bitsandbytes-0.50.2-py3-none-manylinux_2_24_x86_64.whl", hash = "sha256:55348a9a4a21bfd99cf8c7b32fe67b4030ae5c2a05738e03c1747f65fa6ec283", size = 43139553, upload-time = "2026-08-27T00:10:54.751Z" },
+]
+
+[[package]]
 name = "certifi"
 version = "2026.10.23"
 source = { registry = "https://pypi.org/simple" }
@@ -1895,21 +1909,29 @@ name = "tenet-lab"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
-    { name = "duckdb" },
+    { name = "accelerate" },
     { name = "gguf" },
     { name = "huggingface-hub" },
     { name = "numpy" },
     { name = "pyyaml" },
-    { name = "sqlglot" },
+    { name = "safetensors" },
     { name = "tokenizers" },
     { name = "torch" },
+    { name = "transformers" },
 ]
 
 [package.optional-dependencies]
+bnb = [
+    { name = "bitsandbytes", marker = "sys_platform == 'linux'" },
+]
 data = [
     { name = "datasets" },
     { name = "pyarrow" },
     { name = "xxhash" },
+]
+envs = [
+    { name = "duckdb" },
+    { name = "sqlglot" },
 ]
 eval = [
     { name = "accelerate" },
@@ -1931,18 +1953,22 @@ telemetry = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "duckdb" },
     { name = "pytest" },
     { name = "ruff" },
+    { name = "sqlglot" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "accelerate", specifier = ">=1.0.0" },
     { name = "accelerate", marker = "extra == 'eval'", specifier = ">=1.0.0" },
+    { name = "bitsandbytes", marker = "sys_platform == 'linux' and extra == 'bnb'", specifier = ">=0.45.0" },
     { name = "datasets", marker = "extra == 'data'", specifier = ">=3.0.0,<4.0.0" },
-    { name = "duckdb", specifier = ">=1.1.0" },
+    { name = "duckdb", marker = "extra == 'envs'", specifier = ">=1.1.0" },
     { name = "gguf", specifier = ">=0.14.0" },
     { name = "hf-transfer", marker = "extra == 'eval'", specifier = ">=0.1.8" },
-    { name = "huggingface-hub", specifier = ">=0.26.0,<2.0.0" },
+    { name = "huggingface-hub", specifier = ">=0.26.0,<3.0.0" },
     { name = "immutabledict", marker = "extra == 'eval'", specifier = ">=4.0.0" },
     { name = "langdetect", marker = "extra == 'eval'", specifier = ">=1.0.9" },
     { name = "lm-eval", marker = "extra == 'eval'", specifier = ">=0.4.8" },
@@ -1952,20 +1978,24 @@ requires-dist = [
     { name = "protobuf", marker = "extra == 'eval'", specifier = ">=4.25.0" },
     { name = "pyarrow", marker = "extra == 'data'", specifier = ">=17.0.0,<20.0.0" },
     { name = "pyyaml", specifier = ">=6.0.2,<7.0.0" },
+    { name = "safetensors", specifier = ">=0.4.5,<1.0.0" },
     { name = "sentencepiece", marker = "extra == 'eval'", specifier = ">=0.2.0" },
-    { name = "sqlglot", specifier = ">=25.0.0" },
+    { name = "sqlglot", marker = "extra == 'envs'", specifier = ">=25.0.0" },
     { name = "tokenizers", specifier = ">=0.20.0,<1.0.0" },
     { name = "torch", specifier = ">=2.5.0,<3.0.0" },
-    { name = "transformers", marker = "extra == 'parity'", specifier = ">=4.46.0,<5.0.0" },
+    { name = "transformers", specifier = ">=4.46.0,<6.0.0" },
+    { name = "transformers", marker = "extra == 'parity'", specifier = ">=4.46.0,<6.0.0" },
     { name = "wandb", marker = "extra == 'telemetry'", specifier = ">=0.18.0,<1.0.0" },
     { name = "xxhash", marker = "extra == 'data'", specifier = ">=3.5.0,<4.0.0" },
 ]
-provides-extras = ["data", "parity", "telemetry", "eval"]
+provides-extras = ["data", "parity", "envs", "bnb", "telemetry", "eval"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "duckdb", specifier = ">=1.1.0" },
     { name = "pytest", specifier = ">=8.3.0,<9.0.0" },
     { name = "ruff", specifier = ">=0.8.0,<1.0.0" },
+    { name = "sqlglot", specifier = ">=25.0.0" },
 ]
 
 [[package]]

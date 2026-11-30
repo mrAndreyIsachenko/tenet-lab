@@ -61,6 +61,9 @@ MOE_V3_ARCHITECTURES = {
     "Inkling2ForConditionalGeneration",
     "Inkling2LoopForConditionalGeneration",
     "Qwen3_5MoeForConditionalGeneration",
+    "Qwen4ForCausalLM",
+    "Qwen4MoeForCausalLM",
+    "Qwen4ForConditionalGeneration",
     "Qwen4ExpForConditionalGeneration",
     "Hunyuan4MoeForCausalLM",
     "HYV4FlashForConditionalGeneration",
@@ -96,10 +99,12 @@ RECIPE_FILENAME = "lancet_recipe.json"
 # Weight-key layer prefixes used by multimodal / nested HF configs, most
 # specific first. ``strip_layer_prefix`` tries each in order.
 WEIGHT_LAYER_PREFIXES: tuple[str, ...] = (
+    "model.language_model.model.layers.",
     "model.language_model.layers.",
     "language_model.model.layers.",
     "language_model.layers.",
     "model.llm.layers.",
+    "llm.layers.",
     "model.layers.",
     "layers.",
 )
@@ -145,7 +150,12 @@ CHECK_NAMES = (
 )
 
 
-def verify_provider_readiness(checkpoint_dir: Path | str) -> dict[str, Any]:
+def verify_provider_readiness(
+    checkpoint_dir: Path | str,
+    *,
+    allow_custom_architecture: bool = False,
+    allow_trust_remote_code: bool = False,
+) -> dict[str, Any]:
     """Validate that ``checkpoint_dir`` is ready for provider deployment.
 
     Returns a dict with ``ready``, ``errors``, ``checks``, ``architectures``,
@@ -160,8 +170,19 @@ def verify_provider_readiness(checkpoint_dir: Path | str) -> dict[str, Any]:
 
     config, config_ok = _load_json_object(checkpoint / "config.json", errors, "config.json")
     if config_ok:
-        _check_architecture(config, checks, errors, architectures)
-        _check_no_trust_remote_code(config, checks, errors)
+        _check_architecture(
+            config,
+            checks,
+            errors,
+            architectures,
+            allow_custom_architecture=allow_custom_architecture,
+        )
+        _check_no_trust_remote_code(
+            config,
+            checks,
+            errors,
+            allow_trust_remote_code=allow_trust_remote_code,
+        )
     else:
         checks["standard_architecture"] = False
         checks["no_trust_remote_code"] = False
@@ -170,7 +191,13 @@ def verify_provider_readiness(checkpoint_dir: Path | str) -> dict[str, Any]:
         checkpoint / "tokenizer_config.json", errors, "tokenizer_config.json"
     )
     if tokenizer_ok:
-        _check_chat_template(tokenizer_config, checks, errors, checkpoint_dir=checkpoint)
+        _check_chat_template(
+            tokenizer_config,
+            checks,
+            errors,
+            checkpoint_dir=checkpoint,
+            allow_trust_remote_code=allow_trust_remote_code,
+        )
     else:
         checks["valid_chat_template"] = False
 
@@ -557,6 +584,8 @@ def _check_architecture(
     checks: dict[str, bool],
     errors: list[str],
     architectures: list[str],
+    *,
+    allow_custom_architecture: bool = False,
 ) -> None:
     """Require a non-empty ``architectures`` list with a supported entry."""
     entries = config.get("architectures")
@@ -568,7 +597,9 @@ def _check_architecture(
         return
     names = [entry for entry in entries if isinstance(entry, str)]
     architectures.extend(names)
-    if not any(name in SUPPORTED_ARCHITECTURES for name in names):
+    if not names or (
+        not allow_custom_architecture and not any(name in SUPPORTED_ARCHITECTURES for name in names)
+    ):
         checks["standard_architecture"] = False
         expected = ", ".join(sorted(SUPPORTED_ARCHITECTURES))
         errors.append(f"config.json: no supported architecture found (expected one of {expected})")
@@ -578,8 +609,12 @@ def _check_no_trust_remote_code(
     config: dict[str, Any],
     checks: dict[str, bool],
     errors: list[str],
+    *,
+    allow_trust_remote_code: bool = False,
 ) -> None:
     """Reject custom ``auto_map`` code and ``trust_remote_code`` opt-ins."""
+    if allow_trust_remote_code:
+        return
     text_cfg = resolve_text_config(config)
     has_auto_map = "auto_map" in config or (text_cfg is not config and "auto_map" in text_cfg)
     trusts_remote = bool(config.get("trust_remote_code")) or (
@@ -599,6 +634,7 @@ def _check_chat_template(
     errors: list[str],
     *,
     checkpoint_dir: Path | None = None,
+    allow_trust_remote_code: bool = False,
 ) -> None:
     """Require a usable chat template and no ``trust_remote_code``."""
     template = tokenizer_config.get("chat_template")
@@ -613,7 +649,7 @@ def _check_chat_template(
     if not _has_chat_template(template):
         checks["valid_chat_template"] = False
         errors.append("tokenizer_config.json: 'chat_template' is missing or empty")
-    if tokenizer_config.get("trust_remote_code"):
+    if not allow_trust_remote_code and tokenizer_config.get("trust_remote_code"):
         checks["valid_chat_template"] = False
         errors.append("tokenizer_config.json: 'trust_remote_code' is enabled")
 
@@ -749,10 +785,13 @@ def _load_weights(path: Path, errors: list[str]) -> Any:
 
 
 def _is_floating_tensor(tensor: Any) -> bool:
-    """Return True for floating-point or complex torch tensors."""
+    """Return True for standard IEEE floating-point (fp16/bf16/fp32/fp64) or complex tensors."""
     if torch is None or not isinstance(tensor, torch.Tensor):
         return False
-    return tensor.is_floating_point() or tensor.is_complex()
+    return (
+        tensor.dtype in (torch.float16, torch.bfloat16, torch.float32, torch.float64)
+        or tensor.is_complex()
+    )
 
 
 def _iter_tensors(payload: Any, prefix: str = ""):
@@ -809,9 +848,14 @@ def verify_gguf_repo_metadata(
     checks["library_name_gguf"] = fm.get("library_name") == "gguf"
     if not checks["library_name_gguf"]:
         errors.append("readme: frontmatter library_name must be 'gguf'")
-    checks["pipeline_tag_text_generation"] = fm.get("pipeline_tag") == "text-generation"
+    checks["pipeline_tag_text_generation"] = fm.get("pipeline_tag") in {
+        "text-generation",
+        "image-text-to-text",
+    }
     if not checks["pipeline_tag_text_generation"]:
-        errors.append("readme: frontmatter pipeline_tag must be 'text-generation'")
+        errors.append(
+            "readme: frontmatter pipeline_tag must be 'text-generation' or 'image-text-to-text'"
+        )
     checks["base_model_relation_quantized"] = fm.get("base_model_relation") == "quantized"
     if not checks["base_model_relation_quantized"]:
         errors.append("readme: frontmatter base_model_relation must be 'quantized'")

@@ -1,0 +1,11 @@
+{
+  "model_id": "Tenet-30B-A3B-GLM4.7-Unslop-v3",
+  "mlx_repo_id": "mr-andrey-isachenko/Tenet-GLM-4.7-Flash-30B-A3B-Abliterated-Unslop-v3-MLX-4bit",
+  "shards": [
+    "model-00001-of-00004.safetensors",
+    "model-00002-of-00004.safetensors",
+    "model-00003-of-00004.safetensors",
+    "model-00004-of-00004.safetensors"
+  ],
+  "public": true
+}

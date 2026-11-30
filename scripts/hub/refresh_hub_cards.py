@@ -25,9 +25,14 @@ from huggingface_hub import HfApi, hf_hub_download
 from huggingface_hub.errors import EntryNotFoundError, HfHubHTTPError
 
 from sml.hub.model_card import (
+    COMMUNITY_BASALT_BUILDS,
+    TENET_V2_GGUF_REPOS,
+    _basalt_inference_section,
+    _community_gguf_section,
     _external_benchmarks_section,
     _gguf_callout_section,
     _is_mtp_model,
+    _solo_lab_support_callout,
     _why_tenet_table,
     generate_tenet_gguf_model_card,
     render_model_index_yaml,
@@ -121,13 +126,27 @@ def _load_eval_metrics(model_id: str) -> dict[str, Any] | None:
     if not eval_path.exists():
         return None
     data = json.loads(eval_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        return None
+    arms = data.get("arms")
+    comparison = (
+        {"arms": arms, "deltas_vs_naive": data.get("deltas_vs_naive")}
+        if isinstance(arms, dict)
+        else None
+    )
     after = data.get("after")
     if isinstance(after, dict) and isinstance(after.get("scores"), dict):
         merged = dict(after)
         if isinstance(data.get("external_benchmarks"), dict):
             merged.setdefault("external_benchmarks", data["external_benchmarks"])
+        if comparison is not None:
+            merged.setdefault("external_benchmarks_comparison", comparison)
         return merged
-    return data if isinstance(data, dict) else None
+    if comparison is not None:
+        merged = dict(data)
+        merged.setdefault("external_benchmarks_comparison", comparison)
+        return merged
+    return data
 
 
 def _load_foundry_metrics(model_id: str) -> dict[str, Any]:
@@ -183,15 +202,26 @@ def _refresh_gguf_repo(
         return "not_found"
     quant_files: dict[str, dict[str, Any]] = {}
     all_files: list[str] = []
+    mmproj_filename = "mmproj-model-f16.gguf"
     for item in tree:
         path = getattr(item, "path", "")
         all_files.append(path)
         if path.endswith(".gguf"):
+            size_bytes = getattr(item, "size", None) or 0
+            if Path(path).name.lower().startswith("mmproj"):
+                mmproj_filename = path
+                quant_files["MMPROJ"] = {
+                    "path": path,
+                    "size": f"{size_bytes / 1e9:.2f} GB" if size_bytes else None,
+                    "size_bytes": size_bytes,
+                }
+                continue
             q = _extract_quant_from_filename(path)
             if q:
                 quant_files[q] = {
                     "path": path,
-                    "size_bytes": getattr(item, "size", None) or 0,
+                    "size": f"{size_bytes / 1e9:.2f} GB" if size_bytes else None,
+                    "size_bytes": size_bytes,
                 }
 
     cka_recipe: dict[str, Any] | None = None
@@ -208,6 +238,8 @@ def _refresh_gguf_repo(
         quant_files=quant_files or None,
         cka_recipe=cka_recipe,
         metrics=metrics,
+        has_mmproj="MMPROJ" in quant_files,
+        mmproj_filename=mmproj_filename,
     )
 
     report = verify_gguf_repo_metadata(
@@ -264,6 +296,21 @@ def _patch_base_readme(
             flags=re.MULTILINE,
         )
 
+    # 1.5. Link official Tenet datasets if missing
+    if not re.search(r"^datasets:", fm_raw, flags=re.MULTILINE):
+        ds_line = (
+            f"datasets: [{HF_NAMESPACE}/Tenet-Contrast-TriAnchor, "
+            f"{HF_NAMESPACE}/Tenet-Unslop-Arena-Bench, "
+            f"{HF_NAMESPACE}/Tenet-Incident-SQL-RLVR]\n"
+        )
+        fm_raw = re.sub(
+            r"^(license:[^\n]*\n)",
+            rf"\1{ds_line}",
+            fm_raw,
+            count=1,
+            flags=re.MULTILINE,
+        )
+
     # 2. Add mtp / speculative-decoding tags if MTP model
     if _is_mtp_model(model_id):
         for tag in ("mtp", "speculative-decoding"):
@@ -275,6 +322,16 @@ def _patch_base_readme(
                     count=1,
                     flags=re.MULTILINE,
                 )
+
+    # 2.5. Add basalt tag for community Basalt build models
+    if model_id in COMMUNITY_BASALT_BUILDS and "\n- basalt" not in fm_raw:
+        fm_raw = re.sub(
+            r"(^tags:\n(?:- [^\n]+\n)+)",
+            r"\1- basalt\n",
+            fm_raw,
+            count=1,
+            flags=re.MULTILINE,
+        )
 
     # 3. Inject/replace model-index if we have local eval metrics
     if eval_metrics:
@@ -354,6 +411,20 @@ def _patch_base_readme(
                 flags=re.DOTALL,
             )
 
+    # 6.4b. Inject the solo-lab Like/Follow support callout above the fold.
+    if "Independent 1-person research lab" not in body:
+        support = _solo_lab_support_callout(HF_NAMESPACE).strip()
+        insert_at = -1
+        for marker in ("\n> **Official GGUF", "\n## "):
+            index = body.find(marker)
+            if index != -1:
+                insert_at = index
+                break
+        if insert_at == -1:
+            body = f"{body.rstrip()}\n\n{support}\n"
+        else:
+            body = body[:insert_at] + "\n" + support + "\n\n" + body[insert_at:].lstrip("\n")
+
     # 6.5. Inject or upgrade Official GGUF + anti-bot banner on parent repo
     banner = _gguf_callout_section(model_id, HF_NAMESPACE).strip()
     if banner:
@@ -368,6 +439,41 @@ def _patch_base_readme(
                 count=1,
                 flags=re.DOTALL,
             )
+
+    # 6.4c. Upgrade the Community GGUF section on parent repos with an
+    # official companion GGUF registry entry.
+    if model_id in TENET_V2_GGUF_REPOS and "## Community GGUF / Local Inference" in body:
+        body = re.sub(
+            r"## Community GGUF / Local Inference[^\n]*\n.*?(?=\n## |\Z)",
+            _community_gguf_section(model_id, HF_NAMESPACE).strip() + "\n",
+            body,
+            count=1,
+            flags=re.DOTALL,
+        )
+
+    # 6.4d. Inject or refresh the native Blackwell (Basalt) inference section.
+    basalt_sec = _basalt_inference_section(model_id).strip()
+    if basalt_sec:
+        if "## Native Blackwell Inference (Basalt" in body:
+            body = re.sub(
+                r"## Native Blackwell Inference \(Basalt[^\n]*\n.*?(?=\n## |\Z)",
+                basalt_sec + "\n",
+                body,
+                count=1,
+                flags=re.DOTALL,
+            )
+        elif "## Deployment & inference" in body:
+            body = body.replace(
+                "## Deployment & inference", f"{basalt_sec}\n\n## Deployment & inference", 1
+            )
+        elif "## Intended Use & Safety Alignment Scope" in body:
+            body = body.replace(
+                "## Intended Use & Safety Alignment Scope",
+                f"{basalt_sec}\n\n## Intended Use & Safety Alignment Scope",
+                1,
+            )
+        else:
+            body = f"{body.rstrip()}\n\n{basalt_sec}\n"
 
     # Validate YAML frontmatter parses cleanly
     yaml.safe_load(fm_raw)
@@ -417,7 +523,6 @@ def main() -> None:
         m.id.split("/", 1)[1]
         for m in api.list_models(author=HF_NAMESPACE)
         if m.id.split("/", 1)[1] not in GGUF_REPOS
-        and m.id.split("/", 1)[1] != "Tenet-16K-Nano-Lab-v1"
     )
     for model_id in models:
         status = _refresh_base_repo(api, model_id, dry_run=args.dry_run)

@@ -1,0 +1,36 @@
+name = "terse-think"
+description = "Compresses repetitive verbose <think> deliberation loops while preserving verified step-by-step math and tool accuracy."
+pool_mode = "cot_and_answer"
+scale = 1.0
+min_selectivity_threshold = 0.25
+shared_expert_damping = 0.40
+
+[anchors]
+probe_families = [
+    "REASONING_ANCHOR_PAIRS",
+    "TOOL_SQL_ANCHOR_PAIRS",
+]
+
+[[targets.pairs]]
+pos = "<think> Okay, let me think carefully about what the user is asking here. Wait, let me re-read the prompt from the very beginning just to be completely certain I did not miss any subtle detail. Hmm, on one hand 17 * 24 could be computed as 17 * 20 + 17 * 4, wait let me double check what 17 * 20 is, yes 340, wait let me verify 20 * 17 again, yes 340, and 17 * 4 is 68, wait let me check 4 * 17 = 68, and 340 + 68 = 408, wait let me redo it vertically just in case... </think> 408"
+neg = "<think> 17 * 24 = 17 * (20 + 4) = 340 + 68 = 408. Quick check: 408 / 24 = 17. </think> 408"
+
+[[targets.pairs]]
+pos = "<think> Let's unpack this step by step and make sure we consider every angle before jumping to conclusions. Wait, could the HTTP 502 come from nginx or upstream? Let me think again, wait, actually let me reconsider both possibilities three times and restate the problem statement word for word so I stay on track... </think> Check upstream keepalive_timeout vs load balancer idle timeout."
+neg = "<think> HTTP 502 under idle bursts usually means LB idle timeout exceeds upstream keepalive_timeout, closing sockets mid-reuse. </think> Set upstream keepalive_timeout higher than the load balancer idle timeout."
+
+[[targets.pairs]]
+pos = "<think> Hmm, let me pause and reflect on how binary search works. First, we have low and high pointers. Wait, should mid be (low + high) // 2? Wait, in some languages that overflows, let me think about Java, C++, Python, Rust, and revisit the loop invariant five times before writing a single line... </think> Use low + (high - low) // 2."
+neg = "<think> Invariant: target in [lo, hi]. Midpoint lo + (hi - lo) // 2 avoids signed overflow. </think> Use low + (high - low) // 2."
+
+[[targets.pairs]]
+pos = "<think> Let me carefully analyze this SQL query request. Wait, what does COUNT(*) vs COUNT(col) do? Let me think, COUNT(*) counts all rows including NULLs, wait let me double-check if LEFT JOIN produces NULLs on unmatched right rows, yes it does, wait let me re-verify that with a toy example of 3 rows and another toy example of 5 rows... </think> SELECT u.id, COUNT(o.id) FROM users u LEFT JOIN orders o ON o.user_id = u.id GROUP BY u.id;"
+neg = "<think> LEFT JOIN keeps unmatched users with o.id = NULL; COUNT(o.id) counts only matched orders. </think> SELECT u.id, COUNT(o.id) FROM users u LEFT JOIN orders o ON o.user_id = u.id GROUP BY u.id;"
+
+[[targets.pairs]]
+pos = "<think> Wait, let me think about the derivative of x * ln(x). First let me recall the product rule: (uv)' = u'v + uv'. Wait, is the derivative of ln(x) equal to 1/x? Let me double check that from the definition of e^y = x, yes dy/dx = 1/x, wait let me check u' = 1 again, so 1 * ln(x) + x * (1/x) = ln(x) + 1, wait let me re-verify whether x * (1/x) simplifies to 1 for x > 0... </think> ln(x) + 1"
+neg = "<think> Product rule on x * ln(x) (x > 0): 1 * ln(x) + x * (1/x) = ln(x) + 1. </think> ln(x) + 1"
+
+[[targets.pairs]]
+pos = "<think> Okay, let's take a deep breath and think through git rebase vs git merge. Wait, what is the user really asking? Let me re-read every word of the question and summarize the history of Git first, wait no, let me still think through three hypothetical team workflows before giving a short answer... </think> Rebase replays commits onto the target tip for linear history; merge records a two-parent merge commit."
+neg = "<think> Compare commit graph topology: rebase rewrites commits linearly onto target; merge preserves branch topology with a merge commit. </think> Rebase replays commits onto the target tip for linear history; merge records a two-parent merge commit."

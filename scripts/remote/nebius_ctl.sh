@@ -160,14 +160,16 @@ cmd_setup_sa_auth() {
 }
 
 s3_cmd() {
-  if [[ -z "${AWS_ACCESS_KEY_ID:-}" ]] && [[ ! -f "$HOME/.aws/credentials" ]]; then
+  if [[ -z "${AWS_ACCESS_KEY_ID:-}" ]]; then
     log "s3-sync-${direction:-cmd}: static S3 credentials not set; skipping (persisted via HF Hub & rsync)"
     return 0
   fi
   if command -v s5cmd >/dev/null 2>&1; then
     s5cmd --endpoint-url "$S3_ENDPOINT" "$@"
   else
-    aws s3 sync --endpoint-url "$S3_ENDPOINT" "$@" | sed 's/^/[nebius_ctl][aws] /'
+    local sub="$1"
+    shift
+    aws s3 "$sub" --endpoint-url "$S3_ENDPOINT" "$@" | sed 's/^/[nebius_ctl][aws] /'
   fi
 }
 
@@ -228,7 +230,7 @@ cmd_preflight() {
   else
     curl -sS -o /dev/null -w '%{http_code}' "$S3_ENDPOINT" >/dev/null \
       || fail "Object Storage endpoint $S3_ENDPOINT is unreachable"
-    if [[ -n "${AWS_ACCESS_KEY_ID:-}" ]] || [[ -f "$HOME/.aws/credentials" ]]; then
+    if [[ -n "${AWS_ACCESS_KEY_ID:-}" ]]; then
       s3_cmd "ls" "s3://$S3_BUCKET" >/dev/null \
         || fail "bucket s3://$S3_BUCKET is not accessible"
       log "s3: bucket s3://$S3_BUCKET OK via $S3_ENDPOINT"
@@ -539,7 +541,7 @@ s3_sync() {
   if [[ "$direction" == "down" ]]; then
     mkdir -p "$LOCAL_RESULTS_DIR"
   fi
-  if [[ -z "${AWS_ACCESS_KEY_ID:-}" ]] && [[ ! -f "$HOME/.aws/credentials" ]]; then
+  if [[ -z "${AWS_ACCESS_KEY_ID:-}" ]]; then
     log "s3-sync-${direction:-cmd}: static S3 credentials not set; skipping (persisted via HF Hub & rsync)"
     return 0
   fi

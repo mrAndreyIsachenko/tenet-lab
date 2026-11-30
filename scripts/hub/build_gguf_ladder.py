@@ -37,6 +37,7 @@ from sml.hub.model_card import (  # noqa: E402
     parse_tenet_model_name,
 )
 from sml.hub.release import render_ollama_modelfile  # noqa: E402
+from sml.surgery.quantization import build_tensor_type_args  # noqa: E402
 
 try:
     import torch  # noqa: E402
@@ -51,23 +52,10 @@ except ImportError:  # pragma: no cover
 
 DEFAULT_HF_NAMESPACE = "mr-andrey-isachenko"
 
-# Rank ladder: higher rank = higher fidelity. Assignments at a strictly
-# higher rank than the target quant are re-applied verbatim on top of the
-# ladder run being produced (CKA subspace protection).
-QUANT_RANK: dict[str, int] = {
-    "Q2_K": 1,
-    "IQ2_XS": 1,
-    "IQ3_M": 2,
-    "IQ4_XS": 3,
-    "Q4_K_M": 4,
-    "Q5_K_M": 5,
-    "Q6_K": 6,
-    "Q8_0": 7,
-    "F16": 8,
-    "BF16": 9,
-}
-
 BASE_MODELS: dict[str, str] = {
+    "Tenet-3B-Qwen2.5-Unslop-v1": "Qwen/Qwen2.5-3B-Instruct",
+    "Tenet-12B-Nemo-Unslop-v1": "mistralai/Mistral-Nemo-Instruct-2407",
+    "Tenet-32B-Qwen2.5-Unslop-v1": "Qwen/Qwen2.5-32B-Instruct",
     "Tenet-26B-A4B-Gemma4-Unslop-v2": "google/gemma-4-26B-A4B-it",
     "Tenet-24B-Mistral3.1-Unslop-v2": "mistralai/Mistral-Small-3.1-24B-Instruct-2503",
     "Tenet-4B-Qwen3-Unslop-v2": "Qwen/Qwen3-4B",
@@ -84,6 +72,34 @@ BASE_MODELS: dict[str, str] = {
 _PROTECTED_TENSORS: tuple[str, ...] = ("attn_output", "ffn_down")
 _SCALE_SUFFIXES: tuple[str, ...] = (".weight_scale", ".weight_scale_inv")
 _FLOAT8_DTYPES = ("f8_e4m3", "f8_e5m2", "float8_e4m3fn", "float8_e5m2", "float8")
+
+# Tensor-name tokens that identify a multimodal (vision) tower in a HF
+# checkpoint's safetensors index.
+VLM_VISION_TOKENS: tuple[str, ...] = (
+    "visual",
+    "vision",
+    "multi_modal",
+    "mm_",
+    "embed_vision",
+    "image",
+    "merger",
+    "aligner",
+)
+
+
+def select_vision_shards(index_data: dict[str, Any]) -> list[str]:
+    """Return the shard filenames that hold multimodal (vision) tensors."""
+    weight_map = index_data.get("weight_map") if isinstance(index_data, dict) else None
+    if not isinstance(weight_map, dict):
+        return []
+    shards: set[str] = set()
+    for tensor_name, shard_name in weight_map.items():
+        if not isinstance(shard_name, str):
+            continue
+        lowered = str(tensor_name).lower()
+        if any(token in lowered for token in VLM_VISION_TOKENS):
+            shards.add(shard_name)
+    return sorted(shards)
 
 
 try:  # canonical ladder order for Modelfile selection
@@ -111,63 +127,6 @@ def resolve_gguf_repo_spec(
         "base_model": BASE_MODELS[model_id],
         "is_moe": bool(parse_tenet_model_name(model_id)["is_moe"]),
     }
-
-
-def build_tensor_type_args(
-    cka_recipe: dict[str, Any], target_quant: str, *, is_moe: bool = False
-) -> list[str]:
-    """Build llama-quantize ``--tensor-type`` args for one ladder run.
-
-    Only assignments whose quant rank is strictly higher than the target
-    run's rank are applied: lower-rank protections would be overwritten by
-    the target quant anyway, and same-rank flags are redundant.
-    """
-    target_quant_upper = target_quant.upper()
-    if target_quant_upper not in QUANT_RANK:
-        raise ValueError(f"Unsupported target_quant: {target_quant!r}")
-    target_rank = QUANT_RANK[target_quant_upper]
-    args: list[str] = []
-
-    assignments = cka_recipe.get("layer_assignments")
-    if not isinstance(assignments, list) or not assignments:
-        assignments = []
-        for key, quant in (("q8_0_layers", "Q8_0"), ("q6_k_layers", "Q6_K")):
-            for layer in cka_recipe.get(key) or []:
-                assignments.append(
-                    {"layer": layer, "quant": quant, "tensors": list(_PROTECTED_TENSORS)}
-                )
-
-    for assignment in assignments:
-        if not isinstance(assignment, dict):
-            continue
-        quant = assignment.get("quant")
-        if QUANT_RANK.get(str(quant).upper(), 0) <= target_rank:
-            continue
-        try:
-            layer = int(assignment.get("layer"))
-        except (TypeError, ValueError):
-            continue
-        for tensor in assignment.get("tensors") or []:
-            if is_moe and tensor == "ffn_down":
-                pattern = rf"blk\.{layer}\.ffn_down(_exps|_shexp)?\.weight={quant}"
-            else:
-                pattern = rf"blk\.{layer}\.{tensor}\.weight={quant}"
-            args.extend(["--tensor-type", pattern])
-
-    if is_moe:
-        # Router gate always stays F16: quantized expert-routing gates
-        # collapse the top-2 expert selection.
-        args.extend(["--tensor-type", "ffn_gate_inp\\.weight=F16"])
-        if target_rank < QUANT_RANK["Q8_0"]:
-            args.extend(
-                [
-                    "--tensor-type",
-                    "ffn_down_shexp\\.weight=Q8_0",
-                    "--tensor-type",
-                    "shared_expert.*=Q8_0",
-                ]
-            )
-    return args
 
 
 def default_quants_for_model(model_id: str) -> tuple[str, ...]:
@@ -525,6 +484,16 @@ def _remote_existing_quants(api: Any, spec: dict[str, Any]) -> dict[str, dict[st
             continue
         if not name.endswith(".gguf") or name == "Modelfile":
             continue
+        if Path(name).name.lower().startswith("mmproj"):
+            size = getattr(entry, "size", 0) or 0
+            quants["MMPROJ"] = {
+                "path": name,
+                "size": f"{size / 1e9:.2f} GB",
+                "size_bytes": size,
+                "shards": [name],
+                "shard_count": 1,
+            }
+            continue
         if not name.startswith(prefix):
             continue
         remainder = name[len(prefix) :].removesuffix(".gguf")
@@ -814,6 +783,131 @@ def _convert_to_base_gguf(
     raise RuntimeError(f"convert_hf_to_gguf.py failed for {ckpt_dir}")
 
 
+def extract_mmproj_gguf(
+    spec: dict[str, Any],
+    work_dir: Path,
+    llama_cpp_dir: Path,
+    *,
+    token: str | None = None,
+    outtype: str = "f16",
+    keep_intermediate: bool = False,
+) -> Path | None:
+    """Extract only the multimodal vision projector from a VLM checkpoint.
+
+    Downloads the parent ``config.json``, prunes the safetensors index down to
+    the vision shards and runs ``convert_hf_to_gguf.py --mmproj`` so the
+    resulting ``mmproj-model-f16.gguf`` can be published next to the language
+    GGUF ladder. Returns ``None`` for text-only checkpoints.
+    """
+    from huggingface_hub import hf_hub_download, snapshot_download
+
+    work_dir = Path(work_dir)
+    llama_cpp_dir = Path(llama_cpp_dir)
+    raw_dir = work_dir / "mmproj_raw"
+    ckpt_dir = work_dir / "mmproj_ckpt"
+    raw_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        config_path = hf_hub_download(
+            repo_id=spec["parent_repo_id"],
+            filename="config.json",
+            token=token,
+            local_dir=str(raw_dir),
+        )
+    except Exception as exc:  # noqa: BLE001 - missing config means text-only
+        print(f"[mmproj] config.json unavailable for {spec['parent_repo_id']}: {exc}")
+        if not keep_intermediate:
+            shutil.rmtree(raw_dir, ignore_errors=True)
+        return None
+
+    config = _read_json_if_present(Path(config_path))
+    if "vision_config" not in config:
+        print(f"[mmproj] {spec['parent_repo_id']} has no vision_config; skipping")
+        if not keep_intermediate:
+            shutil.rmtree(raw_dir, ignore_errors=True)
+        return None
+
+    import contextlib
+
+    index_name = "model.safetensors.index.json"
+    with contextlib.suppress(Exception):
+        hf_hub_download(
+            repo_id=spec["parent_repo_id"],
+            filename=index_name,
+            token=token,
+            local_dir=str(raw_dir),
+        )
+
+    index_data = _read_json_if_present(raw_dir / index_name)
+    vision_shards = select_vision_shards(index_data)
+    allow_patterns = ["*.json"]
+    if vision_shards:
+        allow_patterns.extend(vision_shards)
+    else:
+        allow_patterns.append("model.safetensors")
+
+    print(f"[mmproj] downloading vision shards: {vision_shards or ['model.safetensors']}")
+    snapshot_download(
+        repo_id=spec["parent_repo_id"],
+        local_dir=str(raw_dir),
+        token=token,
+        allow_patterns=allow_patterns,
+        ignore_patterns=["*.gguf"],
+    )
+
+    if vision_shards:
+        weight_map = index_data.get("weight_map")
+        if isinstance(weight_map, dict):
+            index_data["weight_map"] = {
+                key: shard for key, shard in weight_map.items() if shard in vision_shards
+            }
+        (raw_dir / index_name).write_text(json.dumps(index_data, indent=2), encoding="utf-8")
+
+    ckpt = prepare_checkpoint_for_gguf(raw_dir, ckpt_dir)
+
+    converter = llama_cpp_dir / "convert_hf_to_gguf.py"
+    env = os.environ.copy()
+    env["PYTHONPATH"] = (
+        f"{llama_cpp_dir / 'gguf-py'}{os.pathsep}{llama_cpp_dir}"
+        f"{os.pathsep}{env.get('PYTHONPATH', '')}"
+    )
+    final_path = work_dir / "mmproj-model-f16.gguf"
+    tmp_mmproj = work_dir / "mmproj-model-f16.tmp.gguf"
+    produced: Path | None = None
+    tried: list[str] = []
+    for resolved_outtype in (outtype, "f16", "bf16"):
+        if resolved_outtype in tried:
+            continue
+        tried.append(resolved_outtype)
+        tmp_mmproj.unlink(missing_ok=True)
+        cmd = [
+            sys.executable,
+            str(converter),
+            str(ckpt),
+            "--mmproj",
+            "--outfile",
+            str(tmp_mmproj),
+            "--outtype",
+            resolved_outtype,
+        ]
+        print(f"[mmproj] {' '.join(cmd)}")
+        result = subprocess.run(cmd, check=False, env=env)
+        if result.returncode == 0 and tmp_mmproj.is_file():
+            produced = tmp_mmproj
+            break
+        tmp_mmproj.unlink(missing_ok=True)
+        print(f"[mmproj] --outtype {resolved_outtype} failed; trying fallback")
+
+    if produced is None:
+        raise RuntimeError(f"convert_hf_to_gguf.py --mmproj failed for {ckpt}")
+    produced.replace(final_path)
+
+    if not keep_intermediate:
+        shutil.rmtree(raw_dir, ignore_errors=True)
+        shutil.rmtree(ckpt_dir, ignore_errors=True)
+    return final_path
+
+
 def _process_model(spec: dict[str, Any], args: argparse.Namespace, token: str | None) -> None:
     model_id = spec["model_id"]
     work_dir = Path(args.work_dir) / model_id
@@ -822,6 +916,66 @@ def _process_model(spec: dict[str, Any], args: argparse.Namespace, token: str | 
     work_dir.mkdir(parents=True, exist_ok=True)
 
     from huggingface_hub import HfApi, create_repo, snapshot_download
+
+    mmproj_only = bool(getattr(args, "mmproj_only", False))
+    with_mmproj = bool(getattr(args, "with_mmproj", False))
+
+    if mmproj_only:
+        # Projector-only pass: never download or quantize the language weights.
+        api = HfApi(token=token)
+        private = bool(getattr(args, "private", True))
+        if args.upload:
+            create_repo(
+                spec["gguf_repo_id"], repo_type="model", private=private, exist_ok=True, token=token
+            )
+        quant_files: dict[str, dict[str, Any]] = {}
+        if args.upload or getattr(args, "skip_existing_remote", False):
+            quant_files.update(_remote_existing_quants(api, spec))
+        mmproj_path = extract_mmproj_gguf(
+            spec,
+            work_dir,
+            Path(args.llama_cpp_dir),
+            token=token,
+            outtype="f16",
+            keep_intermediate=bool(getattr(args, "keep_intermediate", False)),
+        )
+        if mmproj_path is not None and args.upload:
+            api.upload_file(
+                path_or_fileobj=str(mmproj_path),
+                path_in_repo=mmproj_path.name,
+                repo_id=spec["gguf_repo_id"],
+                token=token,
+            )
+            quant_files["MMPROJ"] = {
+                "size": f"{mmproj_path.stat().st_size / 1e9:.2f} GB",
+                "size_bytes": mmproj_path.stat().st_size,
+                "path": mmproj_path.name,
+            }
+            release_dir = Path(_REPO_ROOT) / "results" / "tenet_releases" / model_id
+            cka_recipe = _read_json_if_present(release_dir / "cka_quant_recipe.json")
+            external = _read_json_if_present(release_dir / "external_benchmarks.json")
+            metrics = _load_card_metrics(release_dir, external)
+            readme = generate_tenet_gguf_model_card(
+                model_id,
+                spec["base_model"],
+                gguf_repo_name=spec["gguf_repo_name"],
+                hf_namespace=args.hf_namespace,
+                quant_files=quant_files,
+                cka_recipe=cka_recipe,
+                metrics=metrics,
+                is_moe=spec["is_moe"],
+                has_mmproj=True,
+                mmproj_filename=mmproj_path.name,
+            )
+            readme_path = work_dir / "README.md"
+            readme_path.write_text(readme, encoding="utf-8")
+            api.upload_file(
+                path_or_fileobj=str(readme_path),
+                path_in_repo="README.md",
+                repo_id=spec["gguf_repo_id"],
+                token=token,
+            )
+        return
 
     base_gguf = work_dir / f"{spec['file_stem']}-BF16.gguf"
     if base_gguf.is_file():
@@ -872,6 +1026,29 @@ def _process_model(spec: dict[str, Any], args: argparse.Namespace, token: str | 
     if getattr(args, "skip_existing_remote", False):
         quant_files.update(_remote_existing_quants(api, spec))
 
+    if with_mmproj:
+        mmproj_path = extract_mmproj_gguf(
+            spec,
+            work_dir,
+            Path(args.llama_cpp_dir),
+            token=token,
+            outtype=args.outtype,
+            keep_intermediate=bool(getattr(args, "keep_intermediate", False)),
+        )
+        if mmproj_path is not None:
+            if args.upload:
+                api.upload_file(
+                    path_or_fileobj=str(mmproj_path),
+                    path_in_repo=mmproj_path.name,
+                    repo_id=spec["gguf_repo_id"],
+                    token=token,
+                )
+            quant_files["MMPROJ"] = {
+                "size": f"{mmproj_path.stat().st_size / 1e9:.2f} GB",
+                "size_bytes": mmproj_path.stat().st_size,
+                "path": mmproj_path.name,
+            }
+
     recipe_path = release_dir / "cka_quant_recipe.json"
     modelfile_path = work_dir / "Modelfile"
 
@@ -918,6 +1095,8 @@ def _process_model(spec: dict[str, Any], args: argparse.Namespace, token: str | 
             cka_recipe=cka_recipe,
             metrics=metrics,
             is_moe=spec["is_moe"],
+            has_mmproj="MMPROJ" in quant_files,
+            mmproj_filename=quant_files.get("MMPROJ", {}).get("path", "mmproj-model-f16.gguf"),
         )
         readme_path = work_dir / "README.md"
         readme_path.write_text(readme, encoding="utf-8")
@@ -1095,6 +1274,16 @@ def main() -> None:
         "--skip-existing-remote",
         action="store_true",
         help="Skip quants whose GGUF files already exist in the remote repo",
+    )
+    parser.add_argument(
+        "--mmproj-only",
+        action="store_true",
+        help="Only extract and upload the multimodal vision projector (mmproj)",
+    )
+    parser.add_argument(
+        "--with-mmproj",
+        action="store_true",
+        help="Also extract the multimodal vision projector alongside the language ladder",
     )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()

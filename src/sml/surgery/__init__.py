@@ -1,5 +1,8 @@
 """Surgery module for weight modification, CKA drift, quantization, and Pareto analysis."""
 
+import importlib
+from typing import Any
+
 from .cka import (
     collect_layer_activations,
     compute_layerwise_cka_drift,
@@ -9,8 +12,6 @@ from .cka import (
 from .pareto import (
     compute_logit_kl_divergence,
     run_h9_biprojected_surgery_benchmark,
-    run_llm_h9_biprojected_surgery_benchmark,
-    run_llm_surgery_and_pareto_suite,
     run_surgery_and_pareto_suite,
 )
 from .probes import (
@@ -71,3 +72,16 @@ __all__ = [
     "run_surgery_and_pareto_suite",
     "save_lancet_recipe",
 ]
+
+_LAZY_PARETO_IMPORTS = {
+    "run_llm_h9_biprojected_surgery_benchmark": "sml.surgery.pareto",
+    "run_llm_surgery_and_pareto_suite": "sml.surgery.pareto",
+}
+
+
+def __getattr__(name: str) -> Any:
+    """PEP 562 lazy access for LLM surgery symbols (avoids eager envs/duckdb import)."""
+    if name in _LAZY_PARETO_IMPORTS:
+        module = importlib.import_module(_LAZY_PARETO_IMPORTS[name])
+        return getattr(module, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

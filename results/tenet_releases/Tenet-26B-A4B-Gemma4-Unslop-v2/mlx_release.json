@@ -1,0 +1,11 @@
+{
+  "model_id": "Tenet-26B-A4B-Gemma4-Unslop-v2",
+  "mlx_repo_id": "mr-andrey-isachenko/Tenet-gemma-4-26B-A4B-it-Abliterated-Unslop-v2-MLX-4bit",
+  "shards": [
+    "model-00001-of-00004.safetensors",
+    "model-00002-of-00004.safetensors",
+    "model-00003-of-00004.safetensors",
+    "model-00004-of-00004.safetensors"
+  ],
+  "public": true
+}

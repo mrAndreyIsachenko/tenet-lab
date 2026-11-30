@@ -328,7 +328,7 @@ $$\Delta W_{\text{safe}} = (I - U_{\text{ablate}} U_{\text{ablate}}^\top) \Delta
    | GPQA Diamond | — | 39.39% | дрейф `< 1.1 pp` |
    | MMLU-Pro | — | 63.49% | дрейф `< 1.1 pp` |
 
-2. **`Tenet-26B-A4B-Gemma4-Unslop-v2` (`google/gemma-4-26B-A4B-it`, MoE):** Router-Frozen MoE Streaming Top-2 Power-Iteration + Quant-Snap. В 0-shot Chat-режиме модель удерживает **IFEval Strict `86.32%`** (`90.41%` Inst-Strict) и **MATH-500 `75.00%`**; при этом зафиксирована чувствительность MoE router/expert к 5-shot CoT-промптам: GSM8K падает с `66.34%` (Base) до **`21.83%`** при 5-shot `<|thought|>` — задокументированный pilot-вывод о необходимости router-aware few-shot обработки в будущих итерациях.
+2. **`Tenet-26B-A4B-Gemma4-Unslop-v2` (`google/gemma-4-26B-A4B-it`, MoE):** Router-Frozen MoE Streaming Top-2 Power-Iteration + Quant-Snap. В 0-shot Chat-режиме модель удерживает **IFEval Strict `87.99%`** (`88.17% → 87.99%`, `91.37%` Inst-Strict) и **MATH-500 `87.00%`** (`89.40% → 87.00%`, `-2.40 pp`); при этом на каноническом корпусе Full vLLM OpenEvals зафиксирована чувствительность каскадной MoE-маршрутизации при равномерном масштабировании экспертов: `GSM8K Flex` снижается с `64.97%` до **`46.40%` (`-18.57 pp`)**, `MMLU-Pro` — с `32.64%` до **`24.60%` (`-8.04 pp`)**, `GPQA Diamond` — с `37.37%` до `32.32%` (`-5.05 pp`) — вывод, напрямую мотивировавший селективный роутер-гейтинг `H21` в `Tenet v3`.
 
 ---
 

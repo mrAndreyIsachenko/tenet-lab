@@ -39,7 +39,10 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
+import urllib.parse
+import urllib.request
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -700,15 +703,22 @@ def build_lm_eval_command(
     enable_thinking: bool | None = None,
     system_instruction: str | None = None,
     model_impl: str | None = None,
+    num_concurrent: int = 16,
 ) -> list[str]:
     """Build the ``lm_eval`` argv for one arm.
 
     ``backend='vllm'`` runs the in-process vLLM backend (precision bf16/fp8);
-    ``backend='openai-compatible'`` runs ``local-chat-completions`` against an
-    OpenAI-compatible server (llama-server / ``vllm serve``), which is how GGUF
-    precision is evaluated. ``precision='gguf'`` callers should pass
-    ``backend='openai-compatible'``.
+    ``backend='openai-compatible'`` / ``backend='llama-server'`` run
+    ``local-chat-completions`` against an OpenAI-compatible server
+    (llama-server / ``vllm serve``), which is how GGUF precision is evaluated.
+    ``precision='gguf'`` callers should pass ``backend='openai-compatible'``.
     """
+    if backend in ("openai-compatible", "llama-server"):
+        # ``LocalChatCompletion`` only implements ``generate_until``; the
+        # multiple-choice loglikelihood gpqa task would raise NotImplementedError.
+        tasks = tuple(
+            "gpqa_diamond_cot_zeroshot" if t == "gpqa_diamond_zeroshot" else t for t in tasks
+        )
     cmd = ["lm_eval", "--tasks", ",".join(tasks)]
     if limit is not None:
         cmd += ["--limit", str(limit)]
@@ -738,20 +748,31 @@ def build_lm_eval_command(
             cmd.append("--apply_chat_template")
         return cmd
 
-    if backend == "openai-compatible":
+    if backend in ("openai-compatible", "llama-server"):
         base = (api_base or DEFAULT_API_BASE).rstrip("/")
+        if base.endswith("/v1/chat/completions"):
+            chat_url = base
+        elif base.endswith("/v1"):
+            chat_url = f"{base}/chat/completions"
+        else:
+            chat_url = f"{base}/v1/chat/completions"
         model_args = [
             f"model={_shell_safe(model_ref)}",
-            f"base_url={base}/v1",
+            f"base_url={chat_url}",
             "tokenized_requests=False",
+            "tokenizer_backend=none",
+            f"num_concurrent={int(num_concurrent)}",
+            "timeout=600",
         ]
-        if think_end_token:
-            model_args.append("enable_thinking=True")
+        if think_end_token and enable_thinking is not False:
+            model_args.append(f"think_end_token={think_end_token}")
         cmd += ["--model", "local-chat-completions", "--model_args", ",".join(model_args)]
         cmd += ["--apply_chat_template"]
         return cmd
 
-    raise ValueError(f"Unsupported backend: {backend!r} (use 'vllm' or 'openai-compatible')")
+    raise ValueError(
+        f"Unsupported backend: {backend!r} (use 'vllm', 'openai-compatible' or 'llama-server')"
+    )
 
 
 def build_evalplus_command(
@@ -789,6 +810,142 @@ def build_eqbench_command(
         "--url",
         (api_base or DEFAULT_API_BASE),
     ]
+
+
+@contextlib.contextmanager
+def managed_llama_server(
+    llama_server_bin: Path,
+    model_spec: str,
+    *,
+    port: int = 8080,
+    ctx_size: int = 16384,
+    parallel: int = 16,
+    startup_timeout_sec: int = 600,
+    keepalive_interval_sec: float = 2.0,
+    log_path: Path | None = None,
+):
+    """Launch, supervise (auto-respawn on crash), and tear down ``llama-server``.
+
+    ``model_spec`` may be a local ``.gguf`` file path (passed as ``-m``) or an
+    HF repo id such as ``org/repo:Q8_0`` (passed natively as ``-hf``).
+    """
+    model_path = Path(model_spec)
+    if model_path.suffix == ".gguf" and model_path.is_file():
+        model_flag = ["-m", str(model_path)]
+    else:
+        model_flag = ["-hf", model_spec]
+    cmd = [
+        str(llama_server_bin),
+        *model_flag,
+        "--host",
+        "127.0.0.1",
+        "--port",
+        str(port),
+        "-ngl",
+        "99",
+        "-fa",
+        "on",
+        "-cb",
+        "-np",
+        str(parallel),
+        "-c",
+        str(ctx_size * max(1, min(parallel, 4))),
+    ]
+    health_url = f"http://127.0.0.1:{port}/health"
+    log_fh = None
+    if log_path is not None:
+        Path(log_path).parent.mkdir(parents=True, exist_ok=True)
+        log_fh = open(log_path, "ab")  # noqa: SIM115
+
+    def _spawn_and_wait_healthy() -> Any:
+        stream = log_fh if log_fh is not None else subprocess.DEVNULL
+        p = _ORIG_SUBPROCESS_POPEN(
+            cmd,
+            stdout=stream,
+            stderr=stream,
+            start_new_session=True,
+        )
+        deadline = time.monotonic() + startup_timeout_sec
+        try:
+            while True:
+                if p.poll() is not None:
+                    raise RuntimeError(
+                        f"llama-server exited early (rc={p.returncode}) while starting"
+                    )
+                try:
+                    with urllib.request.urlopen(health_url, timeout=2) as resp:
+                        if getattr(resp, "status", 200) == 200:
+                            return p
+                except Exception:
+                    pass
+                if time.monotonic() >= deadline:
+                    raise RuntimeError(
+                        f"llama-server did not become healthy within {startup_timeout_sec}s"
+                    )
+                time.sleep(1.0)
+        except Exception:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(p.pid, signal.SIGKILL)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                p.wait(timeout=5)
+            raise
+
+    lock = threading.Lock()
+    state: dict[str, Any] = {"proc": None}
+    stop_event = threading.Event()
+
+    def _keepalive_worker() -> None:
+        while not stop_event.wait(keepalive_interval_sec):
+            with lock:
+                if stop_event.is_set():
+                    return
+                cur = state["proc"]
+                if cur is None or cur.poll() is None:
+                    continue
+                rc = cur.returncode
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    cur.wait(timeout=2)
+                print(
+                    f"[llama-server] process {cur.pid} exited mid-eval "
+                    f"(rc={rc}); auto-respawning...",
+                    flush=True,
+                )
+                try:
+                    state["proc"] = _spawn_and_wait_healthy()
+                    print(
+                        f"[llama-server] respawned healthy pid={state['proc'].pid}",
+                        flush=True,
+                    )
+                except Exception as exc:
+                    print(
+                        f"[llama-server] respawn attempt failed ({exc}); retrying shortly",
+                        flush=True,
+                    )
+
+    try:
+        proc = _spawn_and_wait_healthy()
+        state["proc"] = proc
+        watcher: threading.Thread | None = None
+        if keepalive_interval_sec > 0:
+            watcher = threading.Thread(
+                target=_keepalive_worker, name="llama-server-keepalive", daemon=True
+            )
+            watcher.start()
+        yield proc
+    finally:
+        stop_event.set()
+        if "watcher" in locals() and watcher is not None:
+            watcher.join(timeout=5.0)
+        with lock:
+            cur = state.get("proc")
+        if cur is not None:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(cur.pid, signal.SIGKILL)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                cur.wait(timeout=10)
+        if log_fh is not None:
+            with contextlib.suppress(OSError):
+                log_fh.close()
 
 
 # ---------------------------------------------------------------------------
@@ -918,6 +1075,15 @@ def _flatten_lm_eval_scores(results: dict[str, Any]) -> dict[str, float]:
             elif task == "gpqa_diamond_zeroshot" and clean == "acc":
                 scores["gpqa_diamond"] = val
                 scores["gpqa_diamond_zeroshot"] = val
+            elif task == "gpqa_diamond_cot_zeroshot" and (
+                key in ("exact_match,flexible-extract", "exact_match,strict-match")
+                or clean == "exact_match"
+            ):
+                # Prefer flexible-extract so strict-match cannot overwrite a
+                # non-zero flexible score with a lower/zero strict value.
+                if key == "exact_match,flexible-extract" or "gpqa_diamond" not in scores:
+                    scores["gpqa_diamond"] = val
+                    scores["gpqa_diamond_zeroshot"] = val
             elif task == "mmlu_pro" and clean == "exact_match":
                 scores["mmlu_pro"] = val
     return scores
@@ -1172,6 +1338,7 @@ def _eval_arm(
     sanity_gate: bool = False,
     release_id: str | None = None,
     model_impl: str | None = None,
+    num_concurrent: int = 16,
 ) -> dict[str, Any]:
     raw_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1196,6 +1363,7 @@ def _eval_arm(
             think_end_token=think_end_token,
             api_base=api_base,
             model_impl=model_impl,
+            num_concurrent=num_concurrent,
             **overrides,
         )
 
@@ -1439,9 +1607,31 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Override limit only for mmlu_pro (0/negative = full split)",
     )
-    parser.add_argument("--backend", choices=["vllm", "openai-compatible", "hf"], default="vllm")
+    parser.add_argument(
+        "--backend",
+        choices=["vllm", "openai-compatible", "llama-server", "hf"],
+        default="vllm",
+    )
     parser.add_argument("--precision", choices=["bf16", "fp8", "gguf"], default="bf16")
     parser.add_argument("--api-base", default=DEFAULT_API_BASE)
+    parser.add_argument(
+        "--llama-server-bin",
+        type=Path,
+        default=None,
+        help="llama-server binary to launch per arm (required for backend 'llama-server')",
+    )
+    parser.add_argument(
+        "--llama-parallel",
+        type=int,
+        default=16,
+        help="llama-server --parallel slots (-np) when launched per arm",
+    )
+    parser.add_argument(
+        "--num-concurrent",
+        type=int,
+        default=16,
+        help="lm-eval LocalChatCompletion num_concurrent requests",
+    )
     parser.add_argument("--batch-size", default="auto")
     parser.add_argument("--tensor-parallel-size", type=int, default=1)
     parser.add_argument(
@@ -1543,6 +1733,15 @@ def main(argv: list[str] | None = None) -> int:
             f"precision=gguf -> forcing backend 'openai-compatible' against {args.api_base}",
             flush=True,
         )
+
+    llama_managed = args.backend == "llama-server" or (
+        backend == "openai-compatible" and args.llama_server_bin is not None
+    )
+    llama_port = 8080
+    if llama_managed and not args.dry_run:
+        if args.llama_server_bin is None:
+            parser.error("--llama-server-bin is required for backend 'llama-server'")
+        llama_port = urllib.parse.urlparse(args.api_base or DEFAULT_API_BASE).port or 8080
 
     profile = SUITE_PROFILES[args.suite]
     limit = _resolve_limit(args.limit, args.suite)
@@ -1646,34 +1845,48 @@ def main(argv: list[str] | None = None) -> int:
                         continue
             except (json.JSONDecodeError, OSError):
                 pass
-        arms[arm] = _eval_arm(
-            arm,
-            model_refs[arm],
-            tasks=tasks,
-            evalplus_tasks=evalplus_tasks,
-            eqbench_tasks=eqbench_tasks,
-            raw_dir=base_raw / arm,
-            limit=limit,
-            mmlu_pro_limit=mmlu_pro_limit,
-            backend=backend,
-            precision=args.precision,
-            batch_size=args.batch_size,
-            tensor_parallel_size=args.tensor_parallel_size,
-            gpu_memory_utilization=args.gpu_memory_utilization,
-            max_model_len=args.max_model_len,
-            max_gen_toks=args.max_gen_toks,
-            think_start_token=DEFAULT_THINK_START_TOKEN,
-            think_end_token=args.think_end_token,
-            api_base=args.api_base,
-            dry_run=args.dry_run,
-            resume=args.resume,
-            max_retries=args.max_retries,
-            retry_delay_sec=args.retry_delay_sec,
-            split_chat_0shot=args.split_chat_0shot,
-            sanity_gate=args.sanity_gate,
-            release_id=args.release_id,
-            model_impl=args.model_impl,
+        eval_context = (
+            managed_llama_server(
+                args.llama_server_bin,
+                model_refs[arm],
+                port=llama_port,
+                ctx_size=args.max_model_len,
+                parallel=args.llama_parallel,
+                log_path=(base_raw / arm) / "llama_server.log",
+            )
+            if llama_managed and not args.dry_run
+            else contextlib.nullcontext()
         )
+        with eval_context:
+            arms[arm] = _eval_arm(
+                arm,
+                model_refs[arm],
+                tasks=tasks,
+                evalplus_tasks=evalplus_tasks,
+                eqbench_tasks=eqbench_tasks,
+                raw_dir=base_raw / arm,
+                limit=limit,
+                mmlu_pro_limit=mmlu_pro_limit,
+                backend=backend,
+                precision=args.precision,
+                batch_size=args.batch_size,
+                tensor_parallel_size=args.tensor_parallel_size,
+                gpu_memory_utilization=args.gpu_memory_utilization,
+                max_model_len=args.max_model_len,
+                max_gen_toks=args.max_gen_toks,
+                think_start_token=DEFAULT_THINK_START_TOKEN,
+                think_end_token=args.think_end_token,
+                api_base=args.api_base,
+                dry_run=args.dry_run,
+                resume=args.resume,
+                max_retries=args.max_retries,
+                retry_delay_sec=args.retry_delay_sec,
+                split_chat_0shot=args.split_chat_0shot,
+                sanity_gate=args.sanity_gate,
+                release_id=args.release_id,
+                model_impl=args.model_impl,
+                num_concurrent=args.num_concurrent,
+            )
         if not args.dry_run and not summary_invalidated:
             tmp_path = summary_path.with_suffix(".json.tmp")
             tmp_path.write_text(

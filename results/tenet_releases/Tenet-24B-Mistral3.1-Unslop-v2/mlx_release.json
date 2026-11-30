@@ -1,0 +1,11 @@
+{
+  "model_id": "Tenet-24B-Mistral3.1-Unslop-v2",
+  "mlx_repo_id": "mr-andrey-isachenko/Tenet-Mistral-Small-3.1-24B-Abliterated-Unslop-v2-MLX-4bit",
+  "shards": [
+    "model-00001-of-00004.safetensors",
+    "model-00002-of-00004.safetensors",
+    "model-00003-of-00004.safetensors",
+    "model-00004-of-00004.safetensors"
+  ],
+  "public": true
+}

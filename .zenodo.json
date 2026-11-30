@@ -1,0 +1,38 @@
+{
+  "title": "Tenet Lab: Structure-Preserving Subspace Surgery (Lancet & Strata), Subspace-Safe RL, and Low-Bit Quantization Survival Across 3B-125B Language Models",
+  "upload_type": "software",
+  "license": "Apache-2.0",
+  "version": "3.0.0",
+  "publication_date": "2026-11-29",
+  "creators": [
+    {
+      "name": "Isachenko, Andrey"
+    }
+  ],
+  "keywords": [
+    "large language models",
+    "subspace weight surgery",
+    "abliteration",
+    "unslop",
+    "mixture of experts",
+    "speculative decoding",
+    "multi-token prediction",
+    "quantization",
+    "GGUF",
+    "MLX",
+    "GRPO"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/mrAndreyIsachenko/tenet-lab",
+      "relation": "isSupplementTo",
+      "scheme": "url"
+    },
+    {
+      "identifier": "https://huggingface.co/mr-andrey-isachenko",
+      "relation": "isCompiledBy",
+      "scheme": "url"
+    }
+  ],
+  "description": "Reference implementation, pre-registered experimental manifests (H1-H22), CKA-GGUF / Strata-MLX mixed-precision recipes, and verifiable evaluation suites for Tenet v1, v2, and v3."
+}

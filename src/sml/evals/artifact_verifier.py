@@ -25,8 +25,6 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from sml.envs.sql_guard import validate_readonly_sql
-
 if TYPE_CHECKING:
     from sml.surgery.probes import PhaseSegmenter, PhaseSpan
 
@@ -220,6 +218,8 @@ def _check_sql_readonly(spec: ArenaHousePrompt, surface: str) -> tuple[bool, str
         return False, "No ```sql fenced block or raw SELECT/WITH statement found."
     if _leakage_in(sql):
         return False, "Think-tag leakage detected inside extracted SQL artifact."
+    from sml.envs.sql_guard import validate_readonly_sql
+
     ok, reason = validate_readonly_sql(sql)
     if not ok:
         return False, f"SQL guard rejected artifact: {reason}"
@@ -898,6 +898,8 @@ def build_tenet_domain_imatrix_corpus(
     ]
 
     # Validate every structured block so corpus drift cannot ship silently.
+    from sml.envs.sql_guard import validate_readonly_sql
+
     for block in _CORPUS_SQL_BLOCKS:
         ok, reason = validate_readonly_sql(_SQL_FENCE_RE.search(block).group(1))
         if not ok:

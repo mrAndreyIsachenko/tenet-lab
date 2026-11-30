@@ -24,18 +24,25 @@ def get_transformer_layers(model: torch.nn.Module) -> torch.nn.ModuleList:
     Returns:
         ModuleList of transformer layers
     """
-    if hasattr(model, "language_model"):
-        if hasattr(model.language_model, "model") and hasattr(model.language_model.model, "layers"):
-            return model.language_model.model.layers
-        if hasattr(model.language_model, "layers"):
-            return model.language_model.layers
-    if hasattr(model, "model"):
-        if hasattr(model.model, "language_model") and hasattr(model.model.language_model, "layers"):
-            return model.model.language_model.layers
-        if hasattr(model.model, "layers"):
-            return model.model.layers
-    if hasattr(model, "llm") and hasattr(model.llm, "layers"):
-        return model.llm.layers
+    for attr_path in (
+        ("model", "language_model", "model", "layers"),
+        ("model", "language_model", "layers"),
+        ("language_model", "model", "layers"),
+        ("language_model", "layers"),
+        ("model", "llm", "layers"),
+        ("llm", "layers"),
+        ("model", "layers"),
+        ("layers",),
+    ):
+        obj: Any = model
+        resolved = True
+        for attr in attr_path:
+            if not hasattr(obj, attr):
+                resolved = False
+                break
+            obj = getattr(obj, attr)
+        if resolved and obj is not None:
+            return obj
     return model.layers
 
 

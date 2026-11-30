@@ -1,0 +1,12 @@
+{
+  "model_id": "Tenet-32B-Qwen2.5-Unslop-v1",
+  "gguf_repo_id": "mr-andrey-isachenko/Tenet-Qwen2.5-32B-Instruct-Abliterated-Unslop-v1-GGUF",
+  "gguf_files": [
+    "Tenet-Qwen2.5-32B-Instruct-Abliterated-Unslop-v1-IQ4_XS.gguf",
+    "Tenet-Qwen2.5-32B-Instruct-Abliterated-Unslop-v1-Q4_K_M.gguf",
+    "Tenet-Qwen2.5-32B-Instruct-Abliterated-Unslop-v1-Q5_K_M.gguf",
+    "Tenet-Qwen2.5-32B-Instruct-Abliterated-Unslop-v1-Q6_K.gguf",
+    "Tenet-Qwen2.5-32B-Instruct-Abliterated-Unslop-v1-Q8_0.gguf"
+  ],
+  "public": true
+}

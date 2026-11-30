@@ -162,8 +162,9 @@ def publish_release_wave(
         raise RuntimeError("Wave validation failed: " + "; ".join(validation["errors"]))
 
     if not dry_run:
+        flip_fn = getattr(api, "update_repo_settings", None) or api.update_repo_visibility
         for repo_id in validation["repos"]:
-            api.update_repo_visibility(repo_id=repo_id, repo_type="model", private=False)
+            flip_fn(repo_id=repo_id, repo_type="model", private=False)
 
     if run_post_hooks and not dry_run:
         for hook in (

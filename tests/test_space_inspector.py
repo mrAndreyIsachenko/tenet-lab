@@ -175,3 +175,43 @@ def test_app_defines_gpu_decorator_and_tenet_v2_profiles() -> None:
         assert key in profiles, f"missing Tenet v2 profile: {key}"
     # The Tenet v1 profiles must still be registered alongside the v2 ones.
     assert len(set(profiles) - set(TENET_V2_PROFILE_KEYS)) >= 3
+
+
+def test_public_leaderboard_filters_svg_and_strata_mlx_generator() -> None:
+    """MR-6 Public Leaderboard (Base vs Bot Quant vs Tenet) + Strata-MLX commands."""
+    all_rows = app.filter_leaderboard_entries()
+    assert len(all_rows) >= 12
+    v3_rows = app.filter_leaderboard_entries(generation="Tenet v3 (Hybrid MoE 26B–125B)")
+    assert len(v3_rows) == 5
+    assert all(r["generation"] == "v3" for r in v3_rows)
+
+    apple_rows = app.filter_leaderboard_entries(
+        runtime_lens="Apple Silicon (Strata-MLX-4bit & VLM mmproj)"
+    )
+    assert len(apple_rows) >= 5
+    assert all(r["mlx_repo"] is not None or r["vlm_mmproj"] for r in apple_rows)
+
+    svg_text = app.render_leaderboard_svg(
+        generation="All Generations",
+        runtime_lens="GGUF Survival (Bot Static Q4 vs CKA)",
+        sort_by="Low-Bit Quant Survival",
+    )
+    svg_root = ET.fromstring(svg_text)
+    assert svg_root.tag.endswith("svg")
+
+    md = app.format_leaderboard_markdown()
+    assert "Tenet-35B-A3B-Qwen3.6-Unslop-v3" in md
+    assert "MLX-4bit" in md
+    assert "mmproj-f16 VLM" in md
+    for ds_id, _, _ in app.TENET_PUBLIC_DATASETS:
+        assert ds_id in md
+
+    mlx_script = app.generate_gguf_commands(
+        model_id="Qwen/Qwen3.6-35B-A3B",
+        method="strata-mlx",
+        include_hf_upload=True,
+        repo_id="mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-MLX-4bit",
+    )
+    assert mlx_script.startswith("#!/usr/bin/env bash")
+    assert "build_mlx_ladder.py" in mlx_script
+    assert "mlx_lm.generate" in mlx_script

@@ -60,8 +60,24 @@ def is_drafter_weight_key(name: str, *, num_hidden_layers: int | None = None) ->
     if not name.endswith(".weight") or is_router_weight_key(name):
         return False
     segments = name.lower().split(".")
+    if any(
+        seg in ("vision_tower", "vision_model", "visual", "audio_tower", "audio_model")
+        for seg in segments
+    ):
+        return False
     if "dfly_layers" in segments:
         return name.endswith(("self_attn.o_proj.weight", "mlp.down_proj.weight"))
+    if "layers" in segments and any(seg == "mtp" or seg.startswith("mtp_") for seg in segments):
+        return name.endswith(
+            (
+                "o_proj.weight",
+                "out_proj.weight",
+                "down_proj.weight",
+                "w2.weight",
+                "eh_proj.weight",
+                "fc.weight",
+            )
+        )
     if num_hidden_layers is not None:
         match = _LAYER_INDEX_RE.search(name)
         if (
@@ -432,7 +448,13 @@ def synchronize_speculative_drafter_streaming(
             edited += 1
         for name, snapshot in router_snapshot.items():
             current = shard_tensors.get(name, snapshot)
-            router_weight_drift = max(router_weight_drift, float((current - snapshot).abs().max()))
+            if current.is_floating_point() or current.is_complex():
+                diff = (current.to(torch.float32) - snapshot.to(torch.float32)).abs().max()
+                router_weight_drift = max(
+                    router_weight_drift, float(diff.item()) if diff.numel() else 0.0
+                )
+            elif not torch.equal(current, snapshot):
+                router_weight_drift = float("inf")
         tmp_path = dst_dir / (shard_name + ".tmp")
         save_file(shard_tensors, str(tmp_path))
         os.replace(tmp_path, dst_dir / shard_name)

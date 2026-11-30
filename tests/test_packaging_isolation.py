@@ -1,0 +1,78 @@
+"""Packaging isolation tests: core package must import without duckdb/sqlglot."""
+
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+_SUBPROCESS_CODE = """
+import sys
+
+sys.modules['duckdb'] = None
+sys.modules['sqlglot'] = None
+
+import importlib
+
+mods = [
+    'sml.cli',
+    'sml.surgery',
+    'sml.surgery.subspace',
+    'sml.surgery.pareto',
+    'sml.adaptation',
+    'sml.adaptation.lora',
+    'sml.hub.model_card',
+    'sml.evals',
+    'sml.evals.artifact_verifier',
+    'sml.envs.unslop_rubric',
+]
+for name in mods:
+    importlib.import_module(name)
+
+import sml.cli
+
+sml.cli.build_parser().format_help()
+
+import sml.envs
+
+try:
+    sml.envs.load_environment
+except ImportError as exc:
+    assert 'Install tenet-lab[envs]' in str(exc), str(exc)
+else:
+    raise AssertionError('expected ImportError for sml.envs.load_environment')
+
+print('OK')
+"""
+
+
+def test_core_imports_without_duckdb_or_sqlglot() -> None:
+    result = subprocess.run(
+        [sys.executable, "-c", _SUBPROCESS_CODE],
+        check=False,
+        capture_output=True,
+        text=True,
+        cwd=REPO_ROOT,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "OK" in result.stdout
+
+
+def test_pyproject_dependency_groups() -> None:
+    with (REPO_ROOT / "pyproject.toml").open("rb") as fh:
+        data = tomllib.load(fh)
+
+    project = data["project"]
+    deps = project["dependencies"]
+    opt = project["optional-dependencies"]
+
+    for pkg in ("duckdb", "sqlglot"):
+        assert not any(d.startswith(pkg) for d in deps)
+        assert any(d.startswith(pkg) for d in opt["envs"])
+
+    for pkg in ("safetensors", "transformers", "accelerate"):
+        assert any(d.startswith(pkg) for d in deps)
+
+    only_include = data["tool"]["hatch"]["build"]["targets"]["sdist"]["only-include"]
+    assert "results" not in only_include
