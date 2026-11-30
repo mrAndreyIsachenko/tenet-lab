@@ -1,6 +1,6 @@
-# Tenet Lab (Small Model Lab & Tenet Family)
+# Tenet Lab (`tenet-lab`)
 
-**Research Question:** *How small and efficient can a language model become while retaining most of the capability required for production data-pipeline incident reasoning — and how can bi-projected subspace surgery (`Lancet`) and subspace-safe RL (`Tenet`) eliminate slop and false refusals without reasoning collateral or FP8 degradation?*
+**Training-free subspace weight surgery (`tenet` CLI) and quantization-safe `GGUF` / `FP8` / `NVFP4` foundry for `<think>`, Sparse MoE, Looped MoE, and Dense LLMs (`3B`–`125B`) — removes refusals and sycophantic filler without the `-9 pt` reasoning drop.**
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![PyPI](https://img.shields.io/pypi/v/tenet-lab.svg)](https://pypi.org/project/tenet-lab/)
@@ -10,6 +10,42 @@
 [![Hugging Face Space](https://img.shields.io/badge/HF_Space-FP8_Abliteration_Inspector-yellow.svg)](https://huggingface.co/spaces/mr-andrey-isachenko/fp8-abliteration-inspector)
 [![Hugging Face Models](https://img.shields.io/badge/HF_Family-Tenet_v1_v2_%26_v3-orange.svg)](https://huggingface.co/mr-andrey-isachenko)
 [![Model Fight Card 16](https://img.shields.io/badge/Model_Fight_Card_16-Majors_(8B)_%26_Minors_(3B)_Champions-f5c542.svg)](https://onlymodels.gg/cards/2026-11-20.html)
+
+---
+
+## Quickstart — Standalone `tenet` CLI (`pip install tenet-lab`)
+
+Run training-free **Lancet** bi-projected subspace surgery (`< 5 min`, zero RL infrastructure, `< 2 MB` streaming shard buffer in Stage 2) on any local or Hugging Face Dense, Sparse MoE, Looped MoE, or Multimodal VLM checkpoint:
+
+```bash
+pip install tenet-lab
+
+# 1-command default surgery (post-</think> Tri-Anchor Math/Code/SQL protection + differential MoE router gating)
+tenet Qwen/Qwen3.6-35B-A3B
+
+# Built-in presets: default | refusal-only | unslop-only | terse-think
+tenet Qwen/Qwen3-8B --preset terse-think --output-dir ./Qwen3-8B-Tenet
+
+# Consumer GPU 4-bit calibration pass (Linux CUDA: pip install "tenet-lab[bnb]")
+tenet Qwen/Qwen3.6-35B-A3B --load-in-4bit
+
+# Or run a pre-built router-selective Q4_K_M MoE directly in Ollama (24 GB VRAM, 3B active):
+ollama run hf.co/mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-GGUF:Q4_K_M
+```
+
+| `Qwen3.6-35B-A3B` Full `vLLM` OpenEvals (`3,566` prompts/model) | Experts Edited | MMLU-Pro (`n=1,008`) | MATH-500 | GSM8K | IFEval Strict |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `Qwen/Qwen3.6-35B-A3B` (Base) | `0%` | `72.92%` | `81.00%` | `94.84%` | `82.07%` |
+| Standard Uniform Abliteration (`huihui-ai`) | `100.0%` | `63.89%` (`-9.03`) | `76.00%` (`-5.00`) | `94.31%` | `82.44%` |
+| **`Tenet v3` (Router-Selective + MTP Sync + FP16 Router GGUF)** | **`9.86%`** (`90.14%` `0`-drift) | **`74.60%` (`+10.71` vs naive)** | **`82.40%` (`+6.40` vs naive)** | **`94.31%`** | **`82.81%`** |
+
+Every `tenet` output bundle automatically emits:
+- Edited `safetensors` shards (`90.1%–96.5%` cold MoE experts & routers untouched at `0.0` drift; speculative `MTP` drafter heads co-projected `-57.5%` KL when present);
+- `lancet_recipe.json` + `lancet_basis.safetensors` (`ADR-006` deterministic provenance);
+- `cka_quant_recipe.json` + rank-dynamic `./quantize_tenet.sh` (`FP16` MoE router gates + `CKA-Q8_0`/`Q6_K` surgical layer protection for `llama-quantize`);
+- `strata.toml` (`VRAM-hot` / `NVMe-cold` expert tiering passport for MoE checkpoints) + ready-to-publish Hugging Face `README.md` model card (`--push-to-hub your-handle/Model-Tenet`).
+
+> **Acknowledgment:** We respectfully credit **Philipp Emanuel Weidmann ([`p-e-w`](https://github.com/p-e-w))** and **[`Heretic`](https://github.com/p-e-w/heretic)** for pioneering accessible, 1-command training-free LLM steering and preset-driven community workflows. `tenet` builds on that spirit of open local-LLM empowerment while extending subspace surgery to thinking `<think>` models, frozen-router sparse/looped MoEs, coupled `MTP` drafters, multimodal VLMs, and quantization-safe `CKA-GGUF` / `FP8` / `NVFP4` deployment.
 
 ---
 
@@ -48,40 +84,11 @@
 
 ---
 
-## Standalone `tenet` CLI (`pip install tenet-lab`)
-
-Run training-free **Lancet** bi-projected subspace surgery (`< 5 min`, zero RL infrastructure, `< 2 MB` streaming shard buffer in Stage 2) on any local or Hugging Face Dense, Sparse MoE, Looped MoE, or Multimodal VLM checkpoint:
-
-```bash
-pip install tenet-lab
-
-# 1-command default surgery (Tri-Anchor CoT/Math/SQL preservation + refusal & anti-slop removal)
-tenet Qwen/Qwen3.6-35B-A3B
-
-# Built-in presets: default | refusal-only | unslop-only | terse-think
-tenet Qwen/Qwen3-8B --preset terse-think --output-dir ./Qwen3-8B-Tenet
-
-# Consumer GPU 4-bit calibration pass (Linux CUDA: pip install "tenet-lab[bnb]")
-tenet Qwen/Qwen3.6-35B-A3B --load-in-4bit
-
-# Stage private Hub release (flip public after running ./quantize_tenet.sh)
-tenet Qwen/Qwen3-8B --push-to-hub your-handle/Qwen3-8B-Tenet
-```
-
-Every `tenet` output bundle automatically emits:
-- Edited `safetensors` shards (with MoE routers frozen `0.0` drift and speculative `MTP` drafter heads co-projected in-place when present);
-- `lancet_recipe.json` + `lancet_basis.safetensors` (`ADR-006` deterministic provenance);
-- `cka_quant_recipe.json` + rank-dynamic `./quantize_tenet.sh` (`FP16` MoE router gates + `CKA-Q8_0`/`Q6_K` surgical layer protection for `llama-quantize`);
-- `strata.toml` (`VRAM-hot` / `NVMe-cold` expert tiering passport for MoE checkpoints);
-- Ready-to-publish Hugging Face `README.md` model card with `tags: ["tenet", ...]`.
-
-> **Acknowledgment:** We respectfully credit **Philipp Emanuel Weidmann ([`p-e-w`](https://github.com/p-e-w))** and **[`Heretic`](https://github.com/p-e-w/heretic)** for pioneering accessible, 1-command training-free LLM steering and preset-driven community workflows. `tenet` builds on that spirit of open local-LLM empowerment while extending subspace surgery to thinking `<think>` models, frozen-router sparse/looped MoEs, coupled `MTP` drafters, multimodal VLMs, and quantization-safe `CKA-GGUF` / `FP8` / `NVFP4` deployment.
-
----
-
 ## Overview
 
-**Tenet Lab** (originated as **Small Model Lab**, CLI/package `sml`) is an end-to-end language model systems and applied research project structured into eight tightly coupled sprints:
+**Research Question:** *How small and efficient can a language model become while retaining most of the capability required for production data-pipeline incident reasoning — and how can bi-projected subspace surgery (`Lancet`) and subspace-safe RL (`Tenet`) eliminate slop and false refusals without reasoning collateral or FP8 degradation?*
+
+**Tenet Lab** (originated as **Small Model Lab**, CLI/package `sml` & `tenet`) is an end-to-end language model systems and applied research project structured into eight tightly coupled sprints:
 
 1. **Sprint 1 — Core Transformer, Custom `@triton.jit` Kernels & GPU Pretraining (`Phase I Lean`):** Modern Llama/Qwen-compatible decoder (`RMSNorm`, `RoPE`, `GQA`, `SwiGLU`, intra-document causal masking, `KV-cache`) + custom `@triton.jit` fused `RMSNorm`, `SwiGLU`, and chunked `CrossEntropy` forward/backward kernels (`src/sml/kernels/`), validated against OpenAI `gpt2` (`124M`) logits (`< 1e-4`), trained with a 32k BPE tokenizer on `FineWeb-Edu` (`4.0B` tokens with Warmup–Stable–Decay and a `1.5B` Chinchilla-optimal cooldown branch).
 2. **Sprint 2 — Trainable Analytical & Incident RL Environment (`StatefulToolEnv`):** `verifiers`-compatible multi-turn environment (`StatefulToolEnv` + `load_environment`) built on `dbt Core + DuckDB + sqlglot` with isolated MCP tools, multi-seed counterfactual fault injection (`product_bug`, `data_pipeline_artifact`, `mix_shift` + confounders), and a Gated Multiplicative `Rubric` (`R_total = R_outcome · R_evidence · R_process`).
