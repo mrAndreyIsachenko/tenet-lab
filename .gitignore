@@ -42,6 +42,7 @@ results/smoke_*/
 reports/release_kit/
 results/external_evals/*/raw/
 results/.pod_status.json
+results/.pod_stop_reason.json
 results/worker.log
 results/pod_live.log
 results/logs/

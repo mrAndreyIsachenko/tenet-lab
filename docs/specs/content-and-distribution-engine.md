@@ -63,7 +63,7 @@ flowchart LR
 ### 3.3 Reddit (`r/LocalLLaMA` / `r/LocalLLM`) Anti-Bot & Brand-Safety Contract
 - **Identity (`u/mr_andrey_isachenko`):** Tied 1:1 to Hugging Face `@mr-andrey-isachenko`. Never astroturf `Tenet` in third person; either disclose first-person authorship when relevant or omit self-mentions completely. Omit raw `https://` links in regular comments to avoid AutoMod filters.
 - **Zero Markdown Backtick Spam:** Never wrap model names, layer numbers (`L0`), quant tags (`Q4_K_M`), or filenames (`procrustes.py`) in inline backticks (`` ` ``) in casual comments; zero em-dashes (`—`). Heavy backtick density triggers `r/LocalLLaMA` bot callouts and `u/stylome-ai-detection`.
-- **Anti-Template & Length Rule:** Ban the 3-part *"Praise hook → dense README metric dump → 'Curious if you tried X?' question"* formula. Keep **80% of comments to 1–4 plain sentences (`20–75` words)** making **one** sharp point, with varied rhythm/casing and no mandatory trailing question.
+- **Anti-Template & Length Rule:** Ban `Title: explanation` colon-headed lists (*"Thanks Claude"* tell) and the 3-part *"Praise hook → dense README metric dump → 'Curious if you tried X?' question"* formula. Keep **80% of comments to 1–4 plain sentences (`20–75` words)** making **one** sharp point, with varied rhythm/casing and no mandatory trailing question.
 - **Profile Velocity & Slop Vet:** Cap substantive comments at **2–3/hour** so profile history never resembles an automated repo-summarizer. Vet target posts/repos for LLM-LARP/slop before praising them (enthusiastic summaries under slop posts look like sockpuppets).
 
 ### 3.4 Visual Social Cards (`1600x900` PNG — `scripts/hub/generate_social_cards.py`)
