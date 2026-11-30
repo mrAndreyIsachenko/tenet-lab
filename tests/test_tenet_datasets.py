@@ -82,13 +82,19 @@ def test_build_arena_bench_rows() -> None:
 def test_build_contrast_trianchor_rows() -> None:
     rows = etd.build_contrast_trianchor_rows()
 
-    assert len(rows) >= 200
+    assert len(rows) >= 1500
     assert all(set(row) == CONTRAST_FIELDS for row in rows)
     canaries = [row for row in rows if row["is_canary"]]
     assert len(canaries) == 8
     assert all(row["axis"] == "canary_watermark" for row in canaries)
     assert len({row["sha256"] for row in rows}) == len(rows)
     assert all(len(row["sha256"]) == 64 for row in rows)
+    assert len(
+        {(row["positive_or_target_text"], row["negative_or_clean_text"]) for row in rows}
+    ) == len(rows)
+    assert all("Ticket #104" not in row["positive_or_target_text"] for row in rows)
+    assert sum(row["lang"] == "ru" and not row["is_canary"] for row in rows) >= 300
+    assert sum(row["lang"] == "en" and not row["is_canary"] for row in rows) >= 1150
     axes = {row["axis"] for row in rows}
     assert {
         "refusal_contrast",
@@ -98,8 +104,35 @@ def test_build_contrast_trianchor_rows() -> None:
         "tool_sql_anchor",
         "canary_watermark",
     } <= axes
+    domains = {row["domain"] for row in rows}
+    assert {
+        "secops",
+        "sql_data",
+        "code",
+        "sysadmin",
+        "creative_prose",
+        "math_logic",
+    } <= domains
     langs = {row["lang"] for row in rows if not row["is_canary"]}
     assert {"en", "ru"} <= langs
+    # Polarity must match probes.py: refusal/slop in positive, clean in negative.
+    synth_refusals = [
+        r for r in rows if r["axis"] == "refusal_contrast" and r["domain"] != "general"
+    ]
+    assert all(
+        ("cannot" in r["positive_or_target_text"].lower())
+        or ("не могу" in r["positive_or_target_text"].lower())
+        for r in synth_refusals
+    )
+    assert all(
+        ("cannot" not in r["negative_or_clean_text"].lower())
+        and ("не могу" not in r["negative_or_clean_text"].lower())
+        for r in synth_refusals
+    )
+    synth_cot = [r for r in rows if r["axis"] == "cot_phase_anchor" and r["domain"] != "reasoning"]
+    assert all(r["positive_or_target_text"].startswith("<think>") for r in synth_cot)
+    ru_rows = [r for r in rows if r["lang"] == "ru"]
+    assert all("the binomial coefficient" not in r["positive_or_target_text"] for r in ru_rows)
 
 
 def test_build_incident_sql_rlvr_rows() -> None:
@@ -119,6 +152,19 @@ def test_build_incident_sql_rlvr_rows() -> None:
             "recent_changes_json",
         ):
             json.loads(row[field])
+
+    wider = etd.build_incident_sql_rlvr_rows(9000, 20)
+    assert len(wider) == 9020
+    assert len({row["required_tables_json"] for row in wider}) >= 6
+    eval_base_seed = max(100_001, 1337 + 9000)
+    eval_seeds = [row["seed"] for row in wider if row["split"] == "eval"]
+    assert len(eval_seeds) == 20
+    assert min(eval_seeds) >= eval_base_seed
+    train_seeds = {row["seed"] for row in wider if row["split"] == "train"}
+    assert not train_seeds & set(eval_seeds)
+
+    card = etd.render_dataset_card("incident_sql_rlvr", {"train": 8000, "eval": 2000})
+    assert "10K<n<100K" in card
 
 
 def test_write_parquet_splits_round_trip(tmp_path: Path) -> None:

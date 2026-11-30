@@ -83,7 +83,7 @@ Qwen3-32B (v2) & CKA-Q4\_K\_M (Ours) & 4.896 & \textbf{1.45$\times$} & 1.17\% & 
 \centering
 \footnotesize
 \setlength{\tabcolsep}{4pt}
-\caption{\textbf{Standardized Full-\texttt{vLLM} \texttt{OpenEvals} Across Tenet v2 and v3 (Values in \%, formatted as \texttt{Base / Naive / Tenet}).} Evaluated on $n=3{,}566$ prompts/arm (\texttt{MMLU-Pro} $14\times 72=1{,}008$, \texttt{MATH-500}, \texttt{GSM8K CoT}, \texttt{GPQA Diamond}, \texttt{IFEval Prompt-Strict}) with $0.00\%$ unclosed \texttt{<think>} tags on all \texttt{v2} models ($\le 0.10\%$ across \texttt{v3}). $^{\dagger}$\texttt{Gemma4-26B-A4B-v2} reflects uniform \texttt{H20} expert scaling prior to \texttt{H21} \textsc{Strata} routing-frequency gating, directly motivating Section~\ref{sec:strata}.}
+\caption{\textbf{Standardized Dual-Backend \texttt{OpenEvals} Across Tenet v2 and v3 (Values in \%, formatted as \texttt{Base / Naive / Tenet}).} Evaluated on $n=3{,}566$ prompts/arm (\texttt{MMLU-Pro} $14\times 72=1{,}008$, \texttt{MATH-500}, \texttt{GSM8K CoT}, \texttt{GPQA Diamond}, \texttt{IFEval Prompt-Strict}) with $0.00\%$ unclosed \texttt{<think>} tags on all \texttt{v2} models ($\le 0.10\%$ across \texttt{v3}). $^{\dagger}$\texttt{Gemma4-26B-A4B-v2} reflects uniform \texttt{H20} expert scaling prior to \texttt{H21} \textsc{Strata} routing-frequency gating. $^{\ddagger}$Evaluated via \texttt{llama-server} CUDA (\texttt{Q8\_0} / \texttt{Q6\_K}) for architectures pending upstream \texttt{vLLM} registration.}
 \label{tab:openevals}
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{lcccccr}
@@ -95,9 +95,11 @@ Tenet-8B-Qwen3-v2 & 59.42 / 60.91 / \textbf{59.72} & 70.60 / 70.40 / \textbf{72.
 Tenet-24B-Mistral3.1-v2 & 64.58 / -- / 63.49 & 58.00 / -- / 51.20 & 90.22 / -- / \textbf{89.84} & 39.39 / -- / \textbf{39.39} & 65.99 / -- / \textbf{75.79} & 0.00\% \\
 Tenet-26B-A4B-Gemma4-v2$^{\dagger}$ & 32.64 / -- / 24.60 & 89.40 / -- / 87.00 & 64.97 / -- / 46.40 & 37.37 / -- / 32.32 & 88.17 / -- / \textbf{87.99} & 0.00\% \\
 Tenet-32B-Qwen3-v2 & 71.03 / 62.90 / \textbf{65.48} & 77.60 / 71.20 / \textbf{74.80} & 91.74 / 84.76 / \textbf{92.19} & 38.89 / 37.88 / \textbf{40.40} & 84.66 / 82.26 / \textbf{84.47} & 0.00\% \\
+Tenet-26B-A3B-Inkling2-v3$^{\ddagger}$ & 60.22 / 61.11 / \textbf{61.90} & 33.90 / 39.20 / 32.60 & 89.23 / 89.84 / \textbf{89.92} & 41.92 / 46.46 / \textbf{41.92} & 61.74 / 60.44 / \textbf{62.29} & 0.00\% \\
 Tenet-30B-A3B-GLM4.7-v3 & 56.65 / -- / \textbf{58.33} & 74.80 / -- / 72.20 & 84.46 / -- / \textbf{84.99} & 37.88 / -- / 31.31 & 78.93 / -- / 77.63 & 0.00\% \\
 Tenet-35B-A3B-Qwen3.6-v3 & 72.92 / 63.89 / \textbf{74.60} & 81.00 / 76.00 / \textbf{82.40} & 94.84 / 95.38 / 94.31 & 43.94 / 48.99 / 43.43 & 82.07 / 82.26 / \textbf{82.81} & 0.10\% \\
 Tenet-106B-A12B-GLM4.5-v3 & 45.04 / -- / \textbf{46.23} & 75.80 / -- / \textbf{75.60} & 89.08 / -- / \textbf{88.78} & 39.39 / -- / \textbf{41.41} & 82.62 / -- / \textbf{82.44} & 0.02\% \\
+Tenet-125B-A6B-Qwen3.8-v3$^{\ddagger}$ & 58.73 / 60.91 / 51.29 & 43.40 / 43.00 / \textbf{53.20} & 95.98 / 95.98 / \textbf{96.97} & 42.42 / 38.89 / 34.85 & 70.61 / 69.32 / 66.54 & 0.00\% \\
 \bottomrule
 \end{tabular}%
 }

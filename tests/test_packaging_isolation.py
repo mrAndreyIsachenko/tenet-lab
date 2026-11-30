@@ -17,6 +17,8 @@ import importlib
 
 mods = [
     'sml.cli',
+    'sml.data',
+    'sml.data.contrastive_gate',
     'sml.surgery',
     'sml.surgery.subspace',
     'sml.surgery.pareto',

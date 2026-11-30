@@ -25,7 +25,7 @@ def test_arxiv_tables_deterministic_and_zero_placeholders() -> None:
     assert len(metrics["dense_v1"]) == 3
     assert len(metrics["gguf_survival"]) >= 8
     assert len(metrics["strata_v3"]) == 5
-    assert len(metrics["openevals"]) == 8
+    assert len(metrics["openevals"]) == 10
 
     rendered = paper_builder.render_generated_tables_tex(metrics)
     saved_tables = (PAPER_DIR / "generated_tables.tex").read_text(encoding="utf-8")

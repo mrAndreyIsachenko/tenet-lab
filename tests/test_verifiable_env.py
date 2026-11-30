@@ -9,6 +9,8 @@ from typing import Any
 
 from sml.cli import main
 from sml.envs import (
+    StatefulToolEnv,
+    build_multidomain_scenario,
     build_scenario,
     extract_sql_ast_features,
     generate_counterfactual_scenarios,
@@ -77,6 +79,54 @@ def test_counterfactual_scenarios_identical_surface_aggregate() -> None:
             "GROUP BY week ORDER BY week"
         ).fetchall()
         assert rows == [("2026-10-19", 0.84), ("2026-10-26", 0.70)]
+
+
+def test_multidomain_scenarios_exact_duckdb_invariance_and_tool_env() -> None:
+    from sml.envs.scenarios import MULTIDOMAIN_PACKS
+
+    for pack in MULTIDOMAIN_PACKS:
+        for cause in ("product_bug", "data_pipeline_artifact", "mix_shift"):
+            sc = build_multidomain_scenario(
+                seed=1234,
+                split="eval",
+                cause_override=cause,
+                domain_override=pack.name,
+            )
+            assert sc.domain_pack == pack.name
+            assert sc.split == "eval"
+            evidence = sc.expected_metric_evidence
+            assert set(evidence) == {
+                "baseline_rate",
+                "incident_rate",
+                "culprit_slice_metric",
+                "healthy_slice_metric",
+            }
+
+            con = materialize_scenario_duckdb(sc)
+            incident_week = sc.question.split("week '")[2].split("'")[0]
+            (avg_val,) = con.execute(
+                f"SELECT AVG({pack.metric_col}) FROM {pack.mart_table} WHERE week = ?",
+                [incident_week],
+            ).fetchone()
+            assert abs(avg_val - evidence["incident_rate"]) <= 1e-12
+
+            inserted = con.execute(f"SELECT {pack.metric_col} FROM {pack.mart_table}").fetchall()
+            assert inserted
+            for (value,) in inserted:
+                assert 0.02 <= value <= 0.98
+
+            bug_values = con.execute(f"SELECT success_rate FROM {pack.bug_table}").fetchall()
+            for (value,) in bug_values:
+                assert 0.02 <= value <= 0.98
+
+            env = StatefulToolEnv(scenarios=[sc])
+            state = env.setup_state(sc)
+            result = env.step(
+                "query_warehouse",
+                {"sql": f"SELECT COUNT(*) FROM {sc.required_tables[0]}"},
+                state,
+            )
+            assert result["ok"] is True
 
 
 def test_gated_multiplicative_vs_naive_additive_rubric_anti_hacking() -> None:

@@ -1,5 +1,5 @@
 {
-  "manifest_count": 32,
+  "manifest_count": 34,
   "metrics": {
     "dense_v1": [
       {
@@ -296,6 +296,36 @@
       },
       {
         "gpqa": {
+          "base": 0.419192,
+          "naive": 0.464646,
+          "tenet": 0.419192
+        },
+        "gsm8k": {
+          "base": 0.892343,
+          "naive": 0.898408,
+          "tenet": 0.899166
+        },
+        "has_naive": true,
+        "ifeval": {
+          "base": 0.617375,
+          "naive": 0.604436,
+          "tenet": 0.622921
+        },
+        "math_500": {
+          "base": 0.339,
+          "naive": 0.392,
+          "tenet": 0.326
+        },
+        "mmlu_pro": {
+          "base": 0.602183,
+          "naive": 0.611111,
+          "tenet": 0.619048
+        },
+        "release": "Tenet-26B-A3B-Inkling2-v3$^{\\ddagger}$",
+        "unclosed_think": 0.0
+      },
+      {
+        "gpqa": {
           "base": 0.378788,
           "naive": null,
           "tenet": 0.313131
@@ -383,6 +413,36 @@
         },
         "release": "Tenet-106B-A12B-GLM4.5-v3",
         "unclosed_think": 0.000183
+      },
+      {
+        "gpqa": {
+          "base": 0.424242,
+          "naive": 0.388889,
+          "tenet": 0.348485
+        },
+        "gsm8k": {
+          "base": 0.959818,
+          "naive": 0.959818,
+          "tenet": 0.969674
+        },
+        "has_naive": true,
+        "ifeval": {
+          "base": 0.7061,
+          "naive": 0.693161,
+          "tenet": 0.665434
+        },
+        "math_500": {
+          "base": 0.434,
+          "naive": 0.43,
+          "tenet": 0.532
+        },
+        "mmlu_pro": {
+          "base": 0.587302,
+          "naive": 0.609127,
+          "tenet": 0.512897
+        },
+        "release": "Tenet-125B-A6B-Qwen3.8-v3$^{\\ddagger}$",
+        "unclosed_think": 0.0
       }
     ],
     "scalars": {
@@ -451,7 +511,9 @@
   "policy": "Zero Placeholder Numbers",
   "provenance_sha256": {
     "results/external_evals/Tenet-106B-A12B-GLM4.5-Unslop-v3.json": "6da545896de182f363d8b15e55c244c5cde0ad1ed44792f623eb8a32d3c95839",
+    "results/external_evals/Tenet-125B-A6B-Qwen3.8-Unslop-v3.json": "57cecfd6623571188f3ed2bbdc5fa82977c75f40743cdf6c425c0c2868bba1c6",
     "results/external_evals/Tenet-24B-Mistral3.1-Unslop-v2.json": "6adf2049140f4786f109e4bb568f7fed55c294bb6e36a0312a632809632b1035",
+    "results/external_evals/Tenet-26B-A3B-Inkling2-Unslop-v3.json": "61b74f2cf0aa7eca0611c1254d0333ebdb90bd141992d3e29179c89b23f35dd5",
     "results/external_evals/Tenet-26B-A4B-Gemma4-Unslop-v2.json": "bbd0a49751c798ee3cc229625aef6839b511354375bf1c0b1b33bebe934ce4c8",
     "results/external_evals/Tenet-30B-A3B-GLM4.7-Unslop-v3.json": "b17d429abfa5197f6861a08b218eb1e62178666674ce5c75521d69b88d075a83",
     "results/external_evals/Tenet-32B-Qwen3-Unslop-v2.json": "4e1099cb296a8ff84f0b4e80f0204871019aa58475b557163c09f7b6b674219c",

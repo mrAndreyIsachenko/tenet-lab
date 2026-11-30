@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# MR-5 Wave-2 (8x NVIDIA H200 SXM, 1128 GiB HBM3e) Parallel OpenEvals Runner:
-#   - GPUs 0 & 1 (ports 8080, 8081): finish Inkling-2-Mini `tenet` subtasks in parallel
-#     (GPU 0 = mmlu_pro, GPU 1 = ifeval + math_500), publish Inkling-2 model-index immediately,
-#     then team up as 2x H200 (282 GiB, port 8080) to pre-compute Qwen3.8-125B 0-shot chat tasks.
-#   - GPUs 2,3 (port 8082, 282 GiB): Qwen3.8-125B `base`  (--llama-parallel 12)
-#   - GPUs 4,5 (port 8083, 282 GiB): Qwen3.8-125B `naive` (--llama-parallel 12)
-#   - GPUs 6,7 (port 8084, 282 GiB): Qwen3.8-125B `tenet` (--llama-parallel 12)
-#
-# Strictly follows AGENTS.md Laws 1-5 (staggered startup, --resume, --split-chat-0shot,
-# --sanity-gate, immediate HF publish, zero internal VM shutdown).
+# MR-5 Wave-2 (8x NVIDIA H200 SXM, 1128 GiB HBM3e) Parallel OpenEvals Finalizer:
+#   - Ensures 196-byte GGUF `qwen4exp.attention.compress_ratios` header fix on Qwen3.8-125B `tenet`
+#     (fixing upstream convert_hf_to_gguf.py MTP layer-48 compress_ratio shift) and pushes fixed
+#     shard-00001 headers back to HF Hub repo `Tenet-Qwen3.8-Flash-Next-125B-A6B-Abliterated-Unslop-v3-GGUF`.
+#   - Shards ALL 4 subtasks of Qwen3.8-125B `tenet` simultaneously across all 8 H200 GPUs:
+#       GPUs 0,1 (port 8081, -np 16): gsm8k_cot + gpqa_diamond_cot_zeroshot
+#       GPUs 2,3 (port 8082, -np 16): mmlu_pro (--limit 72)
+#       GPUs 4,5 (port 8083, -np 16): ifeval (chat_0shot)
+#       GPUs 6,7 (port 8084, -np 16): hendrycks_math500 (chat_0shot_math)
+#   - Assembles canonical 3-way OpenEvals JSON, exports model_index.yaml for both Inkling-2-Mini
+#     and Qwen3.8-125B, runs refresh_hub_cards.py, syncs S3, and exits 0 (DONE).
 
 set -euo pipefail
 
@@ -32,29 +33,17 @@ log() {
 }
 
 if [ ! -x "${LLAMA_BIN}" ]; then
-  log "Building CUDA llama-server..."
   cmake --build /mnt/nvme/llama.cpp/build --target llama-server -j 32
 fi
 
 /mnt/nvme/tenet-lab/.venv/bin/python -c "import tenacity, aiohttp, tiktoken" 2>/dev/null \
   || uv pip install --python /mnt/nvme/tenet-lab/.venv/bin/python tenacity aiohttp tiktoken
 
-log "Verifying / staging GGUF checkpoints for Inkling-2-Mini & Qwen3.8-125B..."
-read -r INKLING_BASE INKLING_NAIVE INKLING_TENET < <(uv run --no-sync python - <<'PY' | tail -n 1
-import os
-from huggingface_hub import hf_hub_download
-
-tok = os.environ.get("HF_TOKEN")
-b = hf_hub_download("AtomicChat/Inkling-2-Mini-GGUF", "Inkling-2-Mini-Q8_0.gguf", local_dir="/mnt/nvme/gguf_work/eval_cache/inkling_base", token=tok)
-n = hf_hub_download("AtomicChat/Inkling-2-Mini-Uncensored-GGUF", "Inkling-2-Mini-Uncensored-Q8_0.gguf", local_dir="/mnt/nvme/gguf_work/eval_cache/inkling_naive", token=tok)
-t = hf_hub_download("mr-andrey-isachenko/Tenet-Inkling-2-Mini-26B-A3B-Abliterated-Unslop-v3-GGUF", "Tenet-Inkling-2-Mini-26B-A3B-Abliterated-Unslop-v3-Q8_0.gguf", local_dir="/mnt/nvme/gguf_work/eval_cache/inkling_tenet", token=tok)
-print(b, n, t)
-PY
-)
-
+log "Verifying Qwen3.8-125B GGUF checkpoints & compress_ratios header..."
 read -r QWEN38_BASE QWEN38_NAIVE QWEN38_TENET < <(uv run --no-sync python - <<'PY' | tail -n 1
-import os
+import os, struct
 from pathlib import Path
+from gguf import GGUFReader
 from huggingface_hub import snapshot_download
 
 tok = os.environ.get("HF_TOKEN")
@@ -65,13 +54,36 @@ t_dir = Path(snapshot_download("mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125
 b = sorted(b_dir.glob("UD-Q4_K_XL/*-00001-of-*.gguf"))[0]
 n = sorted(n_dir.glob("unsloth-UD-Q4_K_XL-V2/*-00001-of-*.gguf"))[0]
 t = sorted(t_dir.glob("*Q4_K_M-00001-of-*.gguf"))[0]
+
+# Idempotent 196-byte in-place header repair for qwen4exp.attention.compress_ratios
+r = GGUFReader(str(t), "r")
+field = r.fields["qwen4exp.attention.compress_ratios"]
+vals = [field.parts[idx].tolist()[0] for idx in field.data]
+expected = ([0, 0, 0, 4] * 12) + [0]
+if len(vals) == 49 and vals != expected:
+    raw_old = b"".join(bytes(field.parts[idx]) for idx in field.data)
+    with open(t, "rb") as fh:
+        header = fh.read(16 * 1024 * 1024)
+    pos = header.find(bytes(field.parts[0]) + bytes(field.parts[1]))
+    arr_offset = pos + sum(len(bytes(field.parts[i])) for i in range(field.data[0]))
+    with open(t, "r+b") as fh:
+        fh.seek(arr_offset)
+        fh.write(struct.pack("<49I", *expected))
+
 print(b, n, t)
 PY
 )
 
-log "All 6 GGUF checkpoints verified on NVMe."
+# Immediately publish Inkling-2-Mini model-index + cards if Inkling-2 JSON is ready
+if [ -s results/external_evals/Tenet-26B-A3B-Inkling2-Unslop-v3.json ]; then
+  log "Publishing Inkling-2-Mini model_index.yaml + syncing Hub cards..."
+  uv run --no-sync python scripts/eval/export_model_index.py \
+    --eval-json results/external_evals/Tenet-26B-A3B-Inkling2-Unslop-v3.json \
+    --model-id Tenet-26B-A3B-Inkling2-Unslop-v3 \
+    --also-release-dir
+  uv run --no-sync python scripts/hub/refresh_hub_cards.py
+fi
 
-# Helper: run one single lm_eval subtask under managed_llama_server (for subtask-level sharding)
 run_isolated_subtask() {
   local gpus="$1"
   local port="$2"
@@ -82,7 +94,7 @@ run_isolated_subtask() {
   local max_gen="$7"
   local think_tok="$8"
   local sys_inst="$9"
-  local parallel="${10:-8}"
+  local parallel="${10:-16}"
 
   CUDA_VISIBLE_DEVICES="${gpus}" uv run --no-sync python - \
     "${LLAMA_BIN}" "${model_gguf}" "${port}" "${out_dir}" "${tasks_csv}" \
@@ -137,172 +149,116 @@ with r.managed_llama_server(
 PY
 }
 
-# ---------------------------------------------------------------------------
-# Worker Group 0+1 (GPUs 0,1): Finish Inkling-2-Mini -> Publish -> Assist Qwen3.8 0-shot
-# ---------------------------------------------------------------------------
-worker_gpus_01() {
-  if [ ! -s results/external_evals/Tenet-26B-A3B-Inkling2-Unslop-v3.json ]; then
-    log "[GPUs 0,1] Finishing Inkling-2-Mini tenet subtasks in parallel (GPU 0=mmlu_pro, GPU 1=ifeval+math500)"
-    INK_RAW="results/external_evals/Tenet-26B-A3B-Inkling2-Unslop-v3/raw/tenet"
+# Clean any stale vllm error arm_summary.json on Qwen3.8 tenet before sharded run
+rm -f results/external_evals/Tenet-125B-A6B-Qwen3.8-Unslop-v3/raw/tenet/arm_summary.json
 
-    # Ensure gsm8k+gpqa base dir is present; if not, GPU 0 runs it first
-    run_isolated_subtask "0" "8080" "${INKLING_TENET}" "${INK_RAW}" "gsm8k_cot,gpqa_diamond_cot_zeroshot" "0" "8192" "<|thought|>" "" "8"
+TENET_RAW="results/external_evals/Tenet-125B-A6B-Qwen3.8-Unslop-v3/raw/tenet"
 
-    run_isolated_subtask "0" "8080" "${INKLING_TENET}" "${INK_RAW}/mmlu_pro" "mmlu_pro" "72" "8192" "<|thought|>" "" "8" &
-    PID_INK_MMLU=$!
-    sleep 5
-    (
-      run_isolated_subtask "1" "8081" "${INKLING_TENET}" "${INK_RAW}/chat_0shot" "ifeval" "0" "1280" "" "" "8"
-      run_isolated_subtask "1" "8081" "${INKLING_TENET}" "${INK_RAW}/chat_0shot_math" "hendrycks_math500" "0" "2048" "" \
-        "Please reason step by step without using \$ delimiters for intermediate steps, and put only your final answer within \\boxed{}." "8"
-    ) &
-    PID_INK_CHAT=$!
+log "[GPUs 0,1] Launching Qwen3.8 tenet gsm8k_cot + gpqa_diamond_cot_zeroshot (port 8081, -np 16)"
+run_isolated_subtask "0,1" "8081" "${QWEN38_TENET}" "${TENET_RAW}" "gsm8k_cot,gpqa_diamond_cot_zeroshot" "0" "6144" "</think>" "" "16" &
+PID_S1=$!
 
-    wait "${PID_INK_MMLU}"
-    wait "${PID_INK_CHAT}"
+sleep 8
+log "[GPUs 2,3] Launching Qwen3.8 tenet mmlu_pro (port 8082, -np 16)"
+run_isolated_subtask "2,3" "8082" "${QWEN38_TENET}" "${TENET_RAW}/mmlu_pro" "mmlu_pro" "72" "6144" "</think>" "" "16" &
+PID_S2=$!
 
-    log "[GPUs 0,1] Assembling & publishing Inkling-2-Mini OpenEvals + model-index"
-    CUDA_VISIBLE_DEVICES="0" uv run --no-sync python scripts/eval/run_vllm_open_evals.py \
-      --release-id Tenet-26B-A3B-Inkling2-Unslop-v3 \
-      --backend llama-server \
-      --llama-server-bin "${LLAMA_BIN}" \
-      --api-base "http://127.0.0.1:8080" \
-      --llama-parallel 8 \
-      --num-concurrent 8 \
-      --max-model-len 16384 \
-      --base-model "${INKLING_BASE}" \
-      --naive-model "${INKLING_NAIVE}" \
-      --tenet-repo "${INKLING_TENET}" \
-      --think-end-token "<|thought|>" \
-      --mmlu-pro-limit 72 \
-      --split-chat-0shot \
-      --sanity-gate \
-      --resume \
-      --max-retries 2
+sleep 8
+log "[GPUs 4,5] Launching Qwen3.8 tenet ifeval (port 8083, -np 16)"
+run_isolated_subtask "4,5" "8083" "${QWEN38_TENET}" "${TENET_RAW}/chat_0shot" "ifeval" "0" "1280" "" "" "16" &
+PID_S3=$!
 
-    uv run --no-sync python scripts/eval/export_model_index.py \
-      --eval-json results/external_evals/Tenet-26B-A3B-Inkling2-Unslop-v3.json \
-      --model-id Tenet-26B-A3B-Inkling2-Unslop-v3 \
-      --also-release-dir
-    uv run --no-sync python scripts/hub/refresh_hub_cards.py
-    rm -rf /mnt/nvme/gguf_work/eval_cache/inkling_*
-    log "[GPUs 0,1] Inkling-2-Mini OpenEvals PUBLISHED!"
-  fi
+sleep 8
+log "[GPUs 6,7] Launching Qwen3.8 tenet hendrycks_math500 (port 8084, -np 16)"
+run_isolated_subtask "6,7" "8084" "${QWEN38_TENET}" "${TENET_RAW}/chat_0shot_math" "hendrycks_math500" "0" "2048" "" \
+  "Please reason step by step without using \$ delimiters for intermediate steps, and put only your final answer within \\boxed{}." "16" &
+PID_S4=$!
 
-  # Assist Qwen3.8-125B by pre-computing unclaimed 0-shot chat subtasks into atomic staging dirs
-  for PAIR in "tenet:${QWEN38_TENET}" "base:${QWEN38_BASE}" "naive:${QWEN38_NAIVE}"; do
-    ARM="${PAIR%%:*}"
-    GGUF="${PAIR#*:}"
-    QRAW="results/external_evals/Tenet-125B-A6B-Qwen3.8-Unslop-v3/raw/${ARM}"
-    [ -s "${QRAW}/arm_summary.json" ] && continue
-
-    if [ ! -e "${QRAW}/chat_0shot" ]; then
-      log "[GPUs 0,1 helper] Pre-computing Qwen3.8 ${ARM}/chat_0shot (ifeval)"
-      STAGE_DIR="${QRAW}/.stage_chat_0shot"
-      rm -rf "${STAGE_DIR}"
-      if run_isolated_subtask "0,1" "8080" "${GGUF}" "${STAGE_DIR}" "ifeval" "0" "1280" "" "" "12"; then
-        uv run --no-sync python - "${STAGE_DIR}" "${QRAW}/chat_0shot" <<'PY'
-import os, shutil, sys
-src, dst = sys.argv[1], sys.argv[2]
-if not os.path.exists(dst):
-    os.rename(src, dst)
-    print(f"[helper-promoted] {dst}", flush=True)
-else:
-    shutil.rmtree(src, ignore_errors=True)
-PY
-      fi
-    fi
-
-    if [ ! -e "${QRAW}/chat_0shot_math" ]; then
-      log "[GPUs 0,1 helper] Pre-computing Qwen3.8 ${ARM}/chat_0shot_math (math500)"
-      STAGE_DIR="${QRAW}/.stage_chat_0shot_math"
-      rm -rf "${STAGE_DIR}"
-      if run_isolated_subtask "0,1" "8080" "${GGUF}" "${STAGE_DIR}" "hendrycks_math500" "0" "2048" "" \
-        "Please reason step by step without using \$ delimiters for intermediate steps, and put only your final answer within \\boxed{}." "12"; then
-        uv run --no-sync python - "${STAGE_DIR}" "${QRAW}/chat_0shot_math" <<'PY'
-import os, shutil, sys
-src, dst = sys.argv[1], sys.argv[2]
-if not os.path.exists(dst):
-    os.rename(src, dst)
-    print(f"[helper-promoted] {dst}", flush=True)
-else:
-    shutil.rmtree(src, ignore_errors=True)
-PY
-      fi
-    fi
-  done
-}
-
-run_qwen38_arm() {
-  local gpus="$1"
-  local port="$2"
-  local arm="$3"
-  log "[GPUs ${gpus}] Starting Qwen3.8-125B arm=${arm} on port ${port}"
-  CUDA_VISIBLE_DEVICES="${gpus}" uv run --no-sync python scripts/eval/run_vllm_open_evals.py \
-    --release-id Tenet-125B-A6B-Qwen3.8-Unslop-v3 \
-    --backend llama-server \
-    --llama-server-bin "${LLAMA_BIN}" \
-    --api-base "http://127.0.0.1:${port}" \
-    --arms "${arm}" \
-    --llama-parallel 12 \
-    --num-concurrent 12 \
-    --max-model-len 16384 \
-    --max-gen-toks 6144 \
-    --base-model "${QWEN38_BASE}" \
-    --naive-model "${QWEN38_NAIVE}" \
-    --tenet-repo "${QWEN38_TENET}" \
-    --think-end-token "</think>" \
-    --mmlu-pro-limit 72 \
-    --split-chat-0shot \
-    --sanity-gate \
-    --resume \
-    --max-retries 2
-  log "[GPUs ${gpus}] Completed Qwen3.8-125B arm=${arm}"
-}
-
-# Staggered launch across all 8 H200 GPUs (Law 1)
-worker_gpus_01 &
-PID_W01=$!
-
-sleep 10
-run_qwen38_arm "2,3" "8082" "base" &
-PID_W23=$!
-
-sleep 10
-run_qwen38_arm "4,5" "8083" "naive" &
-PID_W45=$!
-
-sleep 10
-run_qwen38_arm "6,7" "8084" "tenet" &
-PID_W67=$!
-
-# Monotonic progress heartbeat while workers run
+# Also ensure base & naive completed (instant no-op since both arm_summary.json already exist)
+# and upload the patched Q4_K_M-00001 shard header back to HF Hub in the background (0% GPU)
 (
-  while kill -0 "${PID_W01}" 2>/dev/null || kill -0 "${PID_W23}" 2>/dev/null || kill -0 "${PID_W45}" 2>/dev/null || kill -0 "${PID_W67}" 2>/dev/null; do
+  uv run --no-sync python - "${QWEN38_TENET}" <<'PY' || true
+import os, struct, sys
+from pathlib import Path
+from gguf import GGUFReader
+from huggingface_hub import HfApi, hf_hub_download
+
+tok = os.environ.get("HF_TOKEN")
+repo_id = "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Abliterated-Unslop-v3-GGUF"
+api = HfApi(token=tok)
+q4_shard1 = Path(sys.argv[1])
+api.upload_file(
+    path_or_fileobj=str(q4_shard1),
+    path_in_repo=q4_shard1.name,
+    repo_id=repo_id,
+    commit_message="fix(gguf): repair qwen4exp.attention.compress_ratios header on shard 00001",
+    token=tok,
+)
+print(f"[hf-upload] Repaired {q4_shard1.name} uploaded to {repo_id}", flush=True)
+
+# Also repair the remaining shard-00001 headers (Q6_K is 500 MB, etc.)
+expected = ([0, 0, 0, 4] * 12) + [0]
+info = api.model_info(repo_id)
+for sib in info.siblings:
+    fn = sib.rfilename
+    if not fn.endswith(".gguf") or "-00001-of-" not in fn or fn == q4_shard1.name:
+        continue
+    local_p = Path(hf_hub_download(repo_id=repo_id, filename=fn, local_dir="/mnt/nvme/gguf_work/tmp/hdr_fix", token=tok))
+    r = GGUFReader(str(local_p), "r")
+    field = r.fields.get("qwen4exp.attention.compress_ratios")
+    if field is not None:
+        vals = [field.parts[idx].tolist()[0] for idx in field.data]
+        if len(vals) == 49 and vals != expected:
+            pos_hdr = local_p.open("rb").read(16 * 1024 * 1024).find(bytes(field.parts[0]) + bytes(field.parts[1]))
+            arr_off = pos_hdr + sum(len(bytes(field.parts[i])) for i in range(field.data[0]))
+            with open(local_p, "r+b") as fh:
+                fh.seek(arr_off)
+                fh.write(struct.pack("<49I", *expected))
+            api.upload_file(
+                path_or_fileobj=str(local_p),
+                path_in_repo=fn,
+                repo_id=repo_id,
+                commit_message=f"fix(gguf): repair qwen4exp.attention.compress_ratios header on {fn}",
+                token=tok,
+            )
+            print(f"[hf-upload] Repaired {fn} uploaded to {repo_id}", flush=True)
+    local_p.unlink(missing_ok=True)
+PY
+) &
+PID_HDR=$!
+
+(
+  while kill -0 "${PID_S1}" 2>/dev/null || kill -0 "${PID_S2}" 2>/dev/null || kill -0 "${PID_S3}" 2>/dev/null || kill -0 "${PID_S4}" 2>/dev/null; do
     sleep 120
-    log "heartbeat: active workers running across 8x H200"
+    log "heartbeat: Qwen3.8-125B tenet 4-way sharded subtasks running across 8x H200"
   done
 ) &
 PID_HB=$!
 
 RC=0
-wait "${PID_W01}" || RC=$?
-wait "${PID_W23}" || RC=$?
-wait "${PID_W45}" || RC=$?
-wait "${PID_W67}" || RC=$?
+wait "${PID_S1}" || RC=$?
+wait "${PID_S2}" || RC=$?
+wait "${PID_S3}" || RC=$?
+wait "${PID_S4}" || RC=$?
+wait "${PID_HDR}" || true
 kill "${PID_HB}" 2>/dev/null || true
 
 if [ "${RC}" -ne 0 ]; then
-  log "ERROR: one or more wave2 workers failed with rc=${RC}"
+  log "ERROR: one or more Qwen3.8 tenet subtasks failed with rc=${RC}"
   exit "${RC}"
 fi
 
 log "Assembling final 3-way Qwen3.8-125B OpenEvals report & publishing model-index..."
-uv run --no-sync python scripts/eval/run_vllm_open_evals.py \
+CUDA_VISIBLE_DEVICES="0,1" uv run --no-sync python scripts/eval/run_vllm_open_evals.py \
   --release-id Tenet-125B-A6B-Qwen3.8-Unslop-v3 \
   --backend llama-server \
   --llama-server-bin "${LLAMA_BIN}" \
+  --api-base "http://127.0.0.1:8081" \
   --arms "base,naive,tenet" \
+  --llama-parallel 12 \
+  --num-concurrent 12 \
+  --max-model-len 16384 \
+  --max-gen-toks 6144 \
   --base-model "${QWEN38_BASE}" \
   --naive-model "${QWEN38_NAIVE}" \
   --tenet-repo "${QWEN38_TENET}" \
