@@ -5,21 +5,24 @@ from __future__ import annotations
 import copy
 import dataclasses
 import hashlib
+import importlib
 import json
 import time
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import torch
 import torch.nn.functional as F
 
+if TYPE_CHECKING:
+    from sml.surgery.llm_pareto import (
+        run_llm_h9_biprojected_surgery_benchmark,
+        run_llm_surgery_and_pareto_suite,
+    )
+
 from sml.config import ModelConfig, load_model_config
 from sml.model.transformer import Transformer
 from sml.surgery.cka import collect_layer_activations, compute_layerwise_cka_drift
-from sml.surgery.llm_pareto import (
-    run_llm_h9_biprojected_surgery_benchmark,
-    run_llm_surgery_and_pareto_suite,
-)
 from sml.surgery.probes import (
     COT_REASONING_ANCHOR_PAIRS,
     REASONING_ANCHOR_PAIRS,
@@ -59,6 +62,19 @@ __all__ = [
     "run_llm_surgery_and_pareto_suite",
     "run_surgery_and_pareto_suite",
 ]
+
+_LAZY_LLM_PARETO_NAMES = (
+    "run_llm_h9_biprojected_surgery_benchmark",
+    "run_llm_surgery_and_pareto_suite",
+)
+
+
+def __getattr__(name: str) -> Any:
+    """PEP 562 lazy access for `sml.surgery.llm_pareto` symbols (avoids eager envs import)."""
+    if name in _LAZY_LLM_PARETO_NAMES:
+        module = importlib.import_module("sml.surgery.llm_pareto")
+        return getattr(module, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _logits_kl_divergence(ref_logits: torch.Tensor, cand_logits: torch.Tensor) -> float:

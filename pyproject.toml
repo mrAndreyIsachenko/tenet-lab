@@ -16,10 +16,11 @@ dependencies = [
     "numpy>=2.0.0,<3.0.0",
     "pyyaml>=6.0.2,<7.0.0",
     "torch>=2.5.0,<3.0.0",
+    "safetensors>=0.4.5,<1.0.0",
+    "transformers>=4.46.0,<6.0.0",
+    "accelerate>=1.0.0",
     "tokenizers>=0.20.0,<1.0.0",
-    "huggingface-hub>=0.26.0,<2.0.0",
-    "duckdb>=1.1.0",
-    "sqlglot>=25.0.0",
+    "huggingface-hub>=0.26.0,<3.0.0",
     "gguf>=0.14.0",
 ]
 
@@ -30,7 +31,14 @@ data = [
     "xxhash>=3.5.0,<4.0.0",
 ]
 parity = [
-    "transformers>=4.46.0,<5.0.0",
+    "transformers>=4.46.0,<6.0.0",
+]
+envs = [
+    "duckdb>=1.1.0",
+    "sqlglot>=25.0.0",
+]
+bnb = [
+    "bitsandbytes>=0.45.0; sys_platform == 'linux'",
 ]
 telemetry = [
     "nvidia-ml-py>=12.560.30",
@@ -58,10 +66,15 @@ sml = "sml.cli:main"
 dev = [
     "pytest>=8.3.0,<9.0.0",
     "ruff>=0.8.0,<1.0.0",
+    "duckdb>=1.1.0",
+    "sqlglot>=25.0.0",
 ]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/sml"]
+
+[tool.hatch.build.targets.sdist]
+only-include = ["src/sml", "README.md", "LICENSE", "pyproject.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -71,6 +84,7 @@ addopts = "-q --strict-markers"
 line-length = 100
 target-version = "py312"
 src = ["src", "tests"]
+extend-exclude = ["results"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM"]

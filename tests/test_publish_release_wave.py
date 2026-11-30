@@ -314,6 +314,7 @@ def test_publish_wave_aborts_with_zero_visibility_calls() -> None:
             run_post_hooks=False,
             download_readme_fn=_readme_fn(READMES),
         )
+    assert api.update_repo_settings.call_count == 0
     assert api.update_repo_visibility.call_count == 0
 
 
@@ -326,12 +327,15 @@ def test_publish_wave_flips_base_and_gguf_public() -> None:
         download_readme_fn=_readme_fn(READMES),
     )
     assert result["ready"] is True
-    flipped = [call.kwargs["repo_id"] for call in api.update_repo_visibility.call_args_list]
+    flip_calls = (
+        api.update_repo_settings.call_args_list or api.update_repo_visibility.call_args_list
+    )
+    flipped = [call.kwargs["repo_id"] for call in flip_calls]
     assert set(flipped) == {
         "mr-andrey-isachenko/Tenet-Qwen3-8B-Abliterated-Unslop-v2-GGUF",
         "mr-andrey-isachenko/Tenet-8B-Qwen3-Unslop-v2",
     }
-    for call in api.update_repo_visibility.call_args_list:
+    for call in flip_calls:
         assert call.kwargs["repo_type"] == "model"
         assert call.kwargs["private"] is False
 
@@ -346,6 +350,7 @@ def test_publish_wave_dry_run_validates_without_flip() -> None:
         download_readme_fn=_readme_fn(READMES),
     )
     assert result["dry_run"] is True
+    assert api.update_repo_settings.call_count == 0
     assert api.update_repo_visibility.call_count == 0
 
 

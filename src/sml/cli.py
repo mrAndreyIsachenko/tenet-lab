@@ -493,12 +493,16 @@ def _cmd_train(args: argparse.Namespace) -> int:
 def _cmd_verify_env(args: argparse.Namespace) -> int:
     """Execute H5 environment verification: compare oracle, lazy-guess, and unsafe-SQL policies."""
     from sml.config import load_experiment_spec
-    from sml.envs import (
-        load_environment,
-        run_lazy_guess_episode,
-        run_oracle_episode,
-        run_unsafe_sql_episode,
-    )
+
+    try:
+        from sml.envs import (
+            load_environment,
+            run_lazy_guess_episode,
+            run_oracle_episode,
+            run_unsafe_sql_episode,
+        )
+    except ImportError as exc:
+        raise ImportError("Install tenet-lab[envs] for DuckDB RLVR environments") from exc
     from sml.tracking.manifest import RunRecorder
 
     spec = load_experiment_spec(args.experiment)
