@@ -58,6 +58,7 @@ eval = [
 [project.urls]
 Homepage = "https://github.com/mrAndreyIsachenko/tenet-lab"
 Repository = "https://github.com/mrAndreyIsachenko/tenet-lab"
+PyPI = "https://pypi.org/project/tenet-lab/"
 
 [project.scripts]
 sml = "sml.cli:main"
