@@ -746,7 +746,7 @@ Nebius benchmark passport pipeline.
 
 
 def _gguf_callout_section(model_id: str, hf_namespace: str) -> str:
-    """Render the official GGUF companion-repo callout (v2 models only)."""
+    """Render the official GGUF (and optional MLX) companion-repo callout."""
     gguf_repo = TENET_V2_GGUF_REPOS.get(model_id)
     if gguf_repo is None:
         return ""
@@ -757,12 +757,23 @@ def _gguf_callout_section(model_id: str, hf_namespace: str) -> str:
     )
     gguf_repo_id = f"{hf_namespace}/{gguf_repo}"
     gguf_url = _hf_url(gguf_repo_id)
+    mlx_repo = TENET_MLX_REPOS.get(model_id)
+    mlx_block = ""
+    if mlx_repo:
+        mlx_repo_id = f"{hf_namespace}/{mlx_repo}"
+        mlx_url = _hf_url(mlx_repo_id)
+        mlx_block = (
+            f">\n> 🍎 **Official Apple Silicon MLX-4bit weights:** "
+            f"[{mlx_repo}]({mlx_url}) — Strata-MLX mixed-precision "
+            f"(frozen routers & vision tower, 6-bit CKA surgical layers) "
+            f"for Mac unified memory & LM Studio.\n"
+        )
     return f"""> **Official GGUF quants available:** this model's llama.cpp /
 > Ollama / LM Studio weights live in the companion repository
 > [{gguf_repo}]({gguf_url}) — full quant ladder
 > ({quant_ladder}) including the CKA-protected surgical
 > subspace recipe.
->
+{mlx_block}>
 > ⚠️ **Note on third-party automated quants:** generic uniform quantizers
 > compress MoE router gates uniformly and degrade Lancet subspace
 > orthogonality. Always prefer the official CKA-protected GGUF above.
@@ -1716,7 +1727,7 @@ def generate_tenet_gguf_model_card(
         # ``quant_files`` that are not part of the standard ladder. The
         # multimodal projector is not a language quant and is rendered as its
         # own dedicated row below.
-        ordered_quants = [q for q in EXTENDED_GGUF_QUANTS if q in quant_files]
+        ordered_quants = [q for q in ("Q2_K", *EXTENDED_GGUF_QUANTS) if q in quant_files]
         ordered_quants += [q for q in quant_files if q not in ordered_quants and q != "MMPROJ"]
     else:
         ordered_quants = list(GGUF_LADDER_QUANTS)
@@ -1880,6 +1891,16 @@ ladder below retains these within measurement noise:
     model_index_block = render_model_index_yaml(resolved_repo, metrics) if metrics else ""
     model_index_frontmatter = f"{model_index_block}\n" if model_index_block else ""
 
+    mlx_companion = TENET_MLX_REPOS.get(parent_model_id)
+    mlx_note = ""
+    if mlx_companion:
+        mlx_companion_url = _hf_url(f"{hf_namespace}/{mlx_companion}")
+        mlx_note = f"""
+> 🍎 **Running on Apple Silicon (Mac)?** Official Strata-MLX 4-bit weights
+> (frozen MoE routers & vision tower, 6-bit CKA surgical layers) live in
+> [{mlx_companion}]({mlx_companion_url}).
+"""
+
     inkling_note = ""
     if "Inkling2" in parent_model_id or "Inkling-2-Mini" in resolved_repo:
         inkling_note = """
@@ -1950,7 +1971,7 @@ llama-cli -hf {gguf_repo_id}:Q4_K_M -ngl 99 -c 16384 -cnv
 {multimodal_quickstart}
 LM Studio: search for **{resolved_repo}** and pick the quantization that
 fits your VRAM budget.
-{inkling_note}
+{mlx_note}{inkling_note}
 ## Quant ladder
 
 | File | Quant | Notes |
@@ -2020,6 +2041,8 @@ def generate_tenet_mlx_model_card(
         "tenet",
         "lancet",
         "strata-mlx",
+        "conversational",
+        "text-generation",
     ]
     if moe_flag:
         tags.append("moe")
@@ -2028,6 +2051,16 @@ def generate_tenet_mlx_model_card(
     if vlm_flag:
         tags.extend(["vision", "image-text-to-text"])
     tags_block = "\n".join(f"- {tag}" for tag in tags)
+
+    gguf_companion = TENET_V2_GGUF_REPOS.get(parent_model_id)
+    gguf_companion_note = ""
+    if gguf_companion:
+        gguf_companion_url = _hf_url(f"{hf_namespace}/{gguf_companion}")
+        gguf_companion_note = (
+            f"\n> **Running on CUDA / Linux / Windows (`llama.cpp` / Ollama)?** "
+            f"Official CKA-protected GGUF quant ladder lives in "
+            f"[{gguf_companion}]({gguf_companion_url}).\n"
+        )
 
     model_index_block = render_model_index_yaml(resolved_repo, metrics) if metrics else ""
     model_index_frontmatter = f"{model_index_block}\n" if model_index_block else ""
@@ -2148,7 +2181,7 @@ surgical de-refusal / de-slop fine-tune of
 `mlx_lm.convert` pass.
 
 Runs natively on Apple Silicon via `mlx`, `mlx-lm` and `mlx-vlm`.
-
+{gguf_companion_note}
 {support_callout}{open_evals_section}## Quickstart
 
 {quickstart_block}

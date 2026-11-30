@@ -180,3 +180,42 @@ def test_process_model_mmproj_only_uploads_projector_and_readme(tmp_path, monkey
     frontmatter = _frontmatter(readme)
     assert frontmatter["pipeline_tag"] == "image-text-to-text"
     assert "mmproj-model-f16.gguf" in readme
+
+
+def test_mlx_crosslinks_and_sharded_gguf_table_ordering() -> None:
+    from sml.hub.model_card import _gguf_callout_section, generate_tenet_gguf_model_card
+
+    parent_callout = _gguf_callout_section("Tenet-35B-A3B-Qwen3.6-Unslop-v3", "mr-andrey-isachenko")
+    assert "Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-MLX-4bit" in parent_callout
+
+    gguf_card = generate_tenet_gguf_model_card(
+        "Tenet-35B-A3B-Qwen3.6-Unslop-v3",
+        "Qwen/Qwen3.6-35B-A3B",
+        quant_files={
+            "Q4_K_M": {
+                "path": "Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-Q4_K_M-00001-of-00002.gguf",
+                "shards": [
+                    "Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-Q4_K_M-00001-of-00002.gguf",
+                    "Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-Q4_K_M-00002-of-00002.gguf",
+                ],
+                "shard_count": 2,
+                "size_bytes": 62_000_000_000,
+            },
+            "Q2_K": {
+                "path": "Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-Q2_K.gguf",
+                "size": "14.50 GB",
+            },
+        },
+    )
+    assert "Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-MLX-4bit" in gguf_card
+    assert "Q4_K_M-00001-of-00002.gguf" in gguf_card
+    assert "(2 shards, 62.00 GB total)" in gguf_card
+    assert gguf_card.index("| Q2_K |") < gguf_card.index("| Q4_K_M |")
+
+    mlx_card = generate_tenet_mlx_model_card(
+        "Tenet-35B-A3B-Qwen3.6-Unslop-v3",
+        "Qwen/Qwen3.6-35B-A3B",
+    )
+    mlx_fm = _frontmatter(mlx_card)
+    assert "text-generation" in mlx_fm["tags"]
+    assert "Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-GGUF" in mlx_card
