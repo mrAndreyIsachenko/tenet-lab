@@ -47,6 +47,37 @@
 
 ---
 
+## Standalone `tenet` CLI (`pip install tenet-lab`)
+
+Run training-free **Lancet** bi-projected subspace surgery (`< 5 min`, zero RL infrastructure, `< 2 MB` streaming shard buffer in Stage 2) on any local or Hugging Face Dense, Sparse MoE, Looped MoE, or Multimodal VLM checkpoint:
+
+```bash
+pip install tenet-lab
+
+# 1-command default surgery (Tri-Anchor CoT/Math/SQL preservation + refusal & anti-slop removal)
+tenet Qwen/Qwen3.6-35B-A3B
+
+# Built-in presets: default | refusal-only | unslop-only | terse-think
+tenet Qwen/Qwen3-8B --preset terse-think --output-dir ./Qwen3-8B-Tenet
+
+# Consumer GPU 4-bit calibration pass (Linux CUDA: pip install "tenet-lab[bnb]")
+tenet Qwen/Qwen3.6-35B-A3B --load-in-4bit
+
+# Stage private Hub release (flip public after running ./quantize_tenet.sh)
+tenet Qwen/Qwen3-8B --push-to-hub your-handle/Qwen3-8B-Tenet
+```
+
+Every `tenet` output bundle automatically emits:
+- Edited `safetensors` shards (with MoE routers frozen `0.0` drift and speculative `MTP` drafter heads co-projected in-place when present);
+- `lancet_recipe.json` + `lancet_basis.safetensors` (`ADR-006` deterministic provenance);
+- `cka_quant_recipe.json` + rank-dynamic `./quantize_tenet.sh` (`FP16` MoE router gates + `CKA-Q8_0`/`Q6_K` surgical layer protection for `llama-quantize`);
+- `strata.toml` (`VRAM-hot` / `NVMe-cold` expert tiering passport for MoE checkpoints);
+- Ready-to-publish Hugging Face `README.md` model card with `tags: ["tenet", ...]`.
+
+> **Acknowledgment:** We respectfully credit **Philipp Emanuel Weidmann ([`p-e-w`](https://github.com/p-e-w))** and **[`Heretic`](https://github.com/p-e-w/heretic)** for pioneering accessible, 1-command training-free LLM steering and preset-driven community workflows. `tenet` builds on that spirit of open local-LLM empowerment while extending subspace surgery to thinking `<think>` models, frozen-router sparse/looped MoEs, coupled `MTP` drafters, multimodal VLMs, and quantization-safe `CKA-GGUF` / `FP8` / `NVFP4` deployment.
+
+---
+
 ## Overview
 
 **Tenet Lab** (originated as **Small Model Lab**, CLI/package `sml`) is an end-to-end language model systems and applied research project structured into eight tightly coupled sprints:

@@ -61,6 +61,7 @@ Repository = "https://github.com/mrAndreyIsachenko/tenet-lab"
 
 [project.scripts]
 sml = "sml.cli:main"
+tenet = "sml.tenet_cli:main"
 
 [dependency-groups]
 dev = [
