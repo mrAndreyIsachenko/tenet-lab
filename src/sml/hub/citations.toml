@@ -8,4 +8,5 @@ software_title = "Tenet Lab: Bi-Projected Subspace Surgery (Lancet & Strata), Su
 zenodo_title = "Tenet Lab: Structure-Preserving Subspace Surgery (Lancet & Strata), Subspace-Safe RL, and Low-Bit Quantization Survival Across 3B-125B Language Models"
 paper_title = "Lancet & Strata: Anchor-Orthogonal Subspace Surgery, Coupled Speculative Drafter Sync, and CKA-Guided Low-Bit Quantization Survival Across 3B-125B Language Models"
 arxiv_id = ""
-zenodo_doi = ""
+zenodo_doi = "10.5281/zenodo.24705522"
+concept_doi = "10.5281/zenodo.24705521"

@@ -1,6 +1,6 @@
 # Tenet Niche Capture: Scientific Priority Sync, `Heretic` Merger Funnel & Zero-Edit Day-0 Engine
 
-- **Status:** `ready`
+- **Status:** `done`
 - **Source:** `c556eb3c-5c0c-43a6-ad7a-9533300cd726`
 - **Scope:** Canonical `arXiv` / Zenodo `DOI` synchronization across all `35+` Hugging Face Base, `-GGUF`, `-MLX-4bit`, Dataset, and Profile repositories (`$0` GPU); first-party Hub -> `pip install tenet-lab` (`tenet <model>`) community-merger conversion funnel + `1600x900` `Heretic`-succession launch kit; and zero-code-edit Day-0 upstream release radar & dynamic wave onboarding (`configs/day0/<model_id>.json` `(new)`).
 - **Companion Specs:** `docs/specs/tenet-cli-heretic-succession.md` (`Status: done`), `docs/specs/tenet-lab-ecosystem-and-ip-shield.md` (`Status: ready`), `docs/specs/content-and-distribution-engine.md` (`Status: ready`).
