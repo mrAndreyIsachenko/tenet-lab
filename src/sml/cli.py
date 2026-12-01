@@ -2316,6 +2316,34 @@ def _cmd_verify_h22(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_verify_h23(args: argparse.Namespace) -> int:
+    """H23: atom-resolved soft-column Lancet surgery acceptance gate."""
+    from sml.surgery.pareto import run_h23_atom_column_lancet_benchmark
+
+    spec = load_experiment_spec(args.experiment)
+    output_dir = Path(args.output_dir)
+    run_id = args.run_id or spec.experiment_id
+
+    summary = run_h23_atom_column_lancet_benchmark(
+        seed=spec.seed,
+        quant_snap=bool(getattr(args, "quant_snap", True)),
+    )
+
+    summary_path = output_dir / run_id / "h23_summary.json"
+    summary_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "experiment_id": spec.experiment_id,
+        "hypothesis_id": spec.hypothesis_id,
+        "seed": spec.seed,
+        **summary,
+        "run_path": str(summary_path.parent),
+    }
+    summary_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+    print(json.dumps(payload, indent=2))
+    return 0 if summary.get("h23_acceptance_passed") else 1
+
+
 def _cmd_run(args: argparse.Namespace) -> int:
     """Run an experiment YAML config by dispatching on its hypothesis_id."""
     spec = load_experiment_spec(args.config)
@@ -2388,6 +2416,15 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 output_dir=args.output_dir,
                 run_id=args.run_id,
                 beta=1.0,
+            )
+        )
+    if hypothesis_id == "H23":
+        return _cmd_verify_h23(
+            SimpleNamespace(
+                experiment=args.config,
+                output_dir=args.output_dir,
+                run_id=args.run_id,
+                quant_snap=bool(getattr(args, "quant_snap", True)),
             )
         )
     raise ValueError(f"Unsupported hypothesis_id for sml run: {spec.hypothesis_id}")
@@ -3495,6 +3532,33 @@ def build_parser() -> argparse.ArgumentParser:
         help="Also run the block16 crest-factor quant snapshot.",
     )
     verify_h22_p.set_defaults(func=_cmd_verify_h22)
+
+    # Verify H23 subcommand (atom-resolved soft-column Lancet surgery)
+    verify_h23_p = sub.add_parser(
+        "verify-h23",
+        help=(
+            "H23: atom-resolved soft-column Lancet surgery — column-norm preservation, "
+            "ally-column freeze, and anchor-KL reduction vs row-uniform surgery."
+        ),
+    )
+    verify_h23_p.add_argument(
+        "--experiment",
+        default="experiments/h23_atom_column_lancet.yaml",
+        help="Path to the H23 experiment YAML.",
+    )
+    verify_h23_p.add_argument(
+        "--output-dir",
+        default="results/h23_atom_column_lancet",
+        help="Directory for the H23 output bundle.",
+    )
+    verify_h23_p.add_argument("--run-id", default=None, help="Optional explicit run_id override.")
+    verify_h23_p.add_argument(
+        "--quant-snap",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Also run the block16 crest-factor quant snapshot.",
+    )
+    verify_h23_p.set_defaults(func=_cmd_verify_h23)
 
     # External benchmark evaluation subcommand
     eval_external_p = sub.add_parser(

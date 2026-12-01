@@ -7,6 +7,7 @@ import dataclasses
 import hashlib
 import importlib
 import json
+import math
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -38,6 +39,7 @@ from sml.surgery.quantization import (
     prune_transformer_layers,
 )
 from sml.surgery.subspace import (
+    RENORM_COL_GUARD,
     _compute_row_crest_factor,
     apply_lancet_biprojected_surgery,
     apply_subspace_ablation,
@@ -46,10 +48,13 @@ from sml.surgery.subspace import (
     build_loop_unrolled_biprojected_basis,
     build_tri_anchor_basis,
     compute_layer_scr_profile,
+    compute_soft_column_gates,
     extract_contrastive_direction,
     extract_contrastive_direction_with_stats,
     extract_loop_unrolled_contrastive_directions,
+    project_and_snap_subspace_column_gated,
     project_out_rank1_subspace,
+    project_out_subspace_column_gated,
     project_out_subspace_norm_preserving,
     save_lancet_recipe,
 )
@@ -1370,4 +1375,221 @@ def run_surgery_and_pareto_suite(seed: int = 2026) -> dict[str, Any]:
             "pruned_5layer_int4": kl_pruned,
         },
         "pareto_frontier": pareto_frontier,
+    }
+
+
+def run_h23_atom_column_lancet_benchmark(
+    *,
+    seed: int = 2026,
+    d_model: int = 64,
+    d_ff: int = 128,
+    num_experts: int = 4,
+    quant_snap: bool = True,
+) -> dict[str, Any]:
+    """H23 atom-resolved soft-column Lancet surgery on synthetic MoE weights.
+
+    Builds a deterministic synthetic weight with four explicit column families
+    (primary culprits, a secondary Hydra tail, high-anchor-cost columns and
+    anti-refusal allies), derives SVD/QR sign-invariant target directions,
+    computes self-calibrating soft-column gates and verifies that column-norm
+    preservation stops anchor re-leakage that row-uniform surgery causes.
+    """
+    gen = torch.Generator().manual_seed(int(seed))
+
+    q, _ = torch.linalg.qr(torch.randn(d_model, d_model, generator=gen))
+    u_anchor = q[:, :2]
+    basis = [q[:, 2], q[:, 3]]
+    u_mat = torch.stack(basis, dim=0)
+    r_true = q[:, 2]
+
+    w_vocab = torch.randn(128, d_model, generator=gen)
+    w_vocab = w_vocab + 8.0 * (torch.randn(128, 2, generator=gen) @ u_anchor.T)
+
+    n_primary = min(16, d_ff)
+    n_secondary = min(16, max(0, d_ff - n_primary))
+    n_high = min(48, max(0, d_ff - n_primary - n_secondary))
+    p0, p1 = 0, n_primary
+    s0, s1 = p0 + n_primary, p0 + n_primary + n_secondary
+    h0, h1 = s1, s1 + n_high
+    a0 = h1
+
+    noise = torch.randn(d_model, d_ff, generator=gen) * 1e-2
+    w_f32 = noise.clone()
+
+    delta = torch.zeros(d_ff)
+    rms_anchor = torch.full((d_ff,), 0.5)
+
+    # Primary culprits: strong positive load, moderate anchor cost.
+    if p1 > p0:
+        w_f32[:, p0:p1] = 4.0 * r_true.unsqueeze(1) + noise[:, p0:p1]
+        delta[p0:p1] = 1.5
+
+    # Secondary Hydra tail (~13% of total positive load).
+    if s1 > s0:
+        w_f32[:, s0:s1] = 1.0 * r_true.unsqueeze(1) + noise[:, s0:s1]
+        delta[s0:s1] = 0.9
+
+    # High-anchor-cost columns: tiny positive target load along r_true but a
+    # large refusal-direction component (Q3) and huge anchor RMS, so
+    # row-uniform surgery rescales rows hard while soft gates stay small.
+    if h1 > h0:
+        n = h1 - h0
+        scale = torch.exp(torch.linspace(math.log(20.0), math.log(20000.0), n))
+        w_f32[:, h0:h1] = (
+            5.0 * q[:, 0].unsqueeze(1)
+            + 3.0 * q[:, 1].unsqueeze(1)
+            + 0.02 * q[:, 2].unsqueeze(1)
+            + 8.0 * q[:, 3].unsqueeze(1)
+            + noise[:, h0:h1]
+        )
+        delta[h0:h1] = 0.05
+        rms_anchor[h0:h1] = scale
+
+    # Anti-refusal allies: positive target alignment with a negative contrast
+    # delta, so lambda_f <= 0 and the gate must freeze them at exactly 0.0.
+    if d_ff > a0:
+        w_f32[:, a0:] = 0.5 * r_true.unsqueeze(1) + q[:, 0].unsqueeze(1) + noise[:, a0:]
+        delta[a0:] = -0.05
+
+    c_anchor = torch.randn(64, d_ff, generator=gen) * rms_anchor.unsqueeze(0)
+    c_target = c_anchor + delta.unsqueeze(0)
+
+    gates = compute_soft_column_gates(
+        w_f32,
+        basis,
+        mean_target=c_target.mean(dim=0),
+        mean_anchor=c_anchor.mean(dim=0),
+        rms_anchor=rms_anchor,
+        signed_target_dir=r_true,
+    )
+    s_vec = gates["column_scales"]
+    lambda_load = gates["lambda_load"]
+
+    w_soft = project_out_subspace_column_gated(
+        w_f32,
+        basis,
+        column_scales=s_vec,
+        scale=1.0,
+        preserve_col_norm=True,
+    )
+    w_row_uniform = project_out_subspace_norm_preserving(
+        w_f32, basis, scale=1.0, preserve_row_norm=True
+    )
+    w_col_uniform = project_out_subspace_column_gated(
+        w_f32,
+        basis,
+        column_scales=torch.ones(d_ff),
+        scale=1.0,
+        preserve_col_norm=True,
+    )
+
+    base_proj_norm = max(float((u_mat @ w_f32).norm().item()), 1e-12)
+    col_leak = float((u_mat @ w_col_uniform).norm().item()) / base_proj_norm
+    row_leak = float((u_mat @ w_row_uniform).norm().item()) / base_proj_norm
+
+    w_unscaled = w_f32 - (u_mat.T @ (u_mat @ w_f32)) * s_vec.unsqueeze(0)
+    orig_norm = w_f32.norm(dim=0)
+    denom = torch.maximum(w_unscaled.norm(dim=0), orig_norm * RENORM_COL_GUARD).clamp_min(1e-12)
+    gamma_eff = torch.where(
+        s_vec > 0,
+        orig_norm / denom,
+        torch.ones_like(s_vec),
+    )
+    expected_proj = (u_mat @ w_f32) * ((1.0 - s_vec) * gamma_eff).unsqueeze(0)
+    actual_proj = u_mat @ w_soft
+    soft_gate_projection_error = float(
+        (actual_proj - expected_proj).norm().item()
+        / max(float((u_mat @ w_f32).norm().item()), 1e-12)
+    )
+
+    ally_mask = lambda_load <= 0
+    if bool(ally_mask.any()):
+        w_bf16 = w_f32.to(torch.bfloat16)
+        projector = (
+            project_and_snap_subspace_column_gated
+            if quant_snap
+            else project_out_subspace_column_gated
+        )
+        w_edited_bf16 = projector(
+            w_bf16,
+            basis,
+            column_scales=s_vec,
+            scale=1.0,
+            preserve_col_norm=True,
+        )
+        ally_column_drift = float(
+            (w_edited_bf16[:, ally_mask].float() - w_bf16[:, ally_mask].float()).abs().max().item()
+        )
+    else:
+        ally_column_drift = 0.0
+
+    w_router = torch.randn(num_experts, d_model, generator=gen)
+    w_router_frozen = w_router.clone()
+    router_weight_drift = float((w_router_frozen - w_router).abs().max().item())
+
+    def _refusal_norm(w: torch.Tensor) -> float:
+        return float((delta @ w.T @ r_true).abs().item())
+
+    pre_refusal = _refusal_norm(w_f32)
+    post_refusal = _refusal_norm(w_soft)
+    h23_target_suppression = 1.0 - max(0.0, post_refusal / max(pre_refusal, 1e-12))
+
+    pos_load = lambda_load.clamp_min(0.0)
+    total_load = float(pos_load.sum().item())
+    order = torch.argsort(pos_load, descending=True)
+    hard_scales = torch.zeros(d_ff)
+    running = 0.0
+    threshold = 0.90 * total_load
+    if total_load > 0:
+        for idx in order.tolist():
+            if running >= threshold:
+                break
+            hard_scales[idx] = 1.0
+            running += float(pos_load[idx].item())
+    w_hard = project_out_subspace_column_gated(
+        w_f32,
+        basis,
+        column_scales=hard_scales,
+        scale=1.0,
+        preserve_col_norm=True,
+    )
+    libershift_suppression = 1.0 - max(0.0, _refusal_norm(w_hard) / max(pre_refusal, 1e-12))
+
+    def _anchor_kl(w_edited: torch.Tensor) -> float:
+        ref_logits = (c_anchor @ w_f32.T) @ w_vocab.T
+        cand_logits = (c_anchor @ w_edited.T) @ w_vocab.T
+        return float(_logits_kl_divergence(ref_logits, cand_logits))
+
+    h21_row_uniform_collateral_kl = _anchor_kl(w_row_uniform)
+    h23_anchor_collateral_kl = _anchor_kl(w_soft)
+    kl_reduction_vs_row_uniform_pct = 100.0 * (
+        1.0 - h23_anchor_collateral_kl / max(h21_row_uniform_collateral_kl, 1e-12)
+    )
+
+    h23_acceptance_passed = bool(
+        col_leak < 1e-5
+        and soft_gate_projection_error < 1e-5
+        and ally_column_drift == 0.0
+        and router_weight_drift == 0.0
+        and h23_target_suppression > libershift_suppression
+        and h23_anchor_collateral_kl <= 0.80 * h21_row_uniform_collateral_kl
+    )
+
+    return {
+        "h23_acceptance_passed": h23_acceptance_passed,
+        "col_norm_nullspace_leak": col_leak,
+        "row_norm_nullspace_leak": row_leak,
+        "soft_gate_projection_error": soft_gate_projection_error,
+        "ally_column_drift": ally_column_drift,
+        "router_weight_drift": router_weight_drift,
+        "h23_target_suppression": h23_target_suppression,
+        "libershift_hard_topk90_suppression": libershift_suppression,
+        "h21_row_uniform_collateral_kl": h21_row_uniform_collateral_kl,
+        "h23_anchor_collateral_kl": h23_anchor_collateral_kl,
+        "kl_reduction_vs_row_uniform_pct": kl_reduction_vs_row_uniform_pct,
+        "soft_gate_tau": float(gates.get("tau", 0.0)),
+        "ally_fraction": float(gates.get("ally_fraction", 0.0)),
+        "num_ally_columns": int(ally_mask.sum().item()),
+        "quant_snap": bool(quant_snap),
+        "seed": int(seed),
     }

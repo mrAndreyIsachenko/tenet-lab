@@ -31,6 +31,7 @@ def _build_main_parser() -> argparse.ArgumentParser:
     group.add_argument("--preset", default=None)
     group.add_argument("--config", default=None)
     parser.add_argument("--scale", type=float, default=None)
+    parser.add_argument("--column-gating", action=argparse.BooleanOptionalAction, default=None)
     parser.add_argument("--load-in-4bit", action="store_true")
     parser.add_argument("--trust-remote-code", action="store_true")
     parser.add_argument("--push-to-hub", default=None)
@@ -70,6 +71,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             preset=args.preset if args.config is None else None,
             config_path=args.config,
             scale=args.scale,
+            column_gating=args.column_gating,
             load_in_4bit=args.load_in_4bit,
             trust_remote_code=args.trust_remote_code,
             push_to_hub=args.push_to_hub,

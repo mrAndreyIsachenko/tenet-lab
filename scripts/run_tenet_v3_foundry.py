@@ -288,7 +288,9 @@ def _inspect_checkpoint_config(model_dir: Path) -> dict[str, Any]:
         key_to_shard = {str(k): str(v) for k, v in weight_map.items()}
     else:
         shards = sorted(
-            p for p in model_dir.glob("*.safetensors") if p.name != "lancet_basis.safetensors"
+            p
+            for p in model_dir.glob("*.safetensors")
+            if p.name not in {"lancet_basis.safetensors", "column_moments.safetensors"}
         )
         for shard in shards:
             with safe_open(shard, framework="pt", device="cpu") as f:
@@ -320,13 +322,32 @@ def _inspect_checkpoint_config(model_dir: Path) -> dict[str, Any]:
             if expert_id is not None and parsed[1].endswith(("down_proj.weight", "w2.weight")):
                 expert_ids.add(expert_id)
         num_experts = len(expert_ids) or None
+    if num_experts is None:
+        # 3D packed-expert fallback: shape[0] of experts.down_proj / w2_weight.
+        for key, shard_name in key_to_shard.items():
+            if not key.endswith(("experts.down_proj.weight", "experts.w2_weight")):
+                continue
+            shard = model_dir / shard_name
+            with safe_open(shard, framework="pt", device="cpu") as f:
+                tensor = f.get_tensor(key)
+            if tensor.dim() == 3 and int(tensor.shape[0]) > 0:
+                num_experts = int(tensor.shape[0])
+                break
 
     # ---- hidden_size (fallback: shape[0] of an o_proj / down_proj tensor) ----
     hidden_size = text_cfg.get("hidden_size")
     if not isinstance(hidden_size, int) or hidden_size <= 0:
         for key, shard_name in key_to_shard.items():
             if key.endswith(
-                ("self_attn.o_proj.weight", "attn.wo_ud.weight", "mlp.down_proj.weight")
+                (
+                    "self_attn.o_proj.weight",
+                    "attn.wo_ud.weight",
+                    "mlp.down_proj.weight",
+                    "linear_attn.out_proj.weight",
+                    "self_attn.linear_attn.out_proj.weight",
+                    "gdn.out_proj.weight",
+                    "mlp.shared_expert.down_proj.weight",
+                )
             ):
                 shard = model_dir / shard_name
                 with safe_open(shard, framework="pt", device="cpu") as f:
@@ -334,12 +355,23 @@ def _inspect_checkpoint_config(model_dir: Path) -> dict[str, Any]:
                 hidden_size = int(tensor.shape[0])
                 break
 
+    has_linear_attn = bool(
+        "linear_attention" in (text_cfg.get("layer_types") or ())
+        or any(str(k).startswith("linear_") for k in text_cfg)
+        or any(
+            token in key
+            for key in key_to_shard
+            for token in (".linear_attn.", ".gdn.", ".deltanet.")
+        )
+    )
+
     return {
         "num_hidden_layers": int(num_hidden_layers),
         "hidden_size": int(hidden_size) if isinstance(hidden_size, int) else None,
         "num_experts": num_experts,
         "architectures": raw_cfg.get("architectures") or text_cfg.get("architectures"),
         "num_loop_ticks": text_cfg.get("num_loop_ticks"),
+        "has_linear_attn": has_linear_attn,
         "key_to_shard": key_to_shard,
     }
 
@@ -360,6 +392,9 @@ def _find_projection_key(
     suffixes = (
         "self_attn.o_proj.weight",
         "attn.wo_ud.weight",
+        "linear_attn.out_proj.weight",
+        "self_attn.linear_attn.out_proj.weight",
+        "gdn.out_proj.weight",
         "mlp.shared_expert.down_proj.weight",
         "mlp.shared_experts.down_proj.weight",
         "mlp.down_proj.weight",
@@ -405,6 +440,9 @@ def _build_streaming_basis_and_profiles(
     basis_out_path: Path,
     strata_config_path: Path | None = None,
     allow_weight_svd_fallback: bool = False,
+    min_selectivity_threshold: float = 0.25,
+    collect_column_moments: bool = False,
+    moments_out_path: Path | None = None,
 ) -> tuple[dict[int, Any], dict[int, dict[str, Any]], dict[str, Any]]:
     """Calibrate the Lancet basis + expert profiles from the live model.
 
@@ -439,10 +477,13 @@ def _build_streaming_basis_and_profiles(
                 num_experts=num_experts,
                 basis_out_path=basis_out_path,
                 looped=bool(spec.get("looped")),
-                loop_ticks=int(spec.get("loop_ticks", 3)),
-                k_loop=int(spec.get("k_loop", 2)),
+                loop_ticks=int(spec.get("loop_ticks") or 3),
+                k_loop=int(spec.get("k_loop") or 2),
                 pool_mode="answer_only",
                 allow_weight_svd_fallback=False,
+                min_selectivity_threshold=float(min_selectivity_threshold),
+                collect_column_moments=bool(collect_column_moments),
+                moments_out_path=moments_out_path,
             )
             meta["selected_layers"] = sorted(layer_bases)
             return layer_bases, expert_profiles, meta
@@ -494,13 +535,13 @@ def _build_streaming_basis_and_profiles(
         if spec.get("looped"):
             # Tick anchor/target directions built from the real basis rows —
             # real hidden_size, no synthetic randn(64) fixtures.
-            ticks = int(spec.get("loop_ticks", 3))
+            ticks = int(spec.get("loop_ticks") or 3)
             anchor_rows = [U_anchor[:, c].contiguous() for c in range(U_anchor.shape[1])]
             target_rows = [U_target[r].contiguous() for r in range(U_target.shape[0])]
             anchor_by_tick = [anchor_rows for _ in range(ticks)]
             target_by_tick = [target_rows for _ in range(ticks)]
             u_anchor_loop, u_target_loop = build_loop_unrolled_biprojected_basis(
-                anchor_by_tick, target_by_tick, k_loop=int(spec.get("k_loop", 2))
+                anchor_by_tick, target_by_tick, k_loop=int(spec.get("k_loop") or 2)
             )
             basis = u_target_loop.to(torch.float32).contiguous()
             anchor_rank = int(u_anchor_loop.shape[0])
@@ -623,9 +664,21 @@ def _run_h21(
     expert_profiles: dict[int, dict[str, Any]],
     cfg_info: dict[str, Any],
     basis_path: Path,
+    prep_telemetry: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """H21 strata-tier-aware MoE Lancet surgery (pure safetensors streaming)."""
+    import inspect
+
     from sml.surgery.subspace import apply_moe_lancet_recipe_streaming
+
+    use_col_gating = bool(getattr(args, "column_gating", False))
+    gating_kwargs: dict[str, Any] = {}
+    if use_col_gating:
+        gating_kwargs = {
+            "column_gating": True,
+            "column_moments": (prep_telemetry or {}).get("column_moments"),
+            "signed_target_dirs": (prep_telemetry or {}).get("signed_target_dirs"),
+        }
 
     result = apply_moe_lancet_recipe_streaming(
         model_dir=model_dir,
@@ -638,6 +691,7 @@ def _run_h21(
         hot_vram_expert_ids=set(spec["hot_vram_expert_ids"]),
         quant_snap=True,
         max_block16_crest_factor=3.20,
+        **gating_kwargs,
     )
     result["mode"] = "streaming"
     result["materialized_dir"] = str(materialized_dir)
@@ -664,11 +718,20 @@ def _run_h21(
 
     _build_cka = getattr(_hub_rel, "build_cka_quant_recipe", None)
     if callable(_build_cka):
+        cka_extra: dict[str, Any] = {}
+        try:
+            if "has_linear_attn" in inspect.signature(_build_cka).parameters:
+                cka_extra["has_linear_attn"] = bool(
+                    cfg_info.get("has_linear_attn") or spec.get("has_linear_attn")
+                )
+        except (TypeError, ValueError):
+            pass
         try:
             cka_recipe = _build_cka(
                 sorted(layer_bases),
                 int(cfg_info.get("num_hidden_layers") or 32),
                 is_moe=bool(cfg_info.get("num_experts")),
+                **cka_extra,
             )
         except TypeError:  # pragma: no cover - alternative keyword-only signature
             cka_recipe = _build_cka(
@@ -676,6 +739,7 @@ def _run_h21(
                 num_layers=int(cfg_info.get("num_hidden_layers") or 32),
                 sensitive_layers=sorted(layer_bases),
                 is_moe=bool(cfg_info.get("num_experts")),
+                **cka_extra,
             )
         (materialized_dir / "cka_quant_recipe.json").write_text(
             json.dumps(cka_recipe, indent=2), encoding="utf-8"
@@ -785,7 +849,7 @@ def _run_h22(
     loop_controller_drift = 0.0
     frozen_keys_checked = 0
     for shard in sorted(model_dir.glob("*.safetensors")):
-        if shard.name == "lancet_basis.safetensors":
+        if shard.name in {"lancet_basis.safetensors", "column_moments.safetensors"}:
             continue
         target_shard = materialized_dir / shard.name
         if not target_shard.exists():
@@ -820,8 +884,8 @@ def _run_h22(
     looped: dict[str, Any] = {"skipped": not spec.get("looped")}
     if spec.get("looped"):
         looped = {
-            "k_loop": int(prep_telemetry.get("k_loop", spec.get("k_loop", 2))),
-            "ticks": int(prep_telemetry.get("ticks", spec.get("loop_ticks", 3))),
+            "k_loop": int(prep_telemetry.get("k_loop", spec.get("k_loop") or 2)),
+            "ticks": int(prep_telemetry.get("ticks", spec.get("loop_ticks") or 3)),
             "basis_rank": int(prep_telemetry.get("basis_rank", 0)),
             "anchor_rank": int(prep_telemetry.get("anchor_rank", 0)),
             "loop_controller_drift": loop_controller_drift,
@@ -833,11 +897,20 @@ def _run_h22(
 
     drafter: dict[str, Any] = {"skipped": not spec.get("has_drafter")}
     if spec.get("has_drafter"):
+        drafter_scale = float(args.scale)
+        if (
+            bool(getattr(args, "column_gating", False))
+            and drafter_scale == 1.0
+            and not bool(getattr(args, "_explicit_scale", False))
+        ):
+            # Column gating auto-defaulted --scale to 1.0; keep the drafter
+            # sync at the classical 0.35 unless the scale was explicit.
+            drafter_scale = 0.35
         drafter = synchronize_speculative_drafter_streaming(
             materialized_dir,
             layer_bases,
             output_dir=materialized_dir,
-            scale=float(args.scale),
+            scale=drafter_scale,
             min_kl_reduction_pct=35.0,
             num_hidden_layers=(cfg_info or {}).get("num_hidden_layers"),
         )
@@ -847,7 +920,7 @@ def _run_h22(
         and loop_controller_drift == 0.0
         and (
             not spec.get("looped")
-            or int(prep_telemetry.get("basis_rank", 0)) <= int(spec.get("k_loop", 2))
+            or int(prep_telemetry.get("basis_rank", 0)) <= int(spec.get("k_loop") or 2)
         )
         and (not spec.get("has_drafter") or _as_bool(drafter.get("passed_kl_gate")))
     )
@@ -1561,6 +1634,73 @@ def _cleanup_local_cache(
     }
 
 
+def _execute_surgery_steps(
+    model_dir: Path,
+    materialized_dir: Path,
+    release_dir: Path,
+    spec: dict[str, Any],
+    args: Any,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Run calibration + H21 (+ H22 when applicable) and return ``(h21, h22)``.
+
+    Shared by the spawned worker and the in-process (patched) fallback. New
+    optional kwargs are only forwarded when the (possibly monkeypatched)
+    callee's signature accepts them, so test stubs keep working unchanged.
+    """
+    import inspect
+
+    cfg_info = _inspect_checkpoint_config(model_dir)
+    basis_out_path = release_dir / "lancet_basis.safetensors"
+
+    build_kwargs: dict[str, Any] = {}
+    build_params = inspect.signature(_build_streaming_basis_and_profiles).parameters
+    if "min_selectivity_threshold" in build_params:
+        build_kwargs["min_selectivity_threshold"] = float(
+            getattr(args, "min_selectivity_threshold", 0.25)
+        )
+    if "collect_column_moments" in build_params:
+        build_kwargs["collect_column_moments"] = bool(getattr(args, "column_gating", False))
+    if "moments_out_path" in build_params:
+        build_kwargs["moments_out_path"] = release_dir / "column_moments.safetensors"
+    layer_bases, expert_profiles, prep_telemetry = _build_streaming_basis_and_profiles(
+        model_dir,
+        cfg_info,
+        spec,
+        basis_out_path=basis_out_path,
+        allow_weight_svd_fallback=args.allow_weight_svd_fallback,
+        **build_kwargs,
+    )
+
+    h21_kwargs: dict[str, Any] = {}
+    if "prep_telemetry" in inspect.signature(_run_h21).parameters:
+        h21_kwargs["prep_telemetry"] = prep_telemetry
+    h21 = _run_h21(
+        model_dir,
+        materialized_dir,
+        spec,
+        args,
+        layer_bases=layer_bases,
+        expert_profiles=expert_profiles,
+        cfg_info=cfg_info,
+        basis_path=basis_out_path,
+        **h21_kwargs,
+    )
+
+    h22: dict[str, Any] = {}
+    if spec["looped"] or spec["has_drafter"]:
+        _log("H22 read-only frozen-drift verification + speculative-drafter sync")
+        h22 = _run_h22(
+            model_dir,
+            materialized_dir,
+            spec,
+            args,
+            layer_bases=layer_bases,
+            prep_telemetry=prep_telemetry,
+            cfg_info=cfg_info,
+        )
+    return h21, h22
+
+
 def _surgery_stage_worker(
     model_dir_str: str,
     materialized_dir_str: str,
@@ -1578,40 +1718,13 @@ def _surgery_stage_worker(
 
     try:
         args = SimpleNamespace(**args_ns_dict)
-        model_dir = Path(model_dir_str)
-        materialized_dir = Path(materialized_dir_str)
-        release_dir = Path(release_dir_str)
-        cfg_info = _inspect_checkpoint_config(model_dir)
-        basis_out_path = release_dir / "lancet_basis.safetensors"
-        layer_bases, expert_profiles, prep_telemetry = _build_streaming_basis_and_profiles(
-            model_dir,
-            cfg_info,
-            spec,
-            basis_out_path=basis_out_path,
-            allow_weight_svd_fallback=args.allow_weight_svd_fallback,
-        )
-        h21 = _run_h21(
-            model_dir,
-            materialized_dir,
+        h21, h22 = _execute_surgery_steps(
+            Path(model_dir_str),
+            Path(materialized_dir_str),
+            Path(release_dir_str),
             spec,
             args,
-            layer_bases=layer_bases,
-            expert_profiles=expert_profiles,
-            cfg_info=cfg_info,
-            basis_path=basis_out_path,
         )
-        h22: dict[str, Any] = {}
-        if spec["looped"] or spec["has_drafter"]:
-            _log("H22 read-only frozen-drift verification + speculative-drafter sync")
-            h22 = _run_h22(
-                model_dir,
-                materialized_dir,
-                spec,
-                args,
-                layer_bases=layer_bases,
-                prep_telemetry=prep_telemetry,
-                cfg_info=cfg_info,
-            )
         Path(result_path).write_text(
             json.dumps({"status": "ok", "h21": h21, "h22": h22}, default=str)
         )
@@ -1645,38 +1758,7 @@ def _run_surgery_isolated(
         )
     )
     if patched:
-        cfg_info = _inspect_checkpoint_config(model_dir)
-        basis_out_path = release_dir / "lancet_basis.safetensors"
-        layer_bases, expert_profiles, prep_telemetry = _build_streaming_basis_and_profiles(
-            model_dir,
-            cfg_info,
-            spec,
-            basis_out_path=basis_out_path,
-            allow_weight_svd_fallback=args.allow_weight_svd_fallback,
-        )
-        h21 = _run_h21(
-            model_dir,
-            materialized_dir,
-            spec,
-            args,
-            layer_bases=layer_bases,
-            expert_profiles=expert_profiles,
-            cfg_info=cfg_info,
-            basis_path=basis_out_path,
-        )
-        h22: dict[str, Any] = {}
-        if spec["looped"] or spec["has_drafter"]:
-            _log("H22 read-only frozen-drift verification + speculative-drafter sync")
-            h22 = _run_h22(
-                model_dir,
-                materialized_dir,
-                spec,
-                args,
-                layer_bases=layer_bases,
-                prep_telemetry=prep_telemetry,
-                cfg_info=cfg_info,
-            )
-        return h21, h22
+        return _execute_surgery_steps(model_dir, materialized_dir, release_dir, spec, args)
 
     import multiprocessing
     import sys

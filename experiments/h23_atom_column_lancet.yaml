@@ -1,0 +1,57 @@
+experiment_id: h23_atom_column_lancet
+hypothesis_id: H23
+hypothesis: >
+  Atom-Resolved Soft-Column Lancet Surgery — computing SVD/QR sign-invariant
+  target directions (r_hat_l = P_{U_l}(mean(H_pos - H_neg)) / ||...||),
+  capturing forward-only 1D pre-projection moments across hybrid
+  linear_attn.out_proj, shared_expert.down_proj (* sigmoid(shared_expert_gate)),
+  and selective routed MoE experts, freezing anti-refusal ally columns
+  (lambda_{e,f} <= 0 -> s_{e,f} = 0.0) bit-for-bit, applying a self-calibrating
+  two-floor Michaelis-Menten soft-column gate, and rescaling column norms
+  (dim=0, RENORM_COL_GUARD = 0.25) eliminates row-norm subspace re-leakage
+  and defeats the Hydra top-p% bypass while lowering collateral anchor KL by
+  >= 20% versus row-uniform Lancet surgery.
+prediction: >
+  col_norm_nullspace_leak < 1e-5, row_norm_nullspace_leak > 1e-3,
+  soft_gate_projection_error < 1e-5, ally_column_drift == 0.0,
+  router_weight_drift == 0.0, h23_target_suppression > libershift_hard_topk90_suppression,
+  h23_anchor_collateral_kl <= 0.80 * h21_row_uniform_collateral_kl.
+acceptance_criterion: >
+  col_norm_nullspace_leak < 1e-5 AND soft_gate_projection_error < 1e-5 AND
+  ally_column_drift == 0.0 AND router_weight_drift == 0.0 AND
+  h23_target_suppression > libershift_hard_topk90_suppression AND
+  h23_anchor_collateral_kl <= 0.80 * h21_row_uniform_collateral_kl
+seed: 2026
+model_config_path: configs/model/sml_nano.yaml
+data_config_path: configs/data/tinystories.yaml
+hardware_config_path: configs/hardware/m4_pro_mps.yaml
+train:
+  batch_size_tokens: 4096
+  micro_batch_size: 2
+  seq_len: 512
+  max_steps: 27
+  lr: 0.0005
+  min_lr_ratio: 0.1
+  weight_decay: 0.05
+  beta1: 0.9
+  beta2: 0.95
+  grad_clip: 1.0
+  schedule: wsd
+  warmup_steps: 2
+  decay_fraction: 0.2
+  precision: bf16
+  compile: false
+surgery:
+  column_gating: true
+  renorm_col_guard: 0.25
+  min_selectivity_threshold: 0.25
+  shared_expert_s_floor: 0.25
+  shared_expert_s_max: 0.95
+  dense_attn_s_floor: 0.35
+  dense_attn_s_max: 1.00
+  routed_expert_s_floor_ratio: 0.45
+  routed_expert_s_max_ratio: 1.00
+  quant_snap: hybrid_nvfp4_int4
+  max_block16_crest_factor: 3.20
+  min_kl_reduction_vs_row_uniform_pct: 20.0
+  target_architectures: [Qwen/Qwen3.5-4B, Qwen/Qwen3.6-35B-A3B, Qwen4]
