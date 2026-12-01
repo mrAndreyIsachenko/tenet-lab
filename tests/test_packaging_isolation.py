@@ -29,6 +29,7 @@ mods = [
     'sml.adaptation.dpo',
     'sml.hub.model_card',
     'sml.evals',
+    'sml.evals.agentic_bench',
     'sml.evals.artifact_verifier',
     'sml.envs.unslop_rubric',
 ]
