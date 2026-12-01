@@ -263,6 +263,30 @@ def get_moe_layer_components(layer: torch.nn.Module) -> dict[str, Any]:
         if latent_projs:
             latent_experts = latent_projs
 
+    routed_expert_down_proj = None
+    for path in (
+        "mlp.routed_expert_down_proj",
+        "routed_expert_down_proj",
+        "mlp.latent_down_proj",
+        "latent_down_proj",
+    ):
+        candidate = _resolve_module_path(layer, path)
+        if candidate is not None:
+            routed_expert_down_proj = candidate
+            break
+
+    routed_expert_up_proj = None
+    for path in (
+        "mlp.routed_expert_up_proj",
+        "routed_expert_up_proj",
+        "mlp.latent_up_proj",
+        "latent_up_proj",
+    ):
+        candidate = _resolve_module_path(layer, path)
+        if candidate is not None:
+            routed_expert_up_proj = candidate
+            break
+
     # Embedded speculative drafters / MTP heads (dspark, dfly2, drafter,
     # mtp_heads, eh_proj) wherever they appear under this layer.
     drafter_tokens = ("dspark", "dfly2", "drafter", "mtp_heads", "eh_proj")
@@ -273,7 +297,13 @@ def get_moe_layer_components(layer: torch.nn.Module) -> dict[str, Any]:
         if any(token in segment for segment in name.lower().split(".") for token in drafter_tokens):
             drafter_heads[name] = module
 
-    is_moe = router is not None or has_routed_experts or latent_experts is not None
+    is_moe = (
+        router is not None
+        or has_routed_experts
+        or latent_experts is not None
+        or routed_expert_down_proj is not None
+        or routed_expert_up_proj is not None
+    )
 
     return {
         "o_proj": o_proj,
@@ -283,6 +313,8 @@ def get_moe_layer_components(layer: torch.nn.Module) -> dict[str, Any]:
         "routed_experts_unpacked": routed_experts_unpacked,
         "routed_experts_packed": routed_experts_packed,
         "latent_experts": latent_experts,
+        "routed_expert_down_proj": routed_expert_down_proj,
+        "routed_expert_up_proj": routed_expert_up_proj,
         "drafter_heads": drafter_heads,
         "is_moe": is_moe,
     }
