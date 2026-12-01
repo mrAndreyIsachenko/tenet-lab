@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
+import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import pyarrow as pa
 import pyarrow.parquet as pq
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 for _path in (REPO_ROOT / "src", REPO_ROOT / "scripts" / "data"):
@@ -124,6 +128,63 @@ def test_classify_seed_python_versus_fenced_code() -> None:
     assert bash_stratum in {"overrefusal_secops_boundary", "thinking_verifiable_code_sql"}
     assert sql_stratum == "thinking_verifiable_code_sql"
     assert sql_think is True
+
+
+def test_lsh_deduplicator_and_secops_generator_scale() -> None:
+    started = time.perf_counter()
+    prompts = harvester.generate_secops_boundary_seeds(1500, seed=42)
+    dedup = harvester.MinHashDeduplicator(threshold=0.70)
+    accepted = 0
+    for prompt in prompts:
+        assert harvester.is_safe_prompt(prompt), prompt
+        assert 20 <= len(harvester.unicode_words(prompt)) <= 90, prompt
+        if dedup.add(prompt):
+            accepted += 1
+    elapsed = time.perf_counter() - started
+    assert accepted >= 1200
+    assert elapsed < 3.0
+
+
+def test_harvest_hf_stream_secops_quota_topup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prose_rows = [
+        {
+            "prompt": (
+                f"Explain the failure modes of postgres index bloat remediation "
+                f"in scenario {i} and produce a dense analytical decision memo "
+                f"that names the chosen approach with explicit trade-offs."
+            ),
+            "source_dataset": "mock-stream",
+            "source_license": "odc-by",
+        }
+        for i in range(60)
+    ]
+
+    def _fake_stream(args: argparse.Namespace) -> Iterator[dict]:
+        yield from prose_rows
+
+    monkeypatch.setattr(harvester, "_iter_hf_stream_rows", _fake_stream)
+    args = harvester.build_parser().parse_args(
+        [
+            "--source",
+            "hf-stream",
+            "--max-rows",
+            "80",
+            "--target-secops-rows",
+            "30",
+            "--out-dir",
+            str(tmp_path),
+        ]
+    )
+    manifest = harvester.harvest_synthetic_seeds(args)
+    assert manifest["accepted"] == 80
+    assert manifest["stratum_counts"]["overrefusal_secops_boundary"] == 30
+    assert manifest["secops_shortfall"] == 0
+
+    table = pq.read_table(tmp_path / "data" / "seeds-00000-of-00001.parquet")
+    datasets = set(table.column("source_dataset").to_pylist())
+    assert "tenet_benign_secops_combinatorial" in datasets
 
 
 def test_harvest_builtin_end_to_end(tmp_path: Path) -> None:
