@@ -1477,6 +1477,8 @@ def _eval_arm(
                     "Repository Not Found",
                     "Unauthorized",
                     "Qwen4ExpForConditionalGeneration",
+                    "Qwen4",
+                    "qwen4",
                     "HYV4FlashForConditionalGeneration",
                     "are not supported",
                     "does not recognize",

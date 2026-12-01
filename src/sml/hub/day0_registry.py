@@ -102,9 +102,10 @@ def load_day0_foundry_spec(model_id: str) -> dict[str, Any] | None:
         "naive_model": spec.get("naive_model"),
         "looped": looped,
         "loop_ticks": int(spec.get("loop_ticks") or 1),
-        "k_loop": spec.get("k_loop"),
+        "k_loop": int(spec["k_loop"]) if spec.get("k_loop") is not None else 2,
         "has_drafter": has_drafter,
         "drafter_type": spec.get("drafter_type"),
+        "has_linear_attn": bool(spec.get("has_linear_attn", False)),
         "hypothesis_stack": list(
             spec.get("hypothesis_stack") or (["H21", "H22"] if (looped or has_drafter) else ["H21"])
         ),
@@ -113,6 +114,8 @@ def load_day0_foundry_spec(model_id: str) -> dict[str, Any] | None:
         "min_selectivity_threshold": float(spec.get("min_selectivity_threshold", 0.25)),
         "shared_expert_damping": float(spec.get("shared_expert_damping", 0.40)),
     }
+    if spec.get("column_gating") is not None:
+        foundry["column_gating"] = bool(spec["column_gating"])
     if spec.get("vllm_gpu_memory_utilization") is not None:
         foundry["vllm_gpu_memory_utilization"] = float(spec["vllm_gpu_memory_utilization"])
     return foundry
@@ -158,12 +161,25 @@ def build_day0_spec_from_headers(
     looped = loop_ticks > 1
 
     weight_map = (index_data or {}).get("weight_map") or {}
-    has_drafter = bool(
-        config.get("num_nextn_predict_layers")
-        or text_cfg.get("num_nextn_predict_layers")
-        or any("mtp" in str(key).lower() for key in weight_map)
+    mtp_cfg = effective_cfg.get("mtp") if isinstance(effective_cfg.get("mtp"), dict) else {}
+    mtp_layers = int(
+        effective_cfg.get("num_nextn_predict_layers")
+        or effective_cfg.get("mtp_num_hidden_layers")
+        or mtp_cfg.get("num_hidden_layers")
+        or 0
     )
+    has_drafter = bool(mtp_layers > 0 or any("mtp" in str(key).lower() for key in weight_map))
     drafter_type = "MTP" if has_drafter else None
+    layer_types = effective_cfg.get("layer_types") or []
+    has_linear_attn = bool(
+        "linear_attention" in layer_types
+        or any(str(k).startswith("linear_") for k in effective_cfg)
+        or any(
+            tok in str(key).lower()
+            for key in weight_map
+            for tok in (".linear_attn.", ".gdn.", ".deltanet.")
+        )
+    )
 
     base_lower = base_model.lower()
     think_end_token = (
@@ -222,6 +238,7 @@ def build_day0_spec_from_headers(
         "loop_ticks": loop_ticks,
         "has_drafter": has_drafter,
         "drafter_type": drafter_type,
+        "has_linear_attn": has_linear_attn,
         "think_end_token": think_end_token,
         "hot_vram_expert_ids": [0, 1, 2] if is_moe else [],
         "gguf_repo_name": gguf_repo_name,
