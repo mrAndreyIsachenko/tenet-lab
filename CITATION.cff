@@ -6,6 +6,8 @@ authors:
   - given-names: Andrey
     family-names: Isachenko
     alias: mr-andrey-isachenko
+    affiliation: "Tenet Lab"
+    orcid: "https://orcid.org/0009-0008-0461-4954"
 repository-code: "https://github.com/mrAndreyIsachenko/tenet-lab"
 url: "https://huggingface.co/mr-andrey-isachenko"
 license: Apache-2.0
