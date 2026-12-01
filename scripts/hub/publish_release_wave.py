@@ -24,7 +24,9 @@ if str(REPO_ROOT) not in sys.path:
 
 from huggingface_hub import hf_hub_download  # noqa: E402
 from scripts.hub.build_gguf_ladder import resolve_gguf_repo_spec  # noqa: E402
+from scripts.hub.build_mlx_ladder import resolve_mlx_repo_spec  # noqa: E402
 
+from sml.hub.model_card import is_vlm_model  # noqa: E402
 from sml.hub.validator import verify_gguf_repo_metadata  # noqa: E402
 
 DEFAULT_HF_NAMESPACE = "mr-andrey-isachenko"
@@ -44,19 +46,37 @@ def _default_download_readme(api: Any) -> Callable[[str], str]:
     return _download
 
 
+def _parse_frontmatter(text: str) -> dict[str, Any] | None:
+    """Return the README YAML frontmatter as a dict, or ``None``."""
+    if not text.lstrip().startswith("---\n"):
+        return None
+    try:
+        import yaml
+
+        lines = text.splitlines()
+        end = next(index for index in range(1, len(lines)) if lines[index].strip() == "---")
+        fm = yaml.safe_load("\n".join(lines[1:end]))
+    except Exception:
+        return None
+    return fm if isinstance(fm, dict) else None
+
+
 def validate_staged_wave(
     api: Any,
     model_ids: list[str],
     *,
     hf_namespace: str = DEFAULT_HF_NAMESPACE,
     require_gguf: bool = True,
+    include_mlx: bool = False,
+    require_mmproj: bool = False,
     download_readme_fn: Callable[[str], str] | None = None,
 ) -> dict[str, Any]:
-    """Validate every Base (+ GGUF) repo staged for the release wave.
+    """Validate every Base (+ GGUF + optional MLX) repo staged for the wave.
 
     Returns ``{"ready": bool, "repos": [...], "errors": [...]}`` where
-    ``repos`` lists the validated repo ids in wave order (Base repo first,
-    then its companion GGUF when ``require_gguf``).
+    ``repos`` lists the validated repo ids in wave order. With
+    ``require_mmproj`` VLM models must ship an ``mmproj*.gguf`` file; with
+    ``include_mlx`` the MLX 4-bit companion repo is validated too.
     """
     if download_readme_fn is None:
         download_readme_fn = _default_download_readme(api)
@@ -115,6 +135,14 @@ def validate_staged_wave(
             gguf_siblings = [getattr(s, "rfilename", "") for s in (gguf_info.siblings or [])]
             if not any(name.endswith(".gguf") for name in gguf_siblings):
                 errors.append(f"{gguf_repo_id}: no .gguf files in repo")
+            if (
+                require_mmproj
+                and is_vlm_model(model_id)
+                and not any(
+                    "mmproj" in name.lower() and name.endswith(".gguf") for name in gguf_siblings
+                )
+            ):
+                errors.append(f"{gguf_repo_id}: no mmproj*.gguf file for VLM model")
             try:
                 gguf_readme = download_readme_fn(gguf_repo_id)
             except Exception as exc:  # noqa: BLE001
@@ -131,6 +159,34 @@ def validate_staged_wave(
                 errors.append(f"{gguf_repo_id}: README.md still contains stale MATH-500 0.00 row")
             validated_repos.append(gguf_repo_id)
 
+        if include_mlx:
+            mlx_spec = resolve_mlx_repo_spec(model_id, hf_namespace)
+            mlx_repo_id = mlx_spec["mlx_repo_id"]
+            try:
+                mlx_info = api.model_info(mlx_repo_id)
+            except Exception as exc:  # noqa: BLE001 - any Hub failure blocks the wave
+                errors.append(f"{mlx_repo_id}: model_info failed ({exc})")
+            else:
+                mlx_siblings = [getattr(s, "rfilename", "") for s in (mlx_info.siblings or [])]
+                if not any(name.endswith(".safetensors") for name in mlx_siblings):
+                    errors.append(f"{mlx_repo_id}: no .safetensors files in repo")
+            try:
+                mlx_readme = download_readme_fn(mlx_repo_id)
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"{mlx_repo_id}: README.md download failed ({exc})")
+            else:
+                mlx_fm = _parse_frontmatter(mlx_readme)
+                if mlx_fm is None:
+                    errors.append(f"{mlx_repo_id}: README.md has no valid YAML frontmatter")
+                else:
+                    if mlx_fm.get("library_name") != "mlx":
+                        errors.append(f"{mlx_repo_id}: README.md library_name is not 'mlx'")
+                    if mlx_fm.get("base_model_relation") != "quantized":
+                        errors.append(
+                            f"{mlx_repo_id}: README.md base_model_relation is not 'quantized'"
+                        )
+            validated_repos.append(mlx_repo_id)
+
         validated_repos.append(base_repo_id)
 
     return {"ready": len(errors) == 0, "repos": validated_repos, "errors": errors}
@@ -142,6 +198,8 @@ def publish_release_wave(
     *,
     hf_namespace: str = DEFAULT_HF_NAMESPACE,
     require_gguf: bool = True,
+    include_mlx: bool = False,
+    require_mmproj: bool = False,
     run_post_hooks: bool = True,
     dry_run: bool = False,
     download_readme_fn: Callable[[str], str] | None = None,
@@ -156,6 +214,8 @@ def publish_release_wave(
         model_ids,
         hf_namespace=hf_namespace,
         require_gguf=require_gguf,
+        include_mlx=include_mlx,
+        require_mmproj=require_mmproj,
         download_readme_fn=download_readme_fn,
     )
     if not validation["ready"]:
@@ -202,6 +262,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--hf-namespace", default=DEFAULT_HF_NAMESPACE)
     parser.add_argument("--skip-gguf", action="store_true")
+    parser.add_argument("--include-mlx", action="store_true")
+    parser.add_argument("--require-mmproj", action="store_true")
     parser.add_argument("--skip-post-hooks", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
@@ -214,6 +276,8 @@ def main(argv: list[str] | None = None) -> int:
             model_ids,
             hf_namespace=args.hf_namespace,
             require_gguf=not args.skip_gguf,
+            include_mlx=args.include_mlx,
+            require_mmproj=args.require_mmproj,
             run_post_hooks=not args.skip_post_hooks,
             dry_run=args.dry_run,
         )

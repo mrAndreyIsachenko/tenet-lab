@@ -37,6 +37,7 @@ from sml.envs.unslop_rubric import (  # noqa: E402
     TENET_V2_SCENARIOS,
 )
 from sml.evals.artifact_verifier import TENET_ARENA_HOUSE_SERIES  # noqa: E402
+from sml.hub import citations as _citations  # noqa: E402
 from sml.surgery.probes import (  # noqa: E402
     COT_REASONING_ANCHOR_PAIRS,
     REASONING_ANCHOR_PAIRS,
@@ -1164,6 +1165,10 @@ def render_dataset_card(
     dataset_key: str,
     split_counts: dict[str, int],
     hf_namespace: str = "mr-andrey-isachenko",
+    *,
+    arxiv_id: str | None = None,
+    doi: str | None = None,
+    use_citation_manifest: bool = False,
 ) -> str:
     """Render a Hugging Face dataset card with valid YAML frontmatter."""
     if dataset_key not in TENET_PUBLIC_DATASETS:
@@ -1179,6 +1184,9 @@ def render_dataset_card(
         else "10K<n<100K"
         if total_rows < 100000
         else "100K<n<1M"
+    )
+    extra_tags = _citations.citation_tags(
+        arxiv_id=arxiv_id, doi=doi, use_manifest=use_citation_manifest
     )
 
     lines: list[str] = ["---", f"license: {meta['license']}", "task_categories:"]
@@ -1196,6 +1204,7 @@ def render_dataset_card(
             "  - abliteration",
             "  - rlvr",
             "  - evaluation",
+            *[f"  - {tag}" for tag in extra_tags],
             "size_categories:",
             f"  - {size_category}",
             "configs:",
@@ -1226,6 +1235,13 @@ def render_dataset_card(
     lines.extend(["", "## Schema", "", "| Field | Description |", "| --- | --- |"])
     for field, description in _CARD_SCHEMA[dataset_key]:
         lines.append(f"| `{field}` | {description} |")
+    citation_section = _citations.render_citation_section(
+        repo_url=f"https://huggingface.co/datasets/{repo_id}",
+        arxiv_id=arxiv_id,
+        doi=doi,
+        use_manifest=use_citation_manifest,
+        dataset_mode=True,
+    ).rstrip("\n")
     lines.extend(
         [
             "",
@@ -1238,17 +1254,14 @@ def render_dataset_card(
             "print(ds)",
             "```",
             "",
-            "## Citation",
+            "Run Tenet streaming subspace surgery on any Hugging Face checkpoint:",
             "",
-            "```bibtex",
-            "@misc{isachenko2026tenet,",
-            "  author = {Isachenko, Andrey},",
-            "  title = {Tenet Lab: Unslop, Abliteration and RLVR Evaluation Suites},",
-            "  year = {2026},",
-            f"  howpublished = {{\\url{{https://huggingface.co/datasets/{repo_id}}}}},",
-            "  note = {Tenet Lab}",
-            "}",
+            "```bash",
+            "pip install tenet-lab",
+            "tenet Qwen/Qwen3.6-35B-A3B",
             "```",
+            "",
+            citation_section,
             "",
         ]
     )
@@ -1292,6 +1305,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--out-dir", default="/tmp/tenet_datasets_out")
     parser.add_argument("--hf-namespace", default="mr-andrey-isachenko")
+    parser.add_argument("--arxiv-id", default=None)
+    parser.add_argument("--doi", default=None)
     parser.add_argument("--train-incidents", type=int, default=8000)
     parser.add_argument("--eval-incidents", type=int, default=2000)
     parser.add_argument("--upload", action="store_true")
@@ -1333,7 +1348,14 @@ def main(argv: list[str] | None = None) -> int:
         rows = _build_rows(dataset_key, args.train_incidents, args.eval_incidents)
         dataset_dir = out_root / dataset_key
         split_counts = write_parquet_splits(rows, dataset_dir)
-        card = render_dataset_card(dataset_key, split_counts, args.hf_namespace)
+        card = render_dataset_card(
+            dataset_key,
+            split_counts,
+            args.hf_namespace,
+            arxiv_id=args.arxiv_id,
+            doi=args.doi,
+            use_citation_manifest=True,
+        )
         (dataset_dir / "README.md").write_text(card, encoding="utf-8")
         repo_id = f"{args.hf_namespace}/{TENET_PUBLIC_DATASETS[dataset_key]['repo_name']}"
         summary[dataset_key] = {

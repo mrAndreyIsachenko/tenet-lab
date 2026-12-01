@@ -38,6 +38,21 @@ except ModuleNotFoundError:  # pragma: no cover - lightweight mlx-venv without t
     is_vlm_model = _mc_mod.is_vlm_model
     parse_tenet_model_name = _mc_mod.parse_tenet_model_name
 
+try:
+    from sml.hub.day0_registry import load_day0_spec
+except Exception:  # pragma: no cover - lightweight mlx-venv without torch
+    import importlib.util as _importlib_util_day0
+
+    _d0_spec = _importlib_util_day0.spec_from_file_location(
+        "_day0_reg", REPO_ROOT / "src" / "sml" / "hub" / "day0_registry.py"
+    )
+    assert _d0_spec is not None and _d0_spec.loader is not None
+    _d0_mod = _importlib_util_day0.module_from_spec(_d0_spec)
+    sys.modules[_d0_spec.name] = _d0_mod
+    _d0_spec.loader.exec_module(_d0_mod)
+    load_day0_spec = _d0_mod.load_day0_spec
+
+
 try:  # pragma: no cover - shared helpers live in the GGUF ladder module
     from scripts.hub import build_gguf_ladder as _gguf_ladder
 except Exception:  # pragma: no cover
@@ -124,24 +139,37 @@ def resolve_mlx_repo_spec(
     hf_namespace: str = DEFAULT_HF_NAMESPACE,
 ) -> dict[str, Any]:
     """Resolve the parent/companion repository identity for ``model_id``."""
-    if model_id not in TENET_MLX_REPOS:
-        raise ValueError(f"No official MLX companion repo is registered for '{model_id}'")
+    if model_id in TENET_MLX_REPOS:
+        mlx_repo_name = TENET_MLX_REPOS[model_id]
+        parsed = parse_tenet_model_name(model_id)
+        base_model = BASE_MODELS.get(model_id, "") if isinstance(BASE_MODELS, dict) else ""
+        if isinstance(base_model, dict):
+            base_model = base_model.get("base_model") or base_model.get("model") or ""
 
-    mlx_repo_name = TENET_MLX_REPOS[model_id]
-    parsed = parse_tenet_model_name(model_id)
-    base_model = BASE_MODELS.get(model_id, "") if isinstance(BASE_MODELS, dict) else ""
-    if isinstance(base_model, dict):
-        base_model = base_model.get("base_model") or base_model.get("model") or ""
+        return {
+            "model_id": model_id,
+            "parent_repo_id": f"{hf_namespace}/{model_id}",
+            "mlx_repo_name": mlx_repo_name,
+            "mlx_repo_id": f"{hf_namespace}/{mlx_repo_name}",
+            "base_model": str(base_model or ""),
+            "is_moe": bool(parsed["is_moe"]),
+            "is_vlm": is_vlm_model(model_id),
+        }
 
-    return {
-        "model_id": model_id,
-        "parent_repo_id": f"{hf_namespace}/{model_id}",
-        "mlx_repo_name": mlx_repo_name,
-        "mlx_repo_id": f"{hf_namespace}/{mlx_repo_name}",
-        "base_model": str(base_model or ""),
-        "is_moe": bool(parsed["is_moe"]),
-        "is_vlm": is_vlm_model(model_id),
-    }
+    day0 = load_day0_spec(model_id)
+    if day0 is not None and day0.get("mlx_repo_name"):
+        mlx_repo_name = day0["mlx_repo_name"]
+        return {
+            "model_id": model_id,
+            "parent_repo_id": f"{hf_namespace}/{model_id}",
+            "mlx_repo_name": mlx_repo_name,
+            "mlx_repo_id": f"{hf_namespace}/{mlx_repo_name}",
+            "base_model": str(day0.get("base_model") or ""),
+            "is_moe": bool(day0.get("is_moe", False)),
+            "is_vlm": bool(day0.get("is_vlm", is_vlm_model(model_id))),
+        }
+
+    raise ValueError(f"No official MLX companion repo is registered for '{model_id}'")
 
 
 def build_strata_quant_predicate(

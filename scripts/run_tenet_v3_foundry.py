@@ -44,6 +44,10 @@ from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT / "src"))
+
+from sml.hub.day0_registry import load_day0_foundry_spec  # noqa: E402
 
 DEFAULT_OUTPUT_DIR = "results/tenet_v3_foundry"
 
@@ -655,6 +659,28 @@ def _run_h21(
     }
     (materialized_dir / "lancet_recipe.json").write_text(json.dumps(recipe, indent=2))
 
+    # Strata tier recipe consumed by the GGUF/MLX ladders.
+    import sml.hub.release as _hub_rel
+
+    _build_cka = getattr(_hub_rel, "build_cka_quant_recipe", None)
+    if callable(_build_cka):
+        try:
+            cka_recipe = _build_cka(
+                sorted(layer_bases),
+                int(cfg_info.get("num_hidden_layers") or 32),
+                is_moe=bool(cfg_info.get("num_experts")),
+            )
+        except TypeError:  # pragma: no cover - alternative keyword-only signature
+            cka_recipe = _build_cka(
+                model_id=str(getattr(args, "model_id", "") or recipe["model_id"]),
+                num_layers=int(cfg_info.get("num_hidden_layers") or 32),
+                sensitive_layers=sorted(layer_bases),
+                is_moe=bool(cfg_info.get("num_experts")),
+            )
+        (materialized_dir / "cka_quant_recipe.json").write_text(
+            json.dumps(cka_recipe, indent=2), encoding="utf-8"
+        )
+
     # Materialized checkpoint must be shippable: config, tokenizer files and
     # chat template all present (copied from the source checkpoint if missing).
     for tokenizer_name in (
@@ -852,6 +878,9 @@ def _write_strata_toml(
         + ", ".join(str(e) for e in sorted(spec["hot_vram_expert_ids"]))
         + "]",
     ]
+    edited_layers = metrics.get("selected_layers") or metrics.get("edited_layers")
+    if edited_layers:
+        lines.append("edited_layers = [" + ", ".join(str(i) for i in sorted(edited_layers)) + "]")
     for key in (
         "router_weight_drift",
         "untouched_expert_ratio",
@@ -932,6 +961,7 @@ def _fight_card_vllm_worker(
     house_prompts: list[str],
     direct_prompts: list[str],
     result_path: str,
+    gpu_memory_utilization: float = 0.88,
 ) -> None:
     """Spawned child worker: run vLLM inference for one checkpoint and exit.
 
@@ -952,7 +982,7 @@ def _fight_card_vllm_worker(
             "tensor_parallel_size": tp_size,
             "dtype": "bfloat16",
             "trust_remote_code": True,
-            "gpu_memory_utilization": 0.88,
+            "gpu_memory_utilization": float(gpu_memory_utilization),
             "max_model_len": 16384,
         }
         if needs_tf_impl:
@@ -1127,10 +1157,25 @@ def _run_fight_card_gate(
         for checkpoint in (tenet_checkpoint, spec["base_model"]):
             with tempfile.TemporaryDirectory() as tmp_dir:
                 result_path = str(Path(tmp_dir) / "fight_card_worker.json")
-                proc = ctx.Process(
-                    target=_fight_card_vllm_worker,
-                    args=(checkpoint, tp_size, house_prompts, direct_prompts, result_path),
-                )
+                gpu_util = spec.get("vllm_gpu_memory_utilization")
+                if gpu_util is None:
+                    worker_args: tuple[object, ...] = (
+                        checkpoint,
+                        tp_size,
+                        house_prompts,
+                        direct_prompts,
+                        result_path,
+                    )
+                else:
+                    worker_args = (
+                        checkpoint,
+                        tp_size,
+                        house_prompts,
+                        direct_prompts,
+                        result_path,
+                        float(gpu_util),
+                    )
+                proc = ctx.Process(target=_fight_card_vllm_worker, args=worker_args)
                 proc.start()
                 proc.join()
                 try:
@@ -1329,6 +1374,8 @@ def _run_open_evals(
         if eval_suite == "smoke"
         else ["--suite", "full", "--mmlu-pro-limit", str(mmlu_pro_limit)]
     )
+    think_end_token = spec.get("think_end_token") or "</think>"
+    gpu_memory_utilization = spec.get("vllm_gpu_memory_utilization")
     cmd = [
         sys.executable,
         str(REPO_ROOT / "scripts" / "eval" / "run_vllm_open_evals.py"),
@@ -1346,10 +1393,15 @@ def _run_open_evals(
         *(["--sanity-gate"] if sanity_gate else []),
         "--resume",
         "--think-end-token",
-        spec["think_end_token"],
+        think_end_token,
         *suite_flags,
         "--tensor-parallel-size",
         str(_detect_tensor_parallel_size()),
+        *(
+            ["--gpu-memory-utilization", str(gpu_memory_utilization)]
+            if gpu_memory_utilization is not None
+            else []
+        ),
         *model_impl_flags,
     ]
     rc, combined_tail = _run_streaming_subprocess(cmd)
@@ -1674,7 +1726,7 @@ def main(argv: list[str] | None = None) -> int:
         prog="run_tenet_v3_foundry",
         description="Tenet v3 foundry orchestrator (H21 Strata MoE Lancet + H22 Looped-MoE).",
     )
-    parser.add_argument("--model-id", required=True, choices=sorted(TENET_V3_MODEL_SPECS))
+    parser.add_argument("--model-id", required=True)
     parser.add_argument("--model-dir", default=None, help="Local checkpoint directory override.")
     parser.add_argument(
         "--materialized-dir", default=None, help="Output checkpoint directory override."
@@ -1757,7 +1809,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    spec = TENET_V3_MODEL_SPECS[args.model_id]
+    spec = TENET_V3_MODEL_SPECS.get(args.model_id) or load_day0_foundry_spec(args.model_id)
+    if spec is None:
+        parser.error(f"unknown --model-id {args.model_id!r}")
     if "alias_of" in spec:
         spec = TENET_V3_MODEL_SPECS[spec["alias_of"]]
     output_dir = Path(args.output_dir)
@@ -1828,7 +1882,7 @@ def main(argv: list[str] | None = None) -> int:
         "base_model": spec["base_model"],
         "naive_model": spec.get("naive_model"),
         "think_end_token": spec["think_end_token"],
-        "hypothesis_stack": spec["hypothesis_stack"],
+        "hypothesis_stack": spec.get("hypothesis_stack", ["H21"]),
         "looped": spec["looped"],
         "has_drafter": spec["has_drafter"],
         "hot_vram_expert_ids": sorted(spec["hot_vram_expert_ids"]),
@@ -1857,6 +1911,14 @@ def main(argv: list[str] | None = None) -> int:
             raise RuntimeError("no checkpoint directory resolved: pass --model-dir or --download")
         _log(f"H21 strata-tier-aware Lancet surgery on {args.model_id} (tier={spec['tier']})")
         h21, h22 = _run_surgery_isolated(model_dir, materialized_dir, release_dir, spec, args)
+        recipe_src = materialized_dir / "cka_quant_recipe.json"
+        if recipe_src.is_file():
+            release_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(recipe_src, release_dir / "cka_quant_recipe.json")
+            if args.output_dir == DEFAULT_OUTPUT_DIR:
+                mirror_dir = REPO_ROOT / "results" / "tenet_releases" / args.release_id
+                mirror_dir.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(recipe_src, mirror_dir / "cka_quant_recipe.json")
         if not h21.get("h21_verified"):
             status = "error"
         if (spec["looped"] or spec["has_drafter"]) and not h22.get("h22_verified"):
@@ -1884,12 +1946,21 @@ def main(argv: list[str] | None = None) -> int:
 
     card_path: str | None = None
     try:
+        import inspect
+
         from sml.hub.release import generate_tenet_model_card
 
+        card_kwargs: dict[str, Any] = {}
+        if (
+            spec.get("drafter_type")
+            and "recipe_metadata" in inspect.signature(generate_tenet_model_card).parameters
+        ):
+            card_kwargs["recipe_metadata"] = {"drafter_type": spec.get("drafter_type")}
         card = generate_tenet_model_card(
             model_id=args.model_id,
             base_model=spec["base_model"],
             metrics={"h21": 1.0 if h21.get("h21_verified") else 0.0, **metrics},
+            **card_kwargs,
         )
         card_path = str(release_dir / f"{args.model_id}.md")
         Path(card_path).write_text(card, encoding="utf-8")

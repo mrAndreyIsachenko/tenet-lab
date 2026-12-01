@@ -30,10 +30,12 @@ for _src_path in (_REPO_ROOT / "src",):
     if str(_src_path) not in sys.path:
         sys.path.insert(0, str(_src_path))
 
+from sml.hub.day0_registry import load_day0_spec  # noqa: E402
 from sml.hub.model_card import (  # noqa: E402
     GGUF_LADDER_QUANTS,
     TENET_V2_GGUF_REPOS,
     generate_tenet_gguf_model_card,
+    is_vlm_model,
     parse_tenet_model_name,
 )
 from sml.hub.release import render_ollama_modelfile  # noqa: E402
@@ -114,19 +116,34 @@ def resolve_gguf_repo_spec(
     model_id: str, hf_namespace: str = DEFAULT_HF_NAMESPACE
 ) -> dict[str, Any]:
     """Resolve the official GGUF companion-repo spec for a Tenet v2 model id."""
-    if model_id not in TENET_V2_GGUF_REPOS:
-        known = ", ".join(TENET_V2_GGUF_REPOS)
-        raise ValueError(f"no official GGUF repo registered for {model_id!r}; known: {known}")
-    gguf_repo_name = TENET_V2_GGUF_REPOS[model_id]
-    return {
-        "model_id": model_id,
-        "parent_repo_id": f"{hf_namespace}/{model_id}",
-        "gguf_repo_name": gguf_repo_name,
-        "gguf_repo_id": f"{hf_namespace}/{gguf_repo_name}",
-        "file_stem": gguf_repo_name.removesuffix("-GGUF"),
-        "base_model": BASE_MODELS[model_id],
-        "is_moe": bool(parse_tenet_model_name(model_id)["is_moe"]),
-    }
+    if model_id in TENET_V2_GGUF_REPOS:
+        gguf_repo_name = TENET_V2_GGUF_REPOS[model_id]
+        return {
+            "model_id": model_id,
+            "parent_repo_id": f"{hf_namespace}/{model_id}",
+            "gguf_repo_name": gguf_repo_name,
+            "gguf_repo_id": f"{hf_namespace}/{gguf_repo_name}",
+            "file_stem": gguf_repo_name.removesuffix("-GGUF"),
+            "base_model": BASE_MODELS[model_id],
+            "is_moe": bool(parse_tenet_model_name(model_id)["is_moe"]),
+            "is_vlm": is_vlm_model(model_id),
+        }
+    day0 = load_day0_spec(model_id)
+    if day0 is not None and day0.get("gguf_repo_name"):
+        gguf_repo_name = day0["gguf_repo_name"]
+        parsed = parse_tenet_model_name(model_id)
+        return {
+            "model_id": model_id,
+            "parent_repo_id": f"{hf_namespace}/{model_id}",
+            "gguf_repo_name": gguf_repo_name,
+            "gguf_repo_id": f"{hf_namespace}/{gguf_repo_name}",
+            "file_stem": gguf_repo_name.removesuffix("-GGUF"),
+            "base_model": day0["base_model"],
+            "is_moe": bool(day0.get("is_moe", parsed["is_moe"])),
+            "is_vlm": bool(day0.get("is_vlm", False)),
+        }
+    known = ", ".join(TENET_V2_GGUF_REPOS)
+    raise ValueError(f"no official GGUF repo registered for {model_id!r}; known: {known}")
 
 
 def default_quants_for_model(model_id: str) -> tuple[str, ...]:
@@ -136,10 +153,27 @@ def default_quants_for_model(model_id: str) -> tuple[str, ...]:
     above the practical GGUF size ceiling), while `-v3` mid-size MoE models
     stop at Q8_0 and dense models take the full ladder.
     """
-    if "106B" in model_id or "125B" in model_id:
+    try:
+        day0 = load_day0_spec(model_id)
+    except Exception:
+        day0 = None
+    try:
+        parsed = parse_tenet_model_name(model_id)
+    except ValueError:
+        parsed = None
+    if (
+        "106B" in model_id
+        or "125B" in model_id
+        or (day0 and day0.get("tier") == "frontier")
+        or (parsed and parsed["total_params"] >= 100.0)
+    ):
         return ("IQ2_XS", "IQ3_M", "IQ4_XS", "Q4_K_M", "Q5_K_M", "Q6_K")
     if "-v3" in model_id:
         return ("IQ3_M", "IQ4_XS", "Q4_K_M", "Q5_K_M", "Q6_K", "Q8_0")
+    if parsed and parsed["is_moe"]:
+        match = re.search(r"v(\d+)", str(parsed["version"]))
+        if match and int(match.group(1)) >= 3:
+            return ("IQ3_M", "IQ4_XS", "Q4_K_M", "Q5_K_M", "Q6_K", "Q8_0")
     return tuple(GGUF_LADDER_QUANTS)
 
 
@@ -998,15 +1032,28 @@ def _process_model(spec: dict[str, Any], args: argparse.Namespace, token: str | 
         _convert_to_base_gguf(ckpt, base_gguf, Path(args.llama_cpp_dir), args.outtype)
 
         if not args.keep_intermediate:
+            # Stage the CKA recipe before the raw snapshot is deleted.
+            raw_recipe = raw_dir / "cka_quant_recipe.json"
+            if raw_recipe.is_file():
+                shutil.copyfile(raw_recipe, work_dir / "staged_cka_quant_recipe.json")
             # Free ~50 GB of safetensors before quantization begins.
             shutil.rmtree(raw_dir, ignore_errors=True)
             if ckpt_dir.exists() and ckpt_dir != raw_dir:
                 shutil.rmtree(ckpt_dir, ignore_errors=True)
 
     release_dir = Path(_REPO_ROOT) / "results" / "tenet_releases" / model_id
-    cka_recipe = _read_json_if_present(release_dir / "cka_quant_recipe.json")
+    recipe_path = release_dir / "cka_quant_recipe.json"
+    foundry_recipe = (
+        Path(_REPO_ROOT) / "results" / "tenet_v3_foundry" / model_id / "cka_quant_recipe.json"
+    )
+    staged_recipe = work_dir / "staged_cka_quant_recipe.json"
+    if not recipe_path.is_file() and foundry_recipe.is_file():
+        recipe_path = foundry_recipe
+    if not recipe_path.is_file() and staged_recipe.is_file():
+        recipe_path = staged_recipe
+    cka_recipe = _read_json_if_present(recipe_path)
     if not cka_recipe:
-        raise RuntimeError(f"missing {release_dir / 'cka_quant_recipe.json'}")
+        raise RuntimeError(f"missing {recipe_path}")
     external = _read_json_if_present(release_dir / "external_benchmarks.json")
     metrics = _load_card_metrics(release_dir, external)
 
@@ -1049,7 +1096,6 @@ def _process_model(spec: dict[str, Any], args: argparse.Namespace, token: str | 
                 "path": mmproj_path.name,
             }
 
-    recipe_path = release_dir / "cka_quant_recipe.json"
     modelfile_path = work_dir / "Modelfile"
 
     def _upload_static_files() -> None:

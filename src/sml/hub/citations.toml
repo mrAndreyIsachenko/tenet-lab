@@ -1,0 +1,11 @@
+version = "3.0.1"
+year = 2026
+author_bibtex = "Isachenko, Andrey"
+author_display = "Andrey Isachenko"
+github_url = "https://github.com/mrAndreyIsachenko/tenet-lab"
+hub_url = "https://huggingface.co/mr-andrey-isachenko"
+software_title = "Tenet Lab: Bi-Projected Subspace Surgery (Lancet & Strata), Subspace-Safe RL, and CKA-Guided Low-Bit Quantization Survival"
+zenodo_title = "Tenet Lab: Structure-Preserving Subspace Surgery (Lancet & Strata), Subspace-Safe RL, and Low-Bit Quantization Survival Across 3B-125B Language Models"
+paper_title = "Lancet & Strata: Anchor-Orthogonal Subspace Surgery, Coupled Speculative Drafter Sync, and CKA-Guided Low-Bit Quantization Survival Across 3B-125B Language Models"
+arxiv_id = ""
+zenodo_doi = ""
