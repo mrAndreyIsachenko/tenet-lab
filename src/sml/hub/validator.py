@@ -60,10 +60,18 @@ MOE_V3_ARCHITECTURES = {
     "Inkling2ForCausalLM",
     "Inkling2ForConditionalGeneration",
     "Inkling2LoopForConditionalGeneration",
+    "Qwen3_5ForCausalLM",
+    "Qwen3_5ForConditionalGeneration",
     "Qwen3_5MoeForConditionalGeneration",
+    "Qwen3_6ForConditionalGeneration",
+    "Qwen3_6MoeForConditionalGeneration",
     "Qwen4ForCausalLM",
     "Qwen4MoeForCausalLM",
+    "Qwen4NextForCausalLM",
     "Qwen4ForConditionalGeneration",
+    "Qwen4MoeForConditionalGeneration",
+    "Qwen4VLForConditionalGeneration",
+    "Qwen4VLMoeForConditionalGeneration",
     "Qwen4ExpForConditionalGeneration",
     "Hunyuan4MoeForCausalLM",
     "HYV4FlashForConditionalGeneration",
@@ -134,6 +142,8 @@ def strip_layer_prefix(key: str) -> tuple[int, str] | None:
 
 
 RECIPE_BASIS_FILENAME = "lancet_basis.safetensors"
+COLUMN_MOMENTS_FILENAME = "column_moments.safetensors"
+NON_WEIGHT_SAFETENSORS: frozenset[str] = frozenset({RECIPE_BASIS_FILENAME, COLUMN_MOMENTS_FILENAME})
 RECIPE_SCHEMA_VERSION = "1.0"
 RECIPE_BASIS_NORM_TOLERANCE = 1e-4
 
@@ -211,7 +221,7 @@ def verify_provider_readiness(
         path
         for pattern in _WEIGHT_GLOBS
         for path in checkpoint.glob(pattern)
-        if path.is_file() and path.name != RECIPE_BASIS_FILENAME
+        if path.is_file() and path.name not in NON_WEIGHT_SAFETENSORS
     )
     weight_stats = _inspect_weights(weight_files, checks, errors)
     max_abs_weight = weight_stats["max_abs_weight"]
@@ -354,6 +364,8 @@ def _extract_state_dict(source: Path | str | dict[str, Any] | Any) -> dict[str, 
     if path.is_dir():
         state: dict[str, Any] = {}
         for weight_file in sorted(path.glob("*.safetensors")):
+            if weight_file.name in NON_WEIGHT_SAFETENSORS:
+                continue
             state.update(_safetensors_load_file(str(weight_file), device="cpu"))
         return state
     if path.is_file():
@@ -686,8 +698,8 @@ def _inspect_weights(
     crest_factors: list[float] = []
     outlier_layers: list[dict[str, Any]] = []
     for path in weight_files:
-        if path.name == RECIPE_BASIS_FILENAME:
-            continue  # Lancet recipe basis artifact, not model weights
+        if path.name in NON_WEIGHT_SAFETENSORS:
+            continue  # Lancet recipe / moment artifact, not model weights
         payload = _load_weights(path, errors)
         for key, tensor in _iter_tensors(payload):
             if "lora_" in key.lower():

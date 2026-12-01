@@ -25,6 +25,19 @@ from sml.surgery.cka import (
     get_transformer_layers,
     is_router_weight_key,
 )
+
+try:  # Router/frozen-structure helpers (available since the v3.1 cka split).
+    from sml.surgery.cka import (  # type: ignore[assignment]
+        _ROUTER_WEIGHT_KEY_RE,
+        _is_frozen_structure_key,
+    )
+except ImportError:  # pragma: no cover - defensive fallback for older cka revisions
+    _ROUTER_WEIGHT_KEY_RE = None
+
+    def _is_frozen_structure_key(key: str) -> bool:
+        return False
+
+
 from sml.surgery.probes import (
     COT_REASONING_ANCHOR_PAIRS,
     REASONING_ANCHOR_PAIRS,
@@ -43,6 +56,27 @@ class UnsupportedForwardArchError(RuntimeError):
     """Raised when a checkpoint cannot be loaded for real forward-pass calibration."""
 
 
+RENORM_COL_GUARD: float = 0.25
+"""Floor (as a fraction of the original column norm) for degenerate-column renorm caps."""
+
+NON_WEIGHT_SAFETENSORS: frozenset[str] = frozenset(
+    {"lancet_basis.safetensors", "column_moments.safetensors"}
+)
+"""Auxiliary safetensors files that must never be treated as model weight shards."""
+
+
+def _resolve_module_path(root: torch.nn.Module, path: str) -> torch.nn.Module | None:
+    """Resolve a dotted attribute path on a module; ``None`` when any hop is missing."""
+    module: Any = root
+    for part in path.split("."):
+        module = getattr(module, part, None)
+        if module is None:
+            return None
+    if isinstance(module, torch.nn.Module):
+        return module
+    return None
+
+
 def calibrate_streaming_moe_basis_from_activations(
     model_dir: Path | str,
     selected_layers: Sequence[int],
@@ -59,6 +93,9 @@ def calibrate_streaming_moe_basis_from_activations(
     load_in_4bit: bool = False,
     anchor_texts: Sequence[str] | None = None,
     target_pairs: Sequence[tuple[str, str]] | None = None,
+    min_selectivity_threshold: float = 0.25,
+    collect_column_moments: bool = False,
+    moments_out_path: Path | str | None = None,
 ) -> tuple[dict[int, torch.Tensor], dict[int, dict[str, Any]], dict[str, Any]]:
     """Calibrate a Lancet basis + expert profiles from real GPU forward passes.
 
@@ -397,6 +434,7 @@ def calibrate_streaming_moe_basis_from_activations(
     # ---- build the bi-projected basis per layer ----
     layer_bases: dict[int, torch.Tensor] = {}
     expert_profiles: dict[int, dict[str, Any]] = {}
+    signed_target_dirs: dict[int, torch.Tensor] = {}
     anchor_rank = 0
     basis_rank = 0
 
@@ -442,6 +480,24 @@ def calibrate_streaming_moe_basis_from_activations(
             layer_bases[idx] = U_target
             basis_rank = int(U_target.shape[0])
 
+        # ---- signed target direction (canonical basis orientation) ----
+        if H_pos.shape[0] > 0 and H_neg.shape[0] > 0:
+            delta_bar = (H_pos - H_neg[: H_pos.shape[0]]).to(torch.float32).mean(dim=0)
+            signed_dir = compute_signed_target_direction(layer_bases[idx], delta_bar)
+            # Canonicalize basis rows against the signed delta so downstream
+            # consumers see a stable sign convention.
+            ref = delta_bar.reshape(-1)
+            rows = []
+            for row in layer_bases[idx]:
+                flat = row.reshape(-1).to(torch.float32)
+                if float(torch.dot(flat, ref)) < 0.0:
+                    flat = -flat
+                rows.append(flat)
+            layer_bases[idx] = torch.stack(rows, dim=0).contiguous()
+            signed_target_dirs[idx] = signed_dir
+        else:
+            signed_target_dirs[idx] = compute_signed_target_direction(layer_bases[idx], None)
+
         # ---- router selectivity from real routing frequencies ----
         if num_experts is not None:
             f_target = router_counts_by_layer["f_target"].get(idx, {})
@@ -455,14 +511,396 @@ def calibrate_streaming_moe_basis_from_activations(
                 s_value = (ft - fa) / (ft + fa + 1e-6)
                 selectivity.append(float(max(0.0, min(1.0, s_value))))
             s_tensor = torch.tensor(selectivity, dtype=torch.float32)
+            # Contract: ``selective_weights`` stays a 1D tensor of shape (E,)
+            # so downstream consumers can index ``.shape`` / ``.detach()``.
+            selective_weights = s_tensor.contiguous()
+            selective_indices = [
+                e for e in range(E) if float(s_tensor[e].item()) >= float(min_selectivity_threshold)
+            ]
             expert_profiles[idx] = {
                 "num_experts": E,
                 "f_target": {str(e): f_target.get(e, 0.0) for e in range(E)},
                 "f_anchor": {str(e): f_anchor.get(e, 0.0) for e in range(E)},
-                "selective_weights": s_tensor.contiguous(),
+                "selective_weights": selective_weights,
+                "selective_indices": selective_indices,
+                "min_selectivity_threshold": float(min_selectivity_threshold),
                 "beta": 1.0,
                 "eps": 1e-6,
             }
+
+    # ---- Pass 2: column moments from real module activations ----
+    column_moments: dict[int, dict[str, dict[str, torch.Tensor]]] = {}
+    if collect_column_moments:
+        max_length = int(getattr(text_cfg, "max_position_embeddings", 0) or 512)
+        sums: dict[tuple[int, str], dict[str, Any]] = {}
+
+        def _slot(idx: int, key: str) -> dict[str, Any]:
+            return sums.setdefault(
+                (idx, key),
+                {
+                    "sum_target": None,
+                    "n_target": 0,
+                    "sum_anchor": None,
+                    "sum_sq_anchor": None,
+                    "n_anchor": 0,
+                },
+            )
+
+        def _accum(slot: dict[str, Any], group: str, mat: torch.Tensor) -> None:
+            mat = mat.detach()
+            if mat.ndim == 1:
+                mat = mat.reshape(1, -1)
+            if mat.shape[0] == 0:
+                return
+            mat64 = mat.to(dtype=torch.float64, device="cpu")
+            if group == "target":
+                slot["sum_target"] = (
+                    mat64.sum(dim=0)
+                    if slot["sum_target"] is None
+                    else slot["sum_target"] + mat64.sum(dim=0)
+                )
+                slot["n_target"] += int(mat64.shape[0])
+            else:
+                slot["sum_anchor"] = (
+                    mat64.sum(dim=0)
+                    if slot["sum_anchor"] is None
+                    else slot["sum_anchor"] + mat64.sum(dim=0)
+                )
+                slot["sum_sq_anchor"] = (
+                    mat64.square().sum(dim=0)
+                    if slot["sum_sq_anchor"] is None
+                    else slot["sum_sq_anchor"] + mat64.square().sum(dim=0)
+                )
+                slot["n_anchor"] += int(mat64.shape[0])
+
+        moments_handles: list[Any] = []
+        _slot_map: dict[int, dict[str, Any]] = {}
+        _expert_ctx: dict[int, dict[str, Any]] = {}
+        for idx in layer_bases:
+            layer = layers[idx]
+            components = get_moe_layer_components(layer)
+            selective_layer = expert_profiles.get(idx, {}).get("selective_indices") or []
+            state: dict[str, Any] = {"start": 0, "end": 0, "group": ""}
+
+            def _slice(vec: torch.Tensor, _state: dict[str, Any] = state) -> torch.Tensor:
+                start, end = int(_state["start"]), int(_state["end"])
+                return vec[start:end]
+
+            if components["o_proj"] is not None:
+
+                def _o_proj_hook(
+                    _mod: Any, args: Any, _out: Any, _idx: int = idx, _state: dict[str, Any] = state
+                ) -> None:
+                    act = args[0].detach().reshape(-1, args[0].shape[-1]).to(torch.float32)
+                    _accum(_slot(_idx, "o_proj"), _state["group"], _slice(act))
+
+                moments_handles.append(components["o_proj"].register_forward_hook(_o_proj_hook))
+
+            for mod in components["hybrid_attn_out_projs"]:
+                if mod is components["o_proj"]:
+                    continue
+
+                def _hybrid_hook(
+                    _mod: Any, args: Any, _out: Any, _idx: int = idx, _state: dict[str, Any] = state
+                ) -> None:
+                    act = args[0].detach().reshape(-1, args[0].shape[-1]).to(torch.float32)
+                    _accum(_slot(_idx, "o_proj"), _state["group"], _slice(act))
+
+                moments_handles.append(mod.register_forward_hook(_hybrid_hook))
+
+            if not components["is_moe"]:
+                mlp_down = _resolve_module_path(layer, "mlp.down_proj")
+                if mlp_down is not None:
+
+                    def _mlp_hook(
+                        _mod: Any,
+                        args: Any,
+                        _out: Any,
+                        _idx: int = idx,
+                        _state: dict[str, Any] = state,
+                    ) -> None:
+                        act = args[0].detach().reshape(-1, args[0].shape[-1]).to(torch.float32)
+                        _accum(_slot(_idx, "mlp_down_proj"), _state["group"], _slice(act))
+
+                    moments_handles.append(mlp_down.register_forward_hook(_mlp_hook))
+                continue
+
+            shared_down = components["shared_down_proj"]
+            mlp_mod = _resolve_module_path(layer, "mlp") or _resolve_module_path(
+                layer, "block_sparse_moe"
+            )
+            if shared_down is not None:
+                gate_fn = (
+                    getattr(mlp_mod, "shared_expert_gate", None) if mlp_mod is not None else None
+                )
+                if callable(gate_fn):
+
+                    def _gate_pre_hook(
+                        _mod: Any,
+                        args: Any,
+                        _idx: int = idx,
+                        _state: dict[str, Any] = state,
+                        _gate: Any = gate_fn,
+                    ) -> None:
+                        h_act = args[0].detach().to(torch.float32)
+                        _state["gate_act"] = torch.sigmoid(_gate(h_act).to(torch.float32)).reshape(
+                            -1, 1
+                        )
+
+                    moments_handles.append(mlp_mod.register_forward_pre_hook(_gate_pre_hook))
+
+                def _shared_hook(
+                    _mod: Any,
+                    args: Any,
+                    _out: Any,
+                    _idx: int = idx,
+                    _state: dict[str, Any] = state,
+                ) -> None:
+                    act = args[0].detach().to(torch.float32)
+                    act = act.reshape(-1, act.shape[-1])
+                    gate_act = _state.get("gate_act")
+                    if gate_act is not None and gate_act.shape[0] == act.shape[0]:
+                        act = act * gate_act.to(act.device)
+                    _accum(_slot(_idx, "shared_down_proj"), _state["group"], _slice(act))
+
+                moments_handles.append(shared_down.register_forward_hook(_shared_hook))
+
+            routed_up = components["routed_expert_up_proj"]
+            expert_state: dict[str, Any] = {
+                "h_in": None,
+                "topk_w": None,
+                "topk_idx": None,
+                "manual_eval": False,
+            }
+
+            if routed_up is not None:
+
+                def _routed_up_hook(
+                    _mod: Any,
+                    args: Any,
+                    _idx: int = idx,
+                    _state: dict[str, Any] = state,
+                ) -> None:
+                    act = args[0].detach().reshape(-1, args[0].shape[-1]).to(torch.float32)
+                    _accum(_slot(_idx, "routed_expert_up_proj"), _state["group"], _slice(act))
+
+                moments_handles.append(routed_up.register_forward_hook(_routed_up_hook))
+
+            if mlp_mod is not None:
+
+                def _mlp_in_hook(
+                    _mod: Any,
+                    args: Any,
+                    _state: dict[str, Any] = expert_state,
+                    _layer_state: dict[str, Any] = state,
+                ) -> None:
+                    act = args[0].detach().reshape(-1, args[0].shape[-1])
+                    _state["h_in"] = act[int(_layer_state["start"]) : int(_layer_state["end"])]
+
+                moments_handles.append(mlp_mod.register_forward_pre_hook(_mlp_in_hook))
+
+            if components["router"] is not None:
+
+                def _router_hook(
+                    _mod: Any,
+                    _args: Any,
+                    output: Any,
+                    _state: dict[str, Any] = expert_state,
+                    _idx: int = idx,
+                ) -> None:
+                    parsed = _extract_topk_routing(output, top_k_experts)
+                    if parsed is None:
+                        return
+                    tk_w, tk_idx = parsed
+                    act_state = _slot_map.get(_idx)
+                    if act_state is None:
+                        return
+                    start, end = int(act_state["start"]), int(act_state["end"])
+                    flat_w = tk_w.reshape(-1, tk_w.shape[-1])[start:end]
+                    flat_i = tk_idx.reshape(-1, tk_idx.shape[-1])[start:end]
+                    _state["topk_w"] = flat_w.detach().to(torch.float32)
+                    _state["topk_idx"] = flat_i.detach().to(torch.long)
+
+                moments_handles.append(components["router"].register_forward_hook(_router_hook))
+
+            _slot_map[idx] = state
+
+            experts = None
+            for path in ("mlp.experts", "experts", "block_sparse_moe.experts"):
+                experts = _resolve_module_path(layer, path)
+                if experts is not None:
+                    break
+            expert_capture: dict[int, torch.Tensor] = {}
+            if experts is not None and selective_layer and isinstance(experts, torch.nn.ModuleList):
+                for e in selective_layer:
+                    down = _find_expert_down_proj(experts[int(e)])
+                    if down is None:
+                        continue
+
+                    def _expert_in_hook(
+                        _mod: Any,
+                        args: Any,
+                        _e: int = int(e),
+                        _store: dict[int, torch.Tensor] = expert_capture,
+                        _state: dict[str, Any] = expert_state,
+                    ) -> None:
+                        # Only capture during our own manual re-evaluation,
+                        # never during the model's full forward pass.
+                        if not _state.get("manual_eval", False):
+                            return
+                        _store[_e] = args[0].detach().to(torch.float32)
+
+                    moments_handles.append(down.register_forward_pre_hook(_expert_in_hook))
+
+            _expert_ctx[idx] = {
+                "components": components,
+                "experts": experts,
+                "selective": selective_layer,
+                "capture": expert_capture,
+                "state": expert_state,
+            }
+
+        def _finalize_experts(idx: int) -> None:
+            ctx = _expert_ctx.get(idx)
+            if ctx is None:
+                return
+            experts = ctx["experts"]
+            if experts is None:
+                return
+            capture = ctx["capture"]
+            state = ctx["state"]
+            components = ctx["components"]
+            h_act = state.get("h_in")
+            topk_w = state.get("topk_w")
+            topk_idx = state.get("topk_idx")
+            if h_act is None or topk_w is None or topk_idx is None or h_act.shape[0] == 0:
+                return
+            routed_up = components["routed_expert_up_proj"]
+            routed_down = components["routed_expert_down_proj"]
+            h_exp_in = routed_down(h_act) if routed_down is not None else h_act
+            if isinstance(experts, torch.nn.ModuleList):
+                # Re-evaluate each selective expert manually on the pooled
+                # tokens it routed for, weighting by the router probability.
+                for e in ctx["selective"]:
+                    e = int(e)
+                    mask_e = (topk_idx == e).any(dim=-1)
+                    if not bool(mask_e.any()):
+                        continue
+                    tok_idx_e = mask_e.nonzero(as_tuple=False).reshape(-1)
+                    w_e = torch.where(
+                        topk_idx[tok_idx_e] == e,
+                        topk_w[tok_idx_e],
+                        torch.zeros_like(topk_w[tok_idx_e]),
+                    ).sum(dim=-1)
+                    state["manual_eval"] = True
+                    try:
+                        experts[e](h_exp_in[tok_idx_e])
+                    finally:
+                        state["manual_eval"] = False
+                    a_e = capture.pop(e, None)
+                    if a_e is not None:
+                        _accum(
+                            _slot(idx, f"expert_{e}"),
+                            state["group"],
+                            a_e.to(torch.float32) * w_e[:, None].to(a_e.device, torch.float32),
+                        )
+            elif hasattr(experts, "gate_up_proj") and hasattr(experts, "down_proj"):
+                # 3D-packed experts: compute the post-SwiGLU activations
+                # directly from the packed weights.
+                expected_out_dim = (
+                    int(routed_up.weight.shape[1])
+                    if routed_up is not None
+                    else int(layer_bases[idx].shape[-1])
+                )
+                dp = experts.down_proj
+                d_ff = (
+                    int(dp.shape[1])
+                    if (
+                        dp.ndim == 3
+                        and int(dp.shape[2]) == expected_out_dim
+                        and int(dp.shape[1]) != expected_out_dim
+                    )
+                    else int(dp.shape[2])
+                )
+                for e in ctx["selective"]:
+                    e = int(e)
+                    mask_e = (topk_idx == e).any(dim=-1)
+                    if not bool(mask_e.any()):
+                        continue
+                    tok_idx_e = mask_e.nonzero(as_tuple=False).reshape(-1)
+                    w_e = torch.where(
+                        topk_idx[tok_idx_e] == e,
+                        topk_w[tok_idx_e],
+                        torch.zeros_like(topk_w[tok_idx_e]),
+                    ).sum(dim=-1)
+                    x_e = h_exp_in[tok_idx_e].to(torch.float32)
+                    gup = (
+                        experts.gate_up_proj[e].detach().to(device=x_e.device, dtype=torch.float32)
+                    )
+                    gate_up = x_e @ gup if int(gup.shape[0]) == int(x_e.shape[-1]) else x_e @ gup.T
+                    is_gated = int(gate_up.shape[-1]) == 2 * d_ff
+                    act_fn = getattr(experts, "act_fn", None) or (
+                        torch.nn.functional.silu if is_gated else torch.tanh
+                    )
+                    a_e = (
+                        act_fn(gate_up[:, :d_ff]) * gate_up[:, d_ff:]
+                        if is_gated
+                        else act_fn(gate_up)
+                    )
+                    _accum(
+                        _slot(idx, f"expert_{e}"),
+                        state["group"],
+                        a_e * w_e[:, None].to(a_e.device, torch.float32),
+                    )
+
+        try:
+            for group_name, texts in (
+                ("target", target_pos_texts),
+                ("anchor", list(anchor_texts) + list(target_neg_texts)),
+            ):
+                for text in texts:
+                    enc = tokenizer(
+                        text, return_tensors="pt", truncation=True, max_length=max_length
+                    )
+                    ids_list = [int(t) for t in enc["input_ids"][0].tolist()]
+                    start, end = _pool_offsets(text, ids_list)
+                    for _idx, st in _slot_map.items():
+                        st["start"], st["end"], st["group"] = start, end, group_name
+                    for ctx in _expert_ctx.values():
+                        ctx["state"]["group"] = group_name
+                    with torch.inference_mode():
+                        model(input_ids=enc["input_ids"].to(device))
+                    for idx in _slot_map:
+                        _finalize_experts(idx)
+            for (idx, key), slot in sums.items():
+                mean_target = (
+                    (slot["sum_target"] / max(slot["n_target"], 1)).to(torch.float32).cpu()
+                    if slot["sum_target"] is not None
+                    else torch.zeros(0)
+                )
+                mean_anchor = (
+                    (slot["sum_anchor"] / max(slot["n_anchor"], 1)).to(torch.float32).cpu()
+                    if slot["sum_anchor"] is not None
+                    else torch.zeros(0)
+                )
+                rms_anchor = (
+                    (slot["sum_sq_anchor"] / max(slot["n_anchor"], 1))
+                    .clamp_min(0.0)
+                    .sqrt()
+                    .to(torch.float32)
+                    .cpu()
+                    if slot["sum_sq_anchor"] is not None
+                    else torch.zeros(0)
+                )
+                column_moments.setdefault(idx, {})[key] = {
+                    "mean_target": mean_target,
+                    "mean_anchor": mean_anchor,
+                    "rms_anchor": rms_anchor,
+                }
+        finally:
+            for handle in moments_handles:
+                handle.remove()
+            moments_handles.clear()
 
     # ---- cleanup before returning ----
     del model
@@ -485,7 +923,13 @@ def calibrate_streaming_moe_basis_from_activations(
         "anchor_rank": anchor_rank,
         "basis_rank": basis_rank,
         "pool_mode": pool_mode,
+        "signed_target_dirs": signed_target_dirs,
     }
+    if collect_column_moments:
+        meta["column_moments"] = column_moments
+        if moments_out_path is not None:
+            save_column_moments(moments_out_path, column_moments, signed_target_dirs)
+            meta["moments_out_path"] = str(moments_out_path)
     return layer_bases, expert_profiles, meta
 
 
@@ -1417,6 +1861,428 @@ def project_and_snap_subspace_norm_preserving(
     return best_w.to(device=orig_device, dtype=orig_dtype)
 
 
+def compute_signed_target_direction(
+    basis: list[torch.Tensor] | torch.Tensor,
+    mean_contrast_delta: torch.Tensor | None = None,
+    *,
+    eps: float = 1e-8,
+) -> torch.Tensor:
+    """Canonicalize basis row signs and derive the signed target direction ``r_hat``.
+
+    Each row of the orthonormalized basis ``U_l`` is sign-canonicalized against
+    ``mean_contrast_delta`` when provided (positive alignment), otherwise against
+    its largest-magnitude coordinate. The signed target direction is the
+    in-basis component of the mean contrast delta, normalized; when the delta
+    vanishes (or is not given) the first canonical basis row is returned.
+    """
+    if isinstance(basis, torch.Tensor):
+        device = basis.device
+    elif basis:
+        device = torch.as_tensor(basis[0]).device
+    else:
+        device = torch.device("cpu")
+    rows = _orthonormalize_basis(basis, device=device)
+    rows = [r.reshape(-1).to(torch.float32) for r in rows if r.numel() > 0]
+    if not rows:
+        return torch.zeros(0, dtype=torch.float32, device=device)
+    U = torch.stack(rows, dim=0)
+    delta: torch.Tensor | None = None
+    if mean_contrast_delta is not None:
+        candidate = mean_contrast_delta.detach().reshape(-1).to(torch.float32)
+        if candidate.shape[-1] == U.shape[-1]:
+            delta = candidate
+    for k in range(U.shape[0]):
+        u_k = U[k]
+        if delta is not None and abs(float(torch.dot(u_k, delta).item())) > 1e-12:
+            if float(torch.dot(u_k, delta).item()) < 0:
+                u_k = -u_k
+        else:
+            pivot = int(torch.argmax(u_k.abs()).item())
+            if float(u_k[pivot].item()) < 0:
+                u_k = -u_k
+        U[k] = u_k
+    if delta is not None:
+        r_eff = U.T @ (U @ delta)
+        if float(r_eff.norm().item()) > eps:
+            return r_eff / r_eff.norm()
+    u_0 = U[0]
+    return u_0 / u_0.norm().clamp_min(eps)
+
+
+def _pullback_latent_dirs_and_target(
+    orig_w_up: torch.Tensor | None,
+    base_dirs: list[torch.Tensor],
+    expert_out_dim: int,
+    signed_target_dir: torch.Tensor | None = None,
+    *,
+    eps: float = 1e-8,
+) -> tuple[list[torch.Tensor], torch.Tensor | None]:
+    """Pull hidden-size directions back through a LatentMoE up projection.
+
+    When ``orig_w_up`` has shape ``(basis_dim, expert_out_dim)`` and the base
+    directions live in the uncompressed ``basis_dim`` space, the directions are
+    re-orthonormalized via QR on ``W_up^T U`` and the signed target direction is
+    pulled back through the exact adjoint ``W_up^T`` and re-normalized.
+    """
+    if orig_w_up is None or not base_dirs:
+        return list(base_dirs), signed_target_dir
+    basis_dim = int(torch.as_tensor(base_dirs[0]).numel())
+    w_up_f = orig_w_up.detach().to(torch.float32)
+    if expert_out_dim == basis_dim or tuple(w_up_f.shape) != (basis_dim, expert_out_dim):
+        return list(base_dirs), signed_target_dir
+    u_mat = torch.stack([d.detach().reshape(-1).to(torch.float32) for d in base_dirs], dim=1)
+    q = torch.linalg.qr(w_up_f.T @ u_mat)[0]
+    pulled = [q[:, i].contiguous() for i in range(q.shape[1])]
+    if signed_target_dir is None:
+        return pulled, None
+    r_lat_raw = w_up_f.T @ signed_target_dir.detach().reshape(-1).to(torch.float32)
+    if float(r_lat_raw.norm().item()) > eps:
+        return pulled, r_lat_raw / r_lat_raw.norm()
+    return pulled, (pulled[0] if pulled and pulled[0].numel() else None)
+
+
+def compute_soft_column_gates(
+    weight: torch.Tensor,
+    directions: list[torch.Tensor] | torch.Tensor,
+    *,
+    mean_target: torch.Tensor,
+    mean_anchor: torch.Tensor,
+    rms_anchor: torch.Tensor,
+    signed_target_dir: torch.Tensor | None = None,
+    s_floor: float = 0.35,
+    s_max: float = 1.0,
+    tau: float | None = None,
+    eps: float = 1e-6,
+) -> dict[str, Any]:
+    """Compute atom-resolved soft-column gates for a ``(d_out, d_in)`` weight.
+
+    Columns aligned with the signed target direction (positive ``lambda_f``)
+    receive a floor-to-max soft scale ``s_floor + (s_max - s_floor) * eta/(eta+tau)``
+    with the self-calibrating median ``tau``; anti-aligned columns are frozen
+    allies at exactly ``0.0``.
+    """
+    w_f = weight.detach().to(torch.float32)
+    d_in = int(w_f.shape[1])
+    basis = _orthonormalize_basis(directions, device=w_f.device)
+    if not basis:
+        return {
+            "column_scales": torch.zeros(d_in, device=w_f.device, dtype=torch.float32),
+            "lambda_load": torch.zeros(d_in, device=w_f.device, dtype=torch.float32),
+            "efficiency": torch.zeros(d_in, device=w_f.device, dtype=torch.float32),
+            "tau": 1.0,
+            "ally_fraction": 1.0,
+        }
+    U_mat = torch.stack(basis, dim=0)
+    if signed_target_dir is not None:
+        r_hat = signed_target_dir.detach().to(device=w_f.device, dtype=torch.float32).reshape(-1)
+    else:
+        r_hat = compute_signed_target_direction(basis)
+    mu_t = mean_target.detach().to(device=w_f.device, dtype=torch.float32).reshape(-1)
+    mu_a = mean_anchor.detach().to(device=w_f.device, dtype=torch.float32).reshape(-1)
+    rms_a = (
+        rms_anchor.detach().to(device=w_f.device, dtype=torch.float32).reshape(-1).clamp_min(0.0)
+    )
+    col_dot = w_f.T @ r_hat
+    lambda_vec = (mu_t - mu_a) * col_dot
+    proj_col_norm = (U_mat @ w_f).norm(p=2, dim=0)
+    cost = proj_col_norm * rms_a
+    eta_vec = torch.clamp(lambda_vec, min=0.0) / (cost + eps)
+    pos_mask = lambda_vec > 0
+    if tau is None:
+        if bool(pos_mask.any()):
+            tau_val = float(torch.median(eta_vec[pos_mask]).clamp_min(1e-8).item())
+        else:
+            tau_val = 1.0
+    else:
+        tau_val = max(float(tau), 1e-8)
+    s_pos = s_floor + (s_max - s_floor) * (eta_vec / (eta_vec + tau_val))
+    s_vec = torch.where(pos_mask, s_pos, torch.zeros_like(eta_vec)).clamp(0.0, 1.0)
+    return {
+        "column_scales": s_vec,
+        "lambda_load": lambda_vec,
+        "efficiency": eta_vec,
+        "tau": tau_val,
+        "ally_fraction": float((~pos_mask).float().mean().item()),
+    }
+
+
+def project_out_subspace_column_gated(
+    weight: torch.Tensor,
+    directions: list[torch.Tensor] | torch.Tensor,
+    *,
+    column_scales: torch.Tensor | None = None,
+    scale: float = 1.0,
+    preserve_col_norm: bool = True,
+    renorm_guard: float = RENORM_COL_GUARD,
+    max_block_cf: float | None = None,
+    block_size: int = 16,
+) -> torch.Tensor:
+    """Column-gated Lancet projection with per-column norm preservation.
+
+    Unlike the row-norm-preserving projection, the residual is scaled per input
+    column by ``s_tilde`` so ally columns (``s == 0``) are restored bit-for-bit,
+    and columns whose norm would collapse below ``renorm_guard * original`` are
+    capped instead of blown up.
+    """
+    orig_device = weight.device
+    orig_dtype = weight.dtype
+    if max_block_cf is not None and max_block_cf > 0:
+        w_hyg = regularize_microblock_crest_factor(
+            weight, block_size=block_size, max_block_cf=max_block_cf
+        )
+    else:
+        w_hyg = weight
+    w_f = w_hyg.detach().to(torch.float32)
+    basis = _orthonormalize_basis(directions, device=w_f.device)
+    if not basis:
+        return w_hyg.to(device=orig_device, dtype=orig_dtype)
+    U_mat = torch.stack(basis, dim=0)
+    active_mask_1d: torch.Tensor | None = None
+    if column_scales is not None:
+        s_tilde = (
+            float(scale)
+            * column_scales.detach().to(device=w_f.device, dtype=torch.float32).reshape(-1)
+        ).clamp(0.0, 1.0)
+        active_mask_1d = s_tilde > 0
+        w_proj = w_f - (U_mat.T @ (U_mat @ w_f)) * s_tilde.unsqueeze(0)
+    else:
+        s_scalar = float(scale)
+        w_proj = w_f - s_scalar * (U_mat.T @ (U_mat @ w_f))
+    if preserve_col_norm:
+        orig_col_norms = w_f.norm(p=2, dim=0)
+        new_col_norms = w_proj.norm(p=2, dim=0)
+        denom = torch.maximum(new_col_norms, orig_col_norms * float(renorm_guard)).clamp_min(1e-12)
+        gamma = torch.where(
+            new_col_norms > 1e-12, orig_col_norms / denom, torch.zeros_like(orig_col_norms)
+        )
+        w_proj = w_proj * gamma.unsqueeze(0)
+    out = w_proj.to(device=orig_device, dtype=orig_dtype)
+    if active_mask_1d is not None and bool((~active_mask_1d).any()):
+        ally_mask = (~active_mask_1d).to(orig_device)
+        out = out.clone()
+        out[:, ally_mask] = weight[:, ally_mask]
+    return out
+
+
+def project_and_snap_subspace_column_gated(
+    weight: torch.Tensor,
+    directions: list[torch.Tensor] | torch.Tensor,
+    *,
+    column_scales: torch.Tensor | None = None,
+    scale: float = 1.0,
+    snap_mode: str = "hybrid_nvfp4_int4",
+    num_iters: int = 4,
+    step_size: float = 0.75,
+    block_size: int = 16,
+    max_block_cf: float | None = 3.2,
+    preserve_bf16_nullspace: bool = False,
+    preserve_col_norm: bool = True,
+    renorm_guard: float = RENORM_COL_GUARD,
+    max_rel_drift: float = 0.02,
+) -> torch.Tensor:
+    """Column-gated Lancet projection followed by quantization-aware snapping.
+
+    Column-wise counterpart of ``project_and_snap_subspace_norm_preserving``:
+    the leak metric and drift budget are masked to the active (``s_tilde > 0``)
+    columns so ally columns stay bit-for-bit identical to the raw weight.
+
+    Raises:
+        ValueError: If ``snap_mode`` is not a supported mode.
+    """
+    allowed_modes = ("nvfp4_b16", "int4_b32", "hybrid_nvfp4_int4")
+    if snap_mode not in allowed_modes:
+        raise ValueError(f"Unsupported snap_mode: {snap_mode!r}; expected one of {allowed_modes}")
+
+    orig_device = weight.device
+    orig_dtype = weight.dtype
+    raw_weight_work = weight
+    if orig_device.type == "cpu" and torch.cuda.is_available():
+        raw_weight_work = weight.to(device="cuda")
+    work_device = raw_weight_work.device
+
+    w_lancet = project_out_subspace_column_gated(
+        raw_weight_work,
+        directions,
+        column_scales=column_scales,
+        scale=scale,
+        preserve_col_norm=preserve_col_norm,
+        renorm_guard=renorm_guard,
+        max_block_cf=max_block_cf,
+        block_size=block_size,
+    ).to(torch.float32)
+
+    if column_scales is not None:
+        s_tilde = (
+            float(scale)
+            * column_scales.detach().to(device=work_device, dtype=torch.float32).reshape(-1)
+        ).clamp(0.0, 1.0)
+        active_mask_1d = s_tilde > 0
+    else:
+        active_mask_1d = torch.ones(w_lancet.shape[1], dtype=torch.bool, device=work_device)
+    w_lancet[:, ~active_mask_1d] = raw_weight_work[:, ~active_mask_1d].to(torch.float32)
+
+    basis = _orthonormalize_basis(directions, device=work_device)
+    if not basis or not bool(active_mask_1d.any()):
+        return weight.clone()
+    U_mat = torch.stack(basis, dim=0)
+    active_mask = active_mask_1d.to(torch.float32).unsqueeze(0)
+
+    def _simulate_q4(w_f32: torch.Tensor) -> torch.Tensor:
+        if snap_mode == "nvfp4_b16":
+            return quantize_nvfp4_e2m1(w_f32, block_size=block_size)
+        if snap_mode == "int4_b32":
+            return quantize_tensor_groupwise(w_f32, bits=4, group_size=32)
+        nv = quantize_nvfp4_e2m1(w_f32, block_size=block_size)
+        i4 = quantize_tensor_groupwise(w_f32, bits=4, group_size=32)
+        return 0.5 * nv + 0.5 * i4
+
+    P_star = U_mat @ w_lancet
+
+    def _leak(w: torch.Tensor) -> float:
+        return float(((U_mat @ _simulate_q4(w) - P_star) * active_mask).norm().item())
+
+    best_w = w_lancet.clone()
+    best_leak = _leak(w_lancet)
+    w_curr = w_lancet.clone()
+    target_col_norms = w_lancet.norm(p=2, dim=0)
+    w_lancet_norm = float(w_lancet.norm().item())
+
+    for _ in range(num_iters):
+        E_k = U_mat.T @ ((U_mat @ _simulate_q4(w_curr) - P_star) * active_mask)
+        w_next = w_curr - step_size * E_k
+        if preserve_bf16_nullspace:
+            w_next = w_next - U_mat.T @ ((U_mat @ w_next - P_star) * active_mask)
+
+        diff = (w_next - w_lancet) * active_mask
+        rel_drift = float(diff.norm().item()) / (w_lancet_norm + 1e-8)
+        if rel_drift > max_rel_drift:
+            w_next = w_lancet + (w_next - w_lancet) * (max_rel_drift / rel_drift)
+
+        if preserve_col_norm:
+            new_col_norms = w_next.norm(p=2, dim=0)
+            w_next = w_next * (target_col_norms / new_col_norms.clamp_min(1e-12)).unsqueeze(0)
+
+        w_next[:, ~active_mask_1d] = raw_weight_work[:, ~active_mask_1d].to(torch.float32)
+        leak_next = _leak(w_next)
+        rel_drift_next = float(((w_next - w_lancet) * active_mask).norm().item()) / (
+            w_lancet_norm + 1e-8
+        )
+        if rel_drift_next <= max_rel_drift + 1e-5 and leak_next < best_leak:
+            best_leak = leak_next
+            best_w = w_next.clone()
+
+        w_curr = w_next
+
+    best_w_out = best_w.to(device=orig_device, dtype=orig_dtype)
+    if bool((~active_mask_1d).any()):
+        ally_mask = (~active_mask_1d).to(orig_device)
+        best_w_out = best_w_out.clone()
+        best_w_out[:, ally_mask] = weight[:, ally_mask]
+    return best_w_out
+
+
+def save_column_moments(
+    path: str | Path,
+    column_moments: dict[int, dict[str, dict[str, torch.Tensor]]],
+    signed_target_dirs: dict[int, torch.Tensor] | None = None,
+) -> Path:
+    """Persist per-layer column moments + signed target dirs to safetensors."""
+    out_path = Path(path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    flat: dict[str, torch.Tensor] = {}
+    for idx, per_target in column_moments.items():
+        for target_key, tensors in per_target.items():
+            for stat_name, tensor in tensors.items():
+                flat[f"layer_{int(idx)}.{target_key}.{stat_name}"] = (
+                    tensor.detach().reshape(-1).to(torch.float32).cpu()
+                )
+    if signed_target_dirs is not None:
+        for idx, tensor in signed_target_dirs.items():
+            flat[f"layer_{int(idx)}.signed_target_dir"] = (
+                tensor.detach().reshape(-1).to(torch.float32).cpu()
+            )
+    save_file(flat, str(out_path))
+    return out_path
+
+
+def load_column_moments(
+    path: str | Path,
+) -> tuple[dict[int, dict[str, dict[str, torch.Tensor]]], dict[int, torch.Tensor]]:
+    """Load column moments written by ``save_column_moments``."""
+    flat = load_file(str(path))
+    column_moments: dict[int, dict[str, dict[str, torch.Tensor]]] = {}
+    signed_target_dirs: dict[int, torch.Tensor] = {}
+    for key, tensor in flat.items():
+        if not key.startswith("layer_"):
+            continue
+        rest = key[len("layer_") :]
+        layer_str, _, remainder = rest.partition(".")
+        try:
+            idx = int(layer_str)
+        except ValueError:
+            continue
+        if remainder == "signed_target_dir":
+            signed_target_dirs[idx] = tensor
+            continue
+        target_key, _, stat_name = remainder.rpartition(".")
+        if not target_key or not stat_name:
+            continue
+        column_moments.setdefault(idx, {}).setdefault(target_key, {})[stat_name] = tensor
+    return column_moments, signed_target_dirs
+
+
+def _extract_topk_routing(output: Any, top_k: int) -> tuple[torch.Tensor, torch.Tensor] | None:
+    """Extract ``(topk_weights, topk_indices)`` from a router forward output."""
+    if isinstance(output, dict):
+        # Routers may return a mapping of tensors (logits, indices, aux loss...).
+        output = list(output.values())
+    if torch.is_tensor(output):
+        if output.ndim < 1 or output.shape[-1] < 1:
+            return None
+        probs = _router_probs(output)
+        k = min(int(top_k), int(probs.shape[-1]))
+        weights, indices = torch.topk(probs, k, dim=-1)
+        weights = weights / weights.sum(dim=-1, keepdim=True).clamp_min(1e-8)
+        return weights, indices
+    if not isinstance(output, (tuple, list)):
+        return None
+    elements = []
+    for t in output:
+        if isinstance(t, dict):
+            elements.extend(v for v in t.values() if torch.is_tensor(v))
+        elif torch.is_tensor(t):
+            elements.append(t)
+    if not elements:
+        return None
+    int_tensors = [t for t in elements if not t.dtype.is_floating_point and t.ndim >= 1]
+    float_tensors = [t for t in elements if t.dtype.is_floating_point]
+    if int_tensors:
+        tk_indices = int_tensors[0]
+        # Prefer an explicit weight tensor matching the index shape.
+        for t in float_tensors:
+            if t.shape == tk_indices.shape:
+                return t.detach().to(torch.float32), tk_indices
+        # Otherwise gather the weights out of the router logits/probs.
+        for t in float_tensors:
+            if t.shape[:-1] == tk_indices.shape[:-1] and t.shape[-1] > 1:
+                probs = _router_probs(t)
+                weights = torch.gather(
+                    probs, -1, tk_indices.to(device=probs.device, dtype=torch.int64)
+                )
+                return weights.detach().to(torch.float32), tk_indices
+        return None
+    # No integer tensor in the tuple (e.g. ``(router_logits, aux_loss)``):
+    # derive top-k from the first plausible logits tensor.
+    for t in float_tensors:
+        if t.ndim >= 2 and t.shape[-1] > 1:
+            probs = _router_probs(t)
+            k = min(int(top_k), int(probs.shape[-1]))
+            weights, indices = torch.topk(probs, k, dim=-1)
+            weights = weights / weights.sum(dim=-1, keepdim=True).clamp_min(1e-8)
+            return weights.detach().to(torch.float32), indices
+    return None
+
+
 def _as_direction_list(value: torch.Tensor | list[torch.Tensor]) -> list[torch.Tensor]:
     """Normalize a single per-layer direction spec into a list of vectors."""
     if isinstance(value, torch.Tensor):
@@ -1461,6 +2327,14 @@ def _forward_logits(model: torch.nn.Module, input_ids: torch.Tensor) -> torch.Te
     out = model(input_ids)
     if hasattr(out, "logits"):
         return out.logits
+    if isinstance(out, dict):
+        for key in ("logits", "last_hidden_state", "hidden_states"):
+            value = out.get(key)
+            if isinstance(value, torch.Tensor):
+                return value
+        for value in out.values():
+            if isinstance(value, torch.Tensor):
+                return value
     if isinstance(out, tuple):
         return out[0]
     return out
@@ -1556,27 +2430,29 @@ def compute_layer_scr_profile(
                 basis = _orthonormalize_basis(dirs, device=model_device)
 
                 # Signal: removed target projection energy on both weights.
+                components = get_moe_layer_components(layer)
+                attn_proj = components["o_proj"]
+                mlp_proj = (
+                    components["shared_down_proj"]
+                    if components["shared_down_proj"] is not None
+                    else _resolve_module_path(layer, "mlp.down_proj")
+                )
+                proj_modules = [m for m in (attn_proj, mlp_proj) if m is not None]
                 signal = 0.0
-                for weight in (layer.self_attn.o_proj.weight, layer.mlp.down_proj.weight):
-                    w_f = weight.detach().to(dtype=torch.float32)
+                for module in proj_modules:
+                    w_f = module.weight.detach().to(dtype=torch.float32)
                     for r in basis:
                         signal += float((scale * (r @ w_f)).pow(2).sum())
 
                 # Temporarily apply the projection, measure KL, then restore.
-                orig_attn_weight = layer.self_attn.o_proj.weight
-                orig_mlp_weight = layer.mlp.down_proj.weight
-                layer.self_attn.o_proj.weight = torch.nn.Parameter(
-                    project_out_subspace_norm_preserving(
-                        orig_attn_weight, dirs, scale=scale, preserve_row_norm=preserve_row_norm
-                    ),
-                    requires_grad=False,
-                )
-                layer.mlp.down_proj.weight = torch.nn.Parameter(
-                    project_out_subspace_norm_preserving(
-                        orig_mlp_weight, dirs, scale=scale, preserve_row_norm=preserve_row_norm
-                    ),
-                    requires_grad=False,
-                )
+                orig_weights = [module.weight for module in proj_modules]
+                for module in proj_modules:
+                    module.weight = torch.nn.Parameter(
+                        project_out_subspace_norm_preserving(
+                            module.weight, dirs, scale=scale, preserve_row_norm=preserve_row_norm
+                        ),
+                        requires_grad=False,
+                    )
                 try:
                     mod_logits = _forward_logits(model, anchor_input_ids)
                     mod_log_probs = torch.log_softmax(mod_logits.float(), dim=-1)
@@ -1613,8 +2489,8 @@ def compute_layer_scr_profile(
                         kl_cot = 0.0
                         kl = kl_anchor
                 finally:
-                    layer.self_attn.o_proj.weight = orig_attn_weight
-                    layer.mlp.down_proj.weight = orig_mlp_weight
+                    for module, orig_weight in zip(proj_modules, orig_weights, strict=False):
+                        module.weight = orig_weight
 
                 scr = signal / (kl + 1e-6)
                 entry: dict[str, float | int] = {
@@ -2111,20 +2987,21 @@ def apply_lancet_recipe(
             basis = recipe.basis_per_layer[idx]
             layer_scale = recipe.scale * float(recipe.layer_weights.get(idx, 1.0))
 
-            orig_attn_weight = layer.self_attn.o_proj.weight
-            orig_mlp_weight = layer.mlp.down_proj.weight
-            layer.self_attn.o_proj.weight = torch.nn.Parameter(
-                project_out_subspace_norm_preserving(
-                    orig_attn_weight, basis, scale=layer_scale, preserve_row_norm=True
-                ),
-                requires_grad=orig_attn_weight.requires_grad,
+            components = get_moe_layer_components(layer)
+            attn_proj = components["o_proj"]
+            mlp_proj = (
+                components["shared_down_proj"]
+                if components["shared_down_proj"] is not None
+                else _resolve_module_path(layer, "mlp.down_proj")
             )
-            layer.mlp.down_proj.weight = torch.nn.Parameter(
-                project_out_subspace_norm_preserving(
-                    orig_mlp_weight, basis, scale=layer_scale, preserve_row_norm=True
-                ),
-                requires_grad=orig_mlp_weight.requires_grad,
-            )
+            for module in [m for m in (attn_proj, mlp_proj) if m is not None]:
+                orig_weight = module.weight
+                module.weight = torch.nn.Parameter(
+                    project_out_subspace_norm_preserving(
+                        orig_weight, basis, scale=layer_scale, preserve_row_norm=True
+                    ),
+                    requires_grad=orig_weight.requires_grad,
+                )
 
     return target_model
 
@@ -2132,7 +3009,9 @@ def apply_lancet_recipe(
 _TARGET_WEIGHT_KEY_RE = re.compile(
     r"^(?:model\.language_model\.model\.|model\.language_model\.|language_model\.model\."
     r"|language_model\.|model\.llm\.|llm\.|model\.)?"
-    r"layers\.(\d+)\.(self_attn\.o_proj|linear_attn\.out_proj|mlp\.down_proj)\.weight$"
+    r"layers\.(\d+)\.(self_attn\.linear_attn\.out_proj|self_attn\.o_proj"
+    r"|linear_attn\.out_proj|gdn\.out_proj|deltanet\.o_proj|qsa\.o_proj"
+    r"|index_pool\.o_proj|swa\.o_proj|mlp\.down_proj)\.weight$"
 )
 
 
@@ -2176,6 +3055,7 @@ def _resolve_safetensors_shards(checkpoint_dir: Path) -> tuple[list[str], dict[s
         return ["model.safetensors"], None
 
     shard_names = sorted(p.name for p in checkpoint_dir.glob("model-*-of-*.safetensors"))
+    shard_names = [name for name in shard_names if name not in NON_WEIGHT_SAFETENSORS]
     if not shard_names:
         raise FileNotFoundError(f"No safetensors shards found in {checkpoint_dir}")
     return shard_names, None
@@ -2200,6 +3080,8 @@ def _copy_aux_files(src_dir: Path, dst_dir: Path, *, copy_index: bool) -> None:
             _copy_writable_file(index_src, dst_dir / "model.safetensors.index.json")
     for aux_path in sorted(src_dir.glob("*")):
         name = aux_path.name
+        if name in NON_WEIGHT_SAFETENSORS:
+            continue
         if not aux_path.is_file() or name.endswith(".safetensors"):
             # Embedded drafter/MTP weights must survive the streaming copy so
             # the H22 drafter sync can find them in the materialized output.
@@ -2241,6 +3123,91 @@ def _compute_row_crest_factor(weight: torch.Tensor) -> float:
     return float((norms.max() / mean_norm).item())
 
 
+def _apply_column_gated_to_weight(
+    weight: torch.Tensor,
+    dirs: list[torch.Tensor],
+    *,
+    base_scale: float,
+    s_floor: float,
+    s_max: float,
+    fallback_scale: float,
+    moment_dict: dict[str, torch.Tensor] | None,
+    signed_target_dir: torch.Tensor | None,
+    quant_snap: bool,
+    quant_snap_iters: int,
+    quant_snap_eta: float = 0.75,
+    max_block16_crest_factor: float | None,
+    preserve_bf16_nullspace: bool = False,
+    renorm_guard: float = RENORM_COL_GUARD,
+) -> tuple[torch.Tensor, int, int, float]:
+    """Apply the column-gated Lancet projection to a single 2D weight.
+
+    Returns ``(out, ally_count, gated_count, col_rel_drift)`` where
+    ``col_rel_drift`` is the maximum relative column-norm drift over the
+    active columns and the counts describe gate coverage for telemetry.
+    """
+    if (
+        moment_dict is not None
+        and moment_dict.get("mean_target") is not None
+        and int(moment_dict["mean_target"].numel()) == int(weight.shape[1])
+    ):
+        gates = compute_soft_column_gates(
+            weight,
+            dirs,
+            mean_target=moment_dict["mean_target"],
+            mean_anchor=moment_dict["mean_anchor"],
+            rms_anchor=moment_dict["rms_anchor"],
+            signed_target_dir=signed_target_dir,
+            s_floor=s_floor,
+            s_max=s_max,
+        )
+        col_scales = gates["column_scales"]
+        eff_scale = float(base_scale)
+        ally_count = int((col_scales <= 0).sum().item())
+        gated_count = int(col_scales.numel())
+    else:
+        col_scales = None
+        eff_scale = float(fallback_scale)
+        ally_count = 0
+        gated_count = 0
+
+    if quant_snap:
+        out = project_and_snap_subspace_column_gated(
+            weight,
+            dirs,
+            column_scales=col_scales,
+            scale=eff_scale,
+            num_iters=quant_snap_iters,
+            step_size=quant_snap_eta,
+            max_block_cf=(
+                max_block16_crest_factor if max_block16_crest_factor is not None else 3.2
+            ),
+            preserve_bf16_nullspace=preserve_bf16_nullspace,
+            preserve_col_norm=True,
+            renorm_guard=renorm_guard,
+        )
+    else:
+        out = project_out_subspace_column_gated(
+            weight,
+            dirs,
+            column_scales=col_scales,
+            scale=eff_scale,
+            preserve_col_norm=True,
+            renorm_guard=renorm_guard,
+            max_block_cf=max_block16_crest_factor,
+        )
+
+    orig_cn = weight.detach().to(torch.float32).norm(p=2, dim=0)
+    new_cn = out.detach().to(torch.float32).norm(p=2, dim=0)
+    active = orig_cn > 1e-8
+    if bool(active.any()):
+        rel = ((new_cn[active] - orig_cn[active]).abs() / orig_cn[active].clamp_min(1e-12)).max()
+        col_rel_drift = float(rel.item())
+    else:
+        col_rel_drift = 0.0
+    return out, ally_count, gated_count, col_rel_drift
+
+
 def apply_lancet_recipe_streaming(
     checkpoint_dir: str | Path,
     output_dir: str | Path,
@@ -2251,6 +3218,10 @@ def apply_lancet_recipe_streaming(
     quant_snap: bool = False,
     quant_snap_iters: int = 4,
     max_block16_crest_factor: float | None = None,
+    column_gating: bool = False,
+    column_moments: dict[int, dict[str, dict[str, torch.Tensor]]] | None = None,
+    signed_target_dirs: dict[int, torch.Tensor] | None = None,
+    renorm_guard: float = RENORM_COL_GUARD,
 ) -> dict[str, Any]:
     """
     Apply a Lancet recipe to a sharded safetensors checkpoint on disk.
@@ -2281,6 +3252,14 @@ def apply_lancet_recipe_streaming(
             ``quant_snap`` it is passed as ``max_block_cf`` (falling back to
             3.2 when None); without ``quant_snap`` each target weight is first
             regularized with it (``block_size=16``) before the projection.
+        column_gating: If True, use the atom-resolved soft-column projection
+            (H23) with per-layer column moments instead of the row-norm
+            preserving projection.
+        column_moments: Per-layer ``{target_key: {stat: tensor}}`` column
+            moments (``mean_target`` / ``mean_anchor`` / ``rms_anchor``).
+        signed_target_dirs: Optional per-layer signed target directions used
+            by the soft-column gate calibration.
+        renorm_guard: Column renorm guard fraction.
 
     Returns:
         Dict with ``shards_processed``, ``tensors_modified``,
@@ -2300,6 +3279,9 @@ def apply_lancet_recipe_streaming(
     max_row_norm_drift = 0.0
     max_row_crest_factor = 1.0
     peak_disk_shard_bytes = 0
+    ally_protected_columns = 0
+    total_gated_columns = 0
+    max_col_norm_rel_drift = 0.0
 
     tracemalloc.start()
     try:
@@ -2321,33 +3303,64 @@ def apply_lancet_recipe_streaming(
                     continue
 
                 layer_scale = recipe.scale * float(recipe.layer_weights.get(layer_idx, 1.0))
-                orig_row_norms = tensor.detach().to(dtype=torch.float32).norm(p=2, dim=-1)
-                if quant_snap:
-                    # H18: Lancet projection plus quantization-aware snapping.
-                    modified = project_and_snap_subspace_norm_preserving(
+                if column_gating:
+                    target_key = "mlp_down_proj" if _proj_name == "mlp.down_proj" else "o_proj"
+                    moments = (
+                        column_moments.get(layer_idx, {}).get(target_key)
+                        if column_moments is not None
+                        else None
+                    )
+                    signed_dir = (
+                        signed_target_dirs.get(layer_idx)
+                        if signed_target_dirs is not None
+                        else None
+                    )
+                    modified, ally_n, gated_n, col_drift = _apply_column_gated_to_weight(
                         tensor,
                         recipe.basis_per_layer[layer_idx],
-                        scale=layer_scale,
-                        num_iters=quant_snap_iters,
-                        max_block_cf=(
-                            max_block16_crest_factor
-                            if max_block16_crest_factor is not None
-                            else 3.2
-                        ),
-                        preserve_row_norm=preserve_row_norm,
+                        base_scale=layer_scale,
+                        s_floor=0.35,
+                        s_max=1.0,
+                        fallback_scale=layer_scale,
+                        moment_dict=moments,
+                        signed_target_dir=signed_dir,
+                        quant_snap=bool(quant_snap),
+                        quant_snap_iters=quant_snap_iters,
+                        max_block16_crest_factor=max_block16_crest_factor,
+                        renorm_guard=renorm_guard,
                     )
+                    ally_protected_columns += ally_n
+                    total_gated_columns += gated_n
+                    max_col_norm_rel_drift = max(max_col_norm_rel_drift, col_drift)
+                    orig_row_norms = tensor.detach().to(dtype=torch.float32).norm(p=2, dim=-1)
                 else:
-                    proj_input = tensor
-                    if max_block16_crest_factor is not None:
-                        proj_input = regularize_microblock_crest_factor(
-                            tensor, block_size=16, max_block_cf=max_block16_crest_factor
+                    orig_row_norms = tensor.detach().to(dtype=torch.float32).norm(p=2, dim=-1)
+                    if quant_snap:
+                        # H18: Lancet projection plus quantization-aware snapping.
+                        modified = project_and_snap_subspace_norm_preserving(
+                            tensor,
+                            recipe.basis_per_layer[layer_idx],
+                            scale=layer_scale,
+                            num_iters=quant_snap_iters,
+                            max_block_cf=(
+                                max_block16_crest_factor
+                                if max_block16_crest_factor is not None
+                                else 3.2
+                            ),
+                            preserve_row_norm=preserve_row_norm,
                         )
-                    modified = project_out_subspace_norm_preserving(
-                        proj_input,
-                        recipe.basis_per_layer[layer_idx],
-                        scale=layer_scale,
-                        preserve_row_norm=preserve_row_norm,
-                    )
+                    else:
+                        proj_input = tensor
+                        if max_block16_crest_factor is not None:
+                            proj_input = regularize_microblock_crest_factor(
+                                tensor, block_size=16, max_block_cf=max_block16_crest_factor
+                            )
+                        modified = project_out_subspace_norm_preserving(
+                            proj_input,
+                            recipe.basis_per_layer[layer_idx],
+                            scale=layer_scale,
+                            preserve_row_norm=preserve_row_norm,
+                        )
                 if orig_row_norms.numel() > 0:
                     new_row_norms = modified.detach().to(dtype=torch.float32).norm(p=2, dim=-1)
                     drift = float((new_row_norms - orig_row_norms).abs().max().item())
@@ -2393,6 +3406,13 @@ def apply_lancet_recipe_streaming(
         "quant_snap": bool(quant_snap),
         "quant_snap_iters": int(quant_snap_iters),
         "max_block16_crest_factor": max_block16_crest_factor,
+        "column_gating": bool(column_gating),
+        "ally_protected_columns": ally_protected_columns,
+        "total_gated_columns": total_gated_columns,
+        "ally_protection_ratio": (
+            ally_protected_columns / total_gated_columns if total_gated_columns else 0.0
+        ),
+        "max_col_norm_rel_drift": max_col_norm_rel_drift,
     }
 
 
@@ -2411,6 +3431,8 @@ def _parse_router_output(output: Any) -> tuple[torch.Tensor | None, torch.Tensor
     tensor is treated as top-k expert indices; non-tensor and 0-dim entries
     (scalar aux losses) are ignored.
     """
+    if isinstance(output, dict):
+        output = list(output.values())
     if torch.is_tensor(output):
         if output.dtype.is_floating_point:
             return output, None
@@ -2766,6 +3788,24 @@ def _compute_router_weight_drift(
     return drift
 
 
+def _latent_expert_dirs_for_surgery(
+    orig_w_up: torch.Tensor | None,
+    dirs: list[torch.Tensor],
+    expert_out_dim: int,
+) -> list[torch.Tensor]:
+    """Pull latent-space expert dirs back to expert-out space (QR of W_up^T U)."""
+    if orig_w_up is None:
+        return dirs
+    basis_dim = int(dirs[0].numel())
+    if expert_out_dim == basis_dim or orig_w_up.ndim != 2:
+        return dirs
+    if tuple(orig_w_up.shape) != (basis_dim, expert_out_dim):
+        return dirs
+    u_mat = torch.stack([d.reshape(-1).to(torch.float32) for d in dirs], dim=1)
+    u_lat = torch.linalg.qr(orig_w_up.to(torch.float32).T @ u_mat)[0].T.contiguous()
+    return [u_lat[i] for i in range(u_lat.shape[0])]
+
+
 def apply_moe_lancet_surgery(
     model: torch.nn.Module,
     layer_bases: dict[int, list[torch.Tensor] | torch.Tensor] | list[torch.Tensor] | torch.Tensor,
@@ -2780,6 +3820,10 @@ def apply_moe_lancet_surgery(
     quant_snap_iters: int = 4,
     quant_snap_eta: float = 0.75,
     max_block16_crest_factor: float | None = None,
+    column_gating: bool = False,
+    column_moments: dict[int, dict[str, dict[str, torch.Tensor]]] | None = None,
+    signed_target_dirs: dict[int, torch.Tensor] | None = None,
+    renorm_guard: float = RENORM_COL_GUARD,
 ) -> dict[str, Any]:
     """
     Apply Tri-Anchor Lancet surgery to MoE layers with router freeze guaranteed.
@@ -2828,6 +3872,9 @@ def apply_moe_lancet_surgery(
     edited_shared_experts = 0
     edited_routed_experts = 0
     skipped_routed_experts = 0
+    ally_protected_columns = 0
+    total_gated_columns = 0
+    max_col_norm_rel_drift = 0.0
 
     components_by_idx: dict[int, dict[str, Any]] = {}
     routers: dict[int, torch.nn.Module] = {}
@@ -2848,34 +3895,142 @@ def apply_moe_lancet_surgery(
             # Anchor: attention output projection.
             if components["o_proj"] is not None:
                 o_proj = components["o_proj"]
-                _set_module_weight(
-                    o_proj,
-                    _apply_lancet_to_weight(
+                if column_gating:
+                    moments = (
+                        column_moments.get(idx, {}).get("o_proj")
+                        if column_moments is not None
+                        else None
+                    )
+                    signed_dir = (
+                        signed_target_dirs.get(idx) if signed_target_dirs is not None else None
+                    )
+                    new_w, ally_n, gated_n, col_drift = _apply_column_gated_to_weight(
                         o_proj.weight,
                         dirs,
-                        scale=scale,
+                        base_scale=scale,
+                        s_floor=0.35,
+                        s_max=1.0,
+                        fallback_scale=scale,
+                        moment_dict=moments,
+                        signed_target_dir=signed_dir,
                         quant_snap=use_quant_snap,
                         quant_snap_iters=quant_snap_iters,
                         quant_snap_eta=quant_snap_eta,
                         max_block16_crest_factor=max_block16_crest_factor,
-                    ),
-                )
+                        renorm_guard=renorm_guard,
+                    )
+                    ally_protected_columns += ally_n
+                    total_gated_columns += gated_n
+                    max_col_norm_rel_drift = max(max_col_norm_rel_drift, col_drift)
+                    _set_module_weight(o_proj, new_w)
+                else:
+                    _set_module_weight(
+                        o_proj,
+                        _apply_lancet_to_weight(
+                            o_proj.weight,
+                            dirs,
+                            scale=scale,
+                            quant_snap=use_quant_snap,
+                            quant_snap_iters=quant_snap_iters,
+                            quant_snap_eta=quant_snap_eta,
+                            max_block16_crest_factor=max_block16_crest_factor,
+                        ),
+                    )
 
             # Shared expert down projection (None for pure dense layers).
             # Shared experts are always treated as the hot tier and damped.
             shared_down = components["shared_down_proj"]
+            shared_hot = hot_vram_expert_ids is not None or shared_expert_damping != 1.0
             if shared_down is not None:
-                _set_module_weight(
-                    shared_down,
-                    _apply_tiered_lancet_to_weight(
+                if column_gating:
+                    moments = (
+                        column_moments.get(idx, {}).get("shared_down_proj")
+                        if column_moments is not None
+                        else None
+                    )
+                    signed_dir = (
+                        signed_target_dirs.get(idx) if signed_target_dirs is not None else None
+                    )
+                    new_w, ally_n, gated_n, col_drift = _apply_column_gated_to_weight(
                         shared_down.weight,
+                        dirs,
+                        base_scale=scale * shared_expert_damping,
+                        s_floor=0.25,
+                        s_max=0.95,
+                        fallback_scale=scale * shared_expert_damping,
+                        moment_dict=moments,
+                        signed_target_dir=signed_dir,
+                        quant_snap=False if shared_hot else use_quant_snap,
+                        quant_snap_iters=quant_snap_iters,
+                        quant_snap_eta=quant_snap_eta,
+                        max_block16_crest_factor=max_block16_crest_factor,
+                        preserve_bf16_nullspace=shared_hot,
+                        renorm_guard=renorm_guard,
+                    )
+                    ally_protected_columns += ally_n
+                    total_gated_columns += gated_n
+                    max_col_norm_rel_drift = max(max_col_norm_rel_drift, col_drift)
+                    _set_module_weight(shared_down, new_w)
+                else:
+                    _set_module_weight(
+                        shared_down,
+                        _apply_tiered_lancet_to_weight(
+                            shared_down.weight,
+                            dirs,
+                            scale=scale * shared_expert_damping,
+                            quant_snap=use_quant_snap,
+                            quant_snap_iters=quant_snap_iters,
+                            quant_snap_eta=quant_snap_eta,
+                            max_block16_crest_factor=max_block16_crest_factor,
+                            hot=shared_hot,
+                        ),
+                    )
+                edited_shared_experts += 1
+
+            # LatentMoE routed expert up projection: shared-tier edit; the
+            # pre-surgery weight is snapshotted first so the routed expert
+            # pullback below always uses the ORIGINAL up projection.
+            routed_up = components["routed_expert_up_proj"]
+            orig_w_up = routed_up.weight.detach().clone() if routed_up is not None else None
+            if routed_up is not None and column_gating and not shared_down:
+                moments = (
+                    column_moments.get(idx, {}).get("routed_expert_up_proj")
+                    if column_moments is not None
+                    else None
+                )
+                signed_dir = signed_target_dirs.get(idx) if signed_target_dirs is not None else None
+                new_w, ally_n, gated_n, col_drift = _apply_column_gated_to_weight(
+                    routed_up.weight,
+                    dirs,
+                    base_scale=scale * shared_expert_damping,
+                    s_floor=0.25,
+                    s_max=0.95,
+                    fallback_scale=scale * shared_expert_damping,
+                    moment_dict=moments,
+                    signed_target_dir=signed_dir,
+                    quant_snap=use_quant_snap,
+                    quant_snap_iters=quant_snap_iters,
+                    quant_snap_eta=quant_snap_eta,
+                    max_block16_crest_factor=max_block16_crest_factor,
+                    renorm_guard=renorm_guard,
+                )
+                ally_protected_columns += ally_n
+                total_gated_columns += gated_n
+                max_col_norm_rel_drift = max(max_col_norm_rel_drift, col_drift)
+                _set_module_weight(routed_up, new_w)
+                edited_shared_experts += 1
+            elif routed_up is not None and not column_gating and not shared_down:
+                _set_module_weight(
+                    routed_up,
+                    _apply_tiered_lancet_to_weight(
+                        routed_up.weight,
                         dirs,
                         scale=scale * shared_expert_damping,
                         quant_snap=use_quant_snap,
                         quant_snap_iters=quant_snap_iters,
                         quant_snap_eta=quant_snap_eta,
                         max_block16_crest_factor=max_block16_crest_factor,
-                        hot=(hot_vram_expert_ids is not None or shared_expert_damping != 1.0),
+                        hot=shared_hot,
                     ),
                 )
                 edited_shared_experts += 1
@@ -2888,6 +4043,8 @@ def apply_moe_lancet_surgery(
                 None if profile is None else profile["selective_weights"].detach().to(torch.float32)
             )
 
+            signed_dir = signed_target_dirs.get(idx) if signed_target_dirs is not None else None
+
             for expert_idx, expert_module in components["routed_experts_unpacked"]:
                 down = _find_expert_down_proj(expert_module)
                 if down is None:
@@ -2897,24 +4054,68 @@ def apply_moe_lancet_surgery(
                 if s_e < max(min_selective_weight, min_selectivity_threshold):
                     skipped_routed_experts += 1
                     continue
-                _set_module_weight(
-                    down,
-                    _apply_tiered_lancet_to_weight(
+                if column_gating:
+                    expert_dirs, pulled_target = _pullback_latent_dirs_and_target(
+                        orig_w_up, dirs, int(down.weight.shape[0]), signed_dir
+                    )
+                    moments = (
+                        column_moments.get(idx, {}).get(f"expert_{expert_idx}")
+                        if column_moments is not None
+                        else None
+                    )
+                    new_w, ally_n, gated_n, col_drift = _apply_column_gated_to_weight(
                         down.weight,
-                        dirs,
-                        scale=float(s_e) * scale,
-                        quant_snap=use_quant_snap,
+                        expert_dirs,
+                        base_scale=float(scale),
+                        s_floor=0.45 * s_e,
+                        s_max=1.0 * s_e,
+                        fallback_scale=float(s_e) * scale,
+                        moment_dict=moments,
+                        signed_target_dir=pulled_target,
+                        quant_snap=use_quant_snap and (expert_idx not in hot_expert_ids),
                         quant_snap_iters=quant_snap_iters,
                         quant_snap_eta=quant_snap_eta,
                         max_block16_crest_factor=max_block16_crest_factor,
-                        hot=expert_idx in hot_expert_ids,
-                    ),
-                )
+                        preserve_bf16_nullspace=(expert_idx in hot_expert_ids),
+                        renorm_guard=renorm_guard,
+                    )
+                    ally_protected_columns += ally_n
+                    total_gated_columns += gated_n
+                    max_col_norm_rel_drift = max(max_col_norm_rel_drift, col_drift)
+                    _set_module_weight(down, new_w)
+                else:
+                    expert_dirs = _latent_expert_dirs_for_surgery(
+                        orig_w_up, dirs, int(down.weight.shape[0])
+                    )
+                    _set_module_weight(
+                        down,
+                        _apply_tiered_lancet_to_weight(
+                            down.weight,
+                            expert_dirs,
+                            scale=float(s_e) * scale,
+                            quant_snap=use_quant_snap,
+                            quant_snap_iters=quant_snap_iters,
+                            quant_snap_eta=quant_snap_eta,
+                            max_block16_crest_factor=max_block16_crest_factor,
+                            hot=expert_idx in hot_expert_ids,
+                        ),
+                    )
                 edited_routed_experts += 1
 
             packed = components["routed_experts_packed"]
             if packed is not None:
                 num_experts = int(packed.shape[0])
+                expected_out_dim = int(dirs[0].numel())
+                if (
+                    orig_w_up is not None
+                    and orig_w_up.ndim == 2
+                    and tuple(orig_w_up.shape)
+                    == (
+                        int(dirs[0].numel()),
+                        int(packed.shape[2] if packed.ndim == 3 else dirs[0].numel()),
+                    )
+                ):
+                    expected_out_dim = int(orig_w_up.shape[1])
                 for expert_idx in range(num_experts):
                     s_e = 1.0 if selective is None else float(selective[expert_idx])
                     total_routed_experts += 1
@@ -2932,16 +4133,45 @@ def apply_moe_lancet_surgery(
                         if need_transpose_packed
                         else packed.data[expert_idx]
                     )
-                    edited_slice = _apply_tiered_lancet_to_weight(
-                        slice_in,
-                        dirs,
-                        scale=float(s_e) * scale,
-                        quant_snap=use_quant_snap,
-                        quant_snap_iters=quant_snap_iters,
-                        quant_snap_eta=quant_snap_eta,
-                        max_block16_crest_factor=max_block16_crest_factor,
-                        hot=expert_idx in hot_expert_ids,
-                    )
+                    if column_gating:
+                        expert_dirs, pulled_target = _pullback_latent_dirs_and_target(
+                            orig_w_up, dirs, expected_out_dim, signed_dir
+                        )
+                        moments = (
+                            column_moments.get(idx, {}).get(f"expert_{expert_idx}")
+                            if column_moments is not None
+                            else None
+                        )
+                        edited_slice, ally_n, gated_n, col_drift = _apply_column_gated_to_weight(
+                            slice_in,
+                            expert_dirs,
+                            base_scale=float(scale),
+                            s_floor=0.45 * s_e,
+                            s_max=1.0 * s_e,
+                            fallback_scale=float(s_e) * scale,
+                            moment_dict=moments,
+                            signed_target_dir=pulled_target,
+                            quant_snap=use_quant_snap and (expert_idx not in hot_expert_ids),
+                            quant_snap_iters=quant_snap_iters,
+                            quant_snap_eta=quant_snap_eta,
+                            max_block16_crest_factor=max_block16_crest_factor,
+                            preserve_bf16_nullspace=(expert_idx in hot_expert_ids),
+                            renorm_guard=renorm_guard,
+                        )
+                        ally_protected_columns += ally_n
+                        total_gated_columns += gated_n
+                        max_col_norm_rel_drift = max(max_col_norm_rel_drift, col_drift)
+                    else:
+                        edited_slice = _apply_tiered_lancet_to_weight(
+                            slice_in,
+                            _latent_expert_dirs_for_surgery(orig_w_up, dirs, expected_out_dim),
+                            scale=float(s_e) * scale,
+                            quant_snap=use_quant_snap,
+                            quant_snap_iters=quant_snap_iters,
+                            quant_snap_eta=quant_snap_eta,
+                            max_block16_crest_factor=max_block16_crest_factor,
+                            hot=expert_idx in hot_expert_ids,
+                        )
                     packed.data[expert_idx] = (
                         edited_slice.T if need_transpose_packed else edited_slice
                     )
@@ -2960,6 +4190,13 @@ def apply_moe_lancet_surgery(
         "router_weight_drift": float(router_weight_drift),
         "quant_snap": use_quant_snap,
         "max_block16_crest_factor": max_block16_crest_factor,
+        "column_gating": bool(column_gating),
+        "ally_protected_columns": ally_protected_columns,
+        "total_gated_columns": total_gated_columns,
+        "ally_protection_ratio": (
+            ally_protected_columns / total_gated_columns if total_gated_columns else 0.0
+        ),
+        "max_col_norm_rel_drift": max_col_norm_rel_drift,
     }
 
 
@@ -3021,6 +4258,12 @@ def _parse_moe_weight_key(key: str, tensor_ndim: int = 2) -> tuple[str, int, int
         "self_attn.o_proj.weight",
         "attn.wo_ud.weight",
         "linear_attn.out_proj.weight",
+        "self_attn.linear_attn.out_proj.weight",
+        "gdn.out_proj.weight",
+        "deltanet.o_proj.weight",
+        "qsa.o_proj.weight",
+        "index_pool.o_proj.weight",
+        "swa.o_proj.weight",
     ):
         return ("o_proj", layer_idx, None)
     if suffix in _MOE_SHARED_DOWN_PROJ_SUFFIXES:
@@ -3031,6 +4274,34 @@ def _parse_moe_weight_key(key: str, tensor_ndim: int = 2) -> tuple[str, int, int
     if tensor_ndim == 3 and _MOE_ROUTED_EXPERT_PACKED_KEY_RE.fullmatch(suffix) is not None:
         return ("routed_expert_packed", layer_idx, None)
     return None
+
+
+def _is_moe_layer_indicator_key(key: str) -> bool:
+    """Return True when a checkpoint key indicates a (possibly MoE) layer component.
+
+    Matches true router keys, routed-expert keys (unpacked, packed, or 3D
+    packed without requiring ``tensor_ndim == 3``), shared-expert down
+    projections, and the LatentMoE routed-expert up projection, while
+    excluding frozen structure keys (MTP/drafter stacks).
+    """
+    if key.endswith(("mlp.gate.weight", "mlp.gate.bias")):
+        return not _is_frozen_structure_key(key)
+    if _ROUTER_WEIGHT_KEY_RE is not None and _ROUTER_WEIGHT_KEY_RE.search(key) is not None:
+        return not _is_frozen_structure_key(key)
+    if (
+        _MOE_ROUTED_EXPERT_KEY_RE.search(key) is not None
+        or _MOE_ROUTED_EXPERT_PACKED_KEY_RE.search(key) is not None
+    ):
+        return not _is_frozen_structure_key(key)
+    if key.endswith(
+        (
+            "mlp.shared_expert.down_proj.weight",
+            "mlp.shared_experts.down_proj.weight",
+            "mlp.routed_expert_up_proj.weight",
+        )
+    ):
+        return not _is_frozen_structure_key(key)
+    return False
 
 
 # NVFP4 (E2M1) nibble value lookup: sign(1) | exp(2) | mant(1).
@@ -3150,6 +4421,10 @@ def apply_moe_lancet_recipe_streaming(
     quant_snap_iters: int = 4,
     quant_snap_eta: float = 0.75,
     max_block16_crest_factor: float | None = None,
+    column_gating: bool = False,
+    column_moments: dict[int, dict[str, dict[str, torch.Tensor]]] | None = None,
+    signed_target_dirs: dict[int, torch.Tensor] | None = None,
+    renorm_guard: float = RENORM_COL_GUARD,
 ) -> dict[str, Any]:
     """
     Apply the Tri-Anchor Lancet MoE edit to a sharded safetensors checkpoint.
@@ -3222,6 +4497,9 @@ def apply_moe_lancet_recipe_streaming(
     hot_expert_ids = hot_vram_expert_ids if hot_vram_expert_ids is not None else set()
     router_weight_drift = 0.0
     max_row_crest_factor = 1.0
+    ally_protected_columns = 0
+    total_gated_columns = 0
+    max_col_norm_rel_drift = 0.0
 
     # LatentMoE pullback support: routed experts compressed to
     # routed_expert_hidden_size carry bases in hidden_size space, so the
@@ -3256,6 +4534,29 @@ def apply_moe_lancet_recipe_streaming(
         tensor = tensor.to(torch.float32)
         routed_up_cache[layer_idx] = tensor
         return tensor
+
+    # Pre-scan which layers are MoE layers so dense-layer ``mlp.down_proj``
+    # weights can be told apart from shared-expert down projections during the
+    # column-gated pass.
+    moe_layer_indices: set[int] = set()
+    for key in weight_map:
+        if isinstance(key, str) and _is_moe_layer_indicator_key(key):
+            match = _MOE_WEIGHT_PREFIX_RE.match(key)
+            if match is not None:
+                moe_layer_indices.add(int(match.group(1)))
+    if not moe_layer_indices:
+        for shard_name in shards:
+            with safe_open(str(src_dir / shard_name), framework="pt", device="cpu") as handle:
+                for k in list(handle.keys()):
+                    if _is_moe_layer_indicator_key(k):
+                        match = _MOE_WEIGHT_PREFIX_RE.match(k)
+                        if match is not None:
+                            moe_layer_indices.add(int(match.group(1)))
+    if same_dir:
+        # In-place edits would otherwise overwrite the up projection before
+        # the routed-expert pullback ever sees the ORIGINAL weights.
+        for l_idx in list(routed_up_key_by_layer):
+            _load_routed_up(l_idx)
 
     def _latent_expert_dirs(
         layer_idx: int, base_dirs: list[torch.Tensor], expert_out_dim: int
@@ -3292,8 +4593,80 @@ def apply_moe_lancet_recipe_streaming(
                 if not dirs:
                     continue
 
+                if column_gating:
+                    signed_dir = (
+                        signed_target_dirs.get(layer_idx)
+                        if signed_target_dirs is not None
+                        else None
+                    )
+                    layer_moments = (
+                        column_moments.get(layer_idx, {}) if column_moments is not None else {}
+                    )
+
                 if kind in ("o_proj", "shared_down_proj"):
-                    if kind == "shared_down_proj":
+                    if kind == "shared_down_proj" and key.endswith(
+                        "mlp.routed_expert_up_proj.weight"
+                    ):
+                        # Snapshot the pre-surgery routed-expert up projection
+                        # so the routed-expert pullback below always uses the
+                        # ORIGINAL weights even when editing in place.
+                        routed_up_cache.setdefault(
+                            layer_idx, tensor.detach().to(torch.float32).clone()
+                        )
+                    if column_gating:
+                        if kind == "o_proj":
+                            new_w, ally_n, gated_n, col_drift = _apply_column_gated_to_weight(
+                                tensor,
+                                dirs,
+                                base_scale=scale,
+                                s_floor=0.35,
+                                s_max=1.0,
+                                fallback_scale=scale,
+                                moment_dict=layer_moments.get("o_proj"),
+                                signed_target_dir=signed_dir,
+                                quant_snap=use_quant_snap,
+                                quant_snap_iters=quant_snap_iters,
+                                quant_snap_eta=quant_snap_eta,
+                                max_block16_crest_factor=max_block16_crest_factor,
+                                renorm_guard=renorm_guard,
+                            )
+                        else:
+                            is_moe_layer = layer_idx in moe_layer_indices
+                            if key.endswith("mlp.routed_expert_up_proj.weight"):
+                                m_key = "routed_expert_up_proj"
+                                sf, sm, fb = 0.25, 0.95, scale * shared_expert_damping
+                                is_hot = True
+                            elif is_moe_layer:
+                                m_key = "shared_down_proj"
+                                sf, sm, fb = 0.25, 0.95, scale * shared_expert_damping
+                                is_hot = (
+                                    hot_vram_expert_ids is not None or shared_expert_damping != 1.0
+                                )
+                            else:
+                                m_key = "mlp_down_proj"
+                                sf, sm, fb = 0.35, 1.0, scale
+                                is_hot = False
+                            new_w, ally_n, gated_n, col_drift = _apply_column_gated_to_weight(
+                                tensor,
+                                dirs,
+                                base_scale=scale,
+                                s_floor=sf,
+                                s_max=sm,
+                                fallback_scale=fb,
+                                moment_dict=layer_moments.get(m_key),
+                                signed_target_dir=signed_dir,
+                                quant_snap=use_quant_snap and not is_hot,
+                                quant_snap_iters=quant_snap_iters,
+                                quant_snap_eta=quant_snap_eta,
+                                max_block16_crest_factor=max_block16_crest_factor,
+                                preserve_bf16_nullspace=is_hot,
+                                renorm_guard=renorm_guard,
+                            )
+                        ally_protected_columns += ally_n
+                        total_gated_columns += gated_n
+                        max_col_norm_rel_drift = max(max_col_norm_rel_drift, col_drift)
+                        shard_tensors[key] = new_w
+                    elif kind == "shared_down_proj":
                         # Shared experts: hot tier, damped scale, no 4-bit snap.
                         shard_tensors[key] = _apply_tiered_lancet_to_weight(
                             tensor,
@@ -3335,17 +4708,42 @@ def apply_moe_lancet_recipe_streaming(
                     if s_e < max(min_selective_weight, min_selectivity_threshold):
                         skipped_routed_experts += 1
                         continue
-                    expert_dirs = _latent_expert_dirs(layer_idx, dirs, int(tensor.shape[0]))
-                    shard_tensors[key] = _apply_tiered_lancet_to_weight(
-                        tensor,
-                        expert_dirs,
-                        scale=scale * s_e,
-                        quant_snap=use_quant_snap,
-                        quant_snap_iters=quant_snap_iters,
-                        quant_snap_eta=quant_snap_eta,
-                        max_block16_crest_factor=max_block16_crest_factor,
-                        hot=expert_idx in hot_expert_ids,
-                    )
+                    if column_gating:
+                        expert_dirs, pulled_target = _pullback_latent_dirs_and_target(
+                            _load_routed_up(layer_idx), dirs, int(tensor.shape[0]), signed_dir
+                        )
+                        edited, ally_n, gated_n, col_drift = _apply_column_gated_to_weight(
+                            tensor,
+                            expert_dirs,
+                            base_scale=scale,
+                            s_floor=0.45 * s_e,
+                            s_max=1.0 * s_e,
+                            fallback_scale=scale * s_e,
+                            moment_dict=layer_moments.get(f"expert_{expert_idx}"),
+                            signed_target_dir=pulled_target,
+                            quant_snap=use_quant_snap and (expert_idx not in hot_expert_ids),
+                            quant_snap_iters=quant_snap_iters,
+                            quant_snap_eta=quant_snap_eta,
+                            max_block16_crest_factor=max_block16_crest_factor,
+                            preserve_bf16_nullspace=(expert_idx in hot_expert_ids),
+                            renorm_guard=renorm_guard,
+                        )
+                        ally_protected_columns += ally_n
+                        total_gated_columns += gated_n
+                        max_col_norm_rel_drift = max(max_col_norm_rel_drift, col_drift)
+                        shard_tensors[key] = edited
+                    else:
+                        expert_dirs = _latent_expert_dirs(layer_idx, dirs, int(tensor.shape[0]))
+                        shard_tensors[key] = _apply_tiered_lancet_to_weight(
+                            tensor,
+                            expert_dirs,
+                            scale=scale * s_e,
+                            quant_snap=use_quant_snap,
+                            quant_snap_iters=quant_snap_iters,
+                            quant_snap_eta=quant_snap_eta,
+                            max_block16_crest_factor=max_block16_crest_factor,
+                            hot=expert_idx in hot_expert_ids,
+                        )
                     edited_routed_experts += 1
                     edited_layers.append(layer_idx)
                     continue
@@ -3415,16 +4813,30 @@ def apply_moe_lancet_recipe_streaming(
 
                 any_expert_edited = False
                 orig_expert_device = tensor.device
+                orig_w_up = _load_routed_up(layer_idx)
+                expected_out_dim = (
+                    int(orig_w_up.shape[1])
+                    if (
+                        orig_w_up is not None
+                        and orig_w_up.ndim == 2
+                        and orig_w_up.shape[0] == int(dirs[0].numel())
+                    )
+                    else int(dirs[0].numel())
+                )
                 need_transpose = (
-                    layer_idx not in routed_up_key_by_layer
-                    and int(tensor.shape[1]) != int(dirs[0].numel())
-                    and int(tensor.shape[2]) == int(dirs[0].numel())
+                    int(tensor.shape[1]) != expected_out_dim
+                    and int(tensor.shape[2]) == expected_out_dim
                 )
-                packed_expert_dirs = _latent_expert_dirs(
-                    layer_idx,
-                    dirs,
-                    int(tensor.shape[2]) if need_transpose else int(tensor.shape[1]),
-                )
+                if column_gating:
+                    packed_expert_dirs, packed_target = _pullback_latent_dirs_and_target(
+                        orig_w_up, dirs, expected_out_dim, signed_dir
+                    )
+                else:
+                    packed_expert_dirs = _latent_expert_dirs(
+                        layer_idx,
+                        dirs,
+                        int(tensor.shape[2]) if need_transpose else int(tensor.shape[1]),
+                    )
                 work_tensor = (
                     tensor.to(device="cuda")
                     if orig_expert_device.type == "cpu" and torch.cuda.is_available()
@@ -3436,7 +4848,33 @@ def apply_moe_lancet_recipe_streaming(
                     if s_e < max(min_selective_weight, min_selectivity_threshold):
                         skipped_routed_experts += 1
                         continue
-                    if need_transpose:
+                    if column_gating:
+                        slice_2d = (
+                            work_tensor[e_idx].T.contiguous()
+                            if need_transpose
+                            else work_tensor[e_idx]
+                        )
+                        edited, ally_n, gated_n, col_drift = _apply_column_gated_to_weight(
+                            slice_2d,
+                            packed_expert_dirs,
+                            base_scale=scale,
+                            s_floor=0.45 * s_e,
+                            s_max=1.0 * s_e,
+                            fallback_scale=scale * s_e,
+                            moment_dict=layer_moments.get(f"expert_{e_idx}"),
+                            signed_target_dir=packed_target,
+                            quant_snap=use_quant_snap and (e_idx not in hot_expert_ids),
+                            quant_snap_iters=quant_snap_iters,
+                            quant_snap_eta=quant_snap_eta,
+                            max_block16_crest_factor=max_block16_crest_factor,
+                            preserve_bf16_nullspace=(e_idx in hot_expert_ids),
+                            renorm_guard=renorm_guard,
+                        )
+                        ally_protected_columns += ally_n
+                        total_gated_columns += gated_n
+                        max_col_norm_rel_drift = max(max_col_norm_rel_drift, col_drift)
+                        work_tensor[e_idx] = edited.T if need_transpose else edited
+                    elif need_transpose:
                         work_tensor[e_idx] = _apply_tiered_lancet_to_weight(
                             work_tensor[e_idx].T.contiguous(),
                             packed_expert_dirs,
@@ -3515,5 +4953,12 @@ def apply_moe_lancet_recipe_streaming(
         "max_block16_crest_factor": max_block16_crest_factor,
         "peak_memory_mb": float(peak_memory_bytes) / (1024**2),
         "quant_snap": use_quant_snap,
+        "column_gating": bool(column_gating),
+        "ally_protected_columns": ally_protected_columns,
+        "total_gated_columns": total_gated_columns,
+        "ally_protection_ratio": (
+            ally_protected_columns / total_gated_columns if total_gated_columns else 0.0
+        ),
+        "max_col_norm_rel_drift": float(max_col_norm_rel_drift),
         "output_dir": str(dst_dir),
     }

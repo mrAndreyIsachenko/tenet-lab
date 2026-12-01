@@ -72,6 +72,10 @@ BASE_MODELS: dict[str, str] = {
 }
 
 _PROTECTED_TENSORS: tuple[str, ...] = ("attn_output", "ffn_down")
+# Surgery side-artifacts that must never reach llama.cpp's converter.
+_SURGERY_SIDE_FILES: frozenset[str] = frozenset(
+    {"lancet_basis.safetensors", "column_moments.safetensors"}
+)
 _SCALE_SUFFIXES: tuple[str, ...] = (".weight_scale", ".weight_scale_inv")
 _FLOAT8_DTYPES = ("f8_e4m3", "f8_e5m2", "float8_e4m3fn", "float8_e5m2", "float8")
 
@@ -228,9 +232,7 @@ def prepare_checkpoint_for_gguf(src_dir: Path, dst_dir: Path) -> Path:
     if config_path.is_file():
         config = json.loads(config_path.read_text(encoding="utf-8"))
 
-    shards = sorted(
-        p for p in src_dir.glob("*.safetensors") if p.name != "lancet_basis.safetensors"
-    )
+    shards = sorted(p for p in src_dir.glob("*.safetensors") if p.name not in _SURGERY_SIDE_FILES)
     has_quant_config = "quantization_config" in config
     has_fp8_shard = any(_shard_is_fp8(shard) for shard in shards)
     # Mistral checkpoints ship both `tekken.json` and a HuggingFace
@@ -323,6 +325,53 @@ def prepare_checkpoint_for_gguf(src_dir: Path, dst_dir: Path) -> Path:
     return dst_dir
 
 
+# Canonical GGUF v2/v3 metadata value-type enum.
+GGUF_TYPE_UINT8 = 0  # "<B"
+GGUF_TYPE_INT8 = 1  # "<b"
+GGUF_TYPE_UINT16 = 2  # "<H"
+GGUF_TYPE_INT16 = 3  # "<h"
+GGUF_TYPE_UINT32 = 4  # "<I"
+GGUF_TYPE_INT32 = 5  # "<i"
+GGUF_TYPE_FLOAT32 = 6  # "<f"
+GGUF_TYPE_BOOL = 7  # "?"
+GGUF_TYPE_STRING = 8
+GGUF_TYPE_ARRAY = 9
+GGUF_TYPE_UINT64 = 10  # "<Q"
+GGUF_TYPE_INT64 = 11  # "<q"
+GGUF_TYPE_FLOAT64 = 12  # "<d"
+
+_GGUF_SCALAR_FORMATS: dict[int, str] = {
+    GGUF_TYPE_UINT8: "<B",
+    GGUF_TYPE_INT8: "<b",
+    GGUF_TYPE_UINT16: "<H",
+    GGUF_TYPE_INT16: "<h",
+    GGUF_TYPE_UINT32: "<I",
+    GGUF_TYPE_INT32: "<i",
+    GGUF_TYPE_FLOAT32: "<f",
+    GGUF_TYPE_BOOL: "?",
+    GGUF_TYPE_UINT64: "<Q",
+    GGUF_TYPE_INT64: "<q",
+    GGUF_TYPE_FLOAT64: "<d",
+}
+
+
+def _skip_gguf_value(handle: Any, vtype: int) -> None:
+    """Skip one GGUF v2/v3 metadata value of type ``vtype`` (recursively)."""
+    if vtype == GGUF_TYPE_STRING:
+        (length,) = struct.unpack("<Q", handle.read(8))
+        handle.seek(length, os.SEEK_CUR)
+        return
+    if vtype == GGUF_TYPE_ARRAY:
+        elem_type, count = struct.unpack("<IQ", handle.read(12))
+        for _ in range(count):
+            _skip_gguf_value(handle, elem_type)
+        return
+    fmt = _GGUF_SCALAR_FORMATS.get(vtype)
+    if fmt is None:
+        raise ValueError(f"unsupported GGUF value type {vtype}")
+    handle.seek(struct.calcsize(fmt), os.SEEK_CUR)
+
+
 def read_gguf_tensor_names(gguf_path: Path) -> set[str]:
     """Read tensor names from a GGUF file (gguf-py when available, else raw).
 
@@ -337,54 +386,16 @@ def read_gguf_tensor_names(gguf_path: Path) -> set[str]:
     except ImportError:
         pass
 
-    _GGUF_TYPES_WITH_VALUE = {
-        0: "<B",
-        1: "<b",
-        2: "<H",
-        3: "<h",
-        4: "<I",
-        5: "<i",
-        6: "<f",
-        7: "?",
-        8: "<Q",
-        9: "<q",
-        10: "<d",
-    }
-
     with open(gguf_path, "rb") as handle:
         magic = handle.read(4)
         if magic != b"GGUF":
             raise ValueError(f"not a GGUF file: {gguf_path}")
         version, tensor_count, kv_count = struct.unpack("<IQQ", handle.read(20))
 
-        def _skip_string() -> None:
-            (length,) = struct.unpack("<Q", handle.read(8))
-            handle.seek(length, os.SEEK_CUR)
-
         for _ in range(kv_count):
-            _skip_string()
+            _skip_gguf_value(handle, GGUF_TYPE_STRING)  # key string
             (key_type,) = struct.unpack("<I", handle.read(4))
-            if key_type == 8:  # string
-                _skip_string()
-            elif key_type == 11:  # array
-                (value_type, count) = struct.unpack("<IQ", handle.read(12))
-                if value_type == 8:  # array of strings
-                    for _ in range(count):
-                        _skip_string()
-                elif value_type == 7:  # array of bools
-                    handle.seek(count, os.SEEK_CUR)
-                elif value_type in _GGUF_TYPES_WITH_VALUE:
-                    handle.seek(
-                        struct.calcsize(_GGUF_TYPES_WITH_VALUE[value_type]) * count, os.SEEK_CUR
-                    )
-                else:  # nested arrays: not worth descending, bail loudly
-                    raise ValueError(f"unsupported nested GGUF kv type {value_type}")
-            elif key_type == 7:
-                handle.seek(1, os.SEEK_CUR)
-            elif key_type in _GGUF_TYPES_WITH_VALUE:
-                handle.seek(struct.calcsize(_GGUF_TYPES_WITH_VALUE[key_type]), os.SEEK_CUR)
-            else:
-                raise ValueError(f"unsupported GGUF kv type {key_type}")
+            _skip_gguf_value(handle, key_type)
 
         names: set[str] = set()
         for _ in range(tensor_count):
@@ -397,6 +408,115 @@ def read_gguf_tensor_names(gguf_path: Path) -> set[str]:
 def _read_string(handle: Any) -> str:
     (length,) = struct.unpack("<Q", handle.read(8))
     return handle.read(length).decode("utf-8")
+
+
+def derive_expected_compress_ratios(
+    config: dict[str, Any], array_len: int | None = None
+) -> list[int] | None:
+    """Derive the expected per-layer ``attention.compress_ratios`` from config.
+
+    Returns the backbone ratios (0 for linear-attention layers, the indexer
+    ratio for full-attention layers) optionally followed by one 0 per MTP
+    draft layer. Returns ``None`` when the config carries no compress-ratio
+    information or when ``array_len`` is given and mismatches every
+    consistent interpretation.
+    """
+    if not isinstance(config, dict):
+        return None
+    text_cfg = config.get("text_config") if isinstance(config.get("text_config"), dict) else {}
+    effective_cfg = {**config, **text_cfg}
+    mtp_cfg = effective_cfg.get("mtp") if isinstance(effective_cfg.get("mtp"), dict) else {}
+    mtp_layers = int(
+        effective_cfg.get("mtp_num_hidden_layers")
+        or mtp_cfg.get("num_hidden_layers")
+        or effective_cfg.get("num_nextn_predict_layers")
+        or 0
+    )
+
+    backbone: list[int] | None = None
+    if isinstance(effective_cfg.get("compress_ratios"), list) and effective_cfg["compress_ratios"]:
+        backbone = [int(x) for x in effective_cfg["compress_ratios"]]
+    elif (
+        int(effective_cfg.get("indexer_compress_ratio") or 0) > 0
+        and isinstance(effective_cfg.get("layer_types"), list)
+        and effective_cfg["layer_types"]
+    ):
+        r = int(effective_cfg["indexer_compress_ratio"])
+        backbone = [r if lt == "full_attention" else 0 for lt in effective_cfg["layer_types"]]
+    if backbone is None:
+        return None
+
+    if array_len is None:
+        return backbone + ([0] * mtp_layers if mtp_layers > 0 else [])
+    if array_len == len(backbone):
+        return backbone
+    if mtp_layers > 0 and array_len == len(backbone) + mtp_layers:
+        return backbone + [0] * mtp_layers
+    return None
+
+
+def repair_gguf_compress_ratios(gguf_path: Path, config: dict[str, Any]) -> bool:
+    """Rewrite a stale ``*.attention.compress_ratios`` array in place.
+
+    Returns ``True`` when the array was patched, ``False`` when it already
+    matches the config-derived expectation or when the file/config does not
+    support the check. Malformed or synthetic files return ``False`` cleanly.
+    """
+    if not config:
+        return False
+    if derive_expected_compress_ratios(config) is None:
+        return False
+    path = Path(gguf_path)
+    if not path.is_file():
+        return False
+
+    payload_offset: int | None = None
+    expected: list[int] | None = None
+    elem_type = GGUF_TYPE_UINT32
+    count = 0
+    key = ""
+    with open(path, "rb") as handle:
+        try:
+            magic = handle.read(4)
+            if magic != b"GGUF":
+                return False
+            _version, _tensor_count, kv_count = struct.unpack("<IQQ", handle.read(20))
+        except (struct.error, OSError):
+            return False
+        if _version not in (2, 3):
+            return False
+        if not (0 < kv_count <= 100_000):
+            return False
+        try:
+            for _ in range(kv_count):
+                key = _read_string(handle)
+                (key_type,) = struct.unpack("<I", handle.read(4))
+                if key.endswith(".attention.compress_ratios") and key_type == GGUF_TYPE_ARRAY:
+                    elem_type, count = struct.unpack("<IQ", handle.read(12))
+                    if elem_type not in (GGUF_TYPE_UINT32, GGUF_TYPE_INT32):
+                        return False
+                    expected = derive_expected_compress_ratios(config, array_len=count)
+                    if expected is None or len(expected) != count:
+                        return False
+                    payload_offset = handle.tell()
+                    break
+                _skip_gguf_value(handle, key_type)
+        except (struct.error, OSError, UnicodeDecodeError):
+            return False
+        if payload_offset is None or expected is None:
+            return False
+        try:
+            fmt = "I" if elem_type == GGUF_TYPE_UINT32 else "i"
+            current = list(struct.unpack(f"<{count}{fmt}", handle.read(4 * count)))
+        except (struct.error, OSError):
+            return False
+
+    if current == expected:
+        return False
+    with open(path, "r+b") as handle:
+        handle.seek(payload_offset)
+        handle.write(struct.pack(f"<{count}{fmt}", *expected))
+    return True
 
 
 def smoke_check_tensor_mapping(
@@ -1016,7 +1136,7 @@ def _process_model(spec: dict[str, Any], args: argparse.Namespace, token: str | 
         print(f"[reuse] {base_gguf}")
     else:
         if (raw_dir / "config.json").is_file() and any(
-            p.name != "lancet_basis.safetensors" and p.suffix == ".safetensors"
+            p.name not in _SURGERY_SIDE_FILES and p.suffix == ".safetensors"
             for p in raw_dir.glob("*.safetensors")
         ):
             print(f"[reuse-snapshot] {raw_dir}")
@@ -1036,6 +1156,10 @@ def _process_model(spec: dict[str, Any], args: argparse.Namespace, token: str | 
             raw_recipe = raw_dir / "cka_quant_recipe.json"
             if raw_recipe.is_file():
                 shutil.copyfile(raw_recipe, work_dir / "staged_cka_quant_recipe.json")
+            # Stage config.json for GGUF metadata repair after rmtree.
+            raw_config = raw_dir / "config.json"
+            if raw_config.is_file():
+                shutil.copyfile(raw_config, work_dir / "staged_config.json")
             # Free ~50 GB of safetensors before quantization begins.
             shutil.rmtree(raw_dir, ignore_errors=True)
             if ckpt_dir.exists() and ckpt_dir != raw_dir:
@@ -1056,6 +1180,10 @@ def _process_model(spec: dict[str, Any], args: argparse.Namespace, token: str | 
         raise RuntimeError(f"missing {recipe_path}")
     external = _read_json_if_present(release_dir / "external_benchmarks.json")
     metrics = _load_card_metrics(release_dir, external)
+
+    model_config = _read_json_if_present(raw_dir / "config.json") or _read_json_if_present(
+        work_dir / "staged_config.json"
+    )
 
     smoke = smoke_check_tensor_mapping(base_gguf, cka_recipe, is_moe=spec["is_moe"])
     print(f"[smoke] {model_id}: {smoke}")
@@ -1165,6 +1293,8 @@ def _process_model(spec: dict[str, Any], args: argparse.Namespace, token: str | 
     ]
     imatrix_path: Path | None = None
     missing_imatrix_args: list[str] = []
+    if repair_gguf_compress_ratios(base_gguf, model_config):
+        print(f"[compress-ratios] repaired {base_gguf.name}")
     if any(q.startswith(("IQ1", "IQ2", "IQ3_XXS")) for q in pending_quants):
         try:
             imatrix_path = _ensure_imatrix(
@@ -1218,6 +1348,8 @@ def _process_model(spec: dict[str, Any], args: argparse.Namespace, token: str | 
         ]
         print(f"[quantize] {quant}")
         subprocess.run(cmd, check=True)
+        if repair_gguf_compress_ratios(out_gguf, model_config):
+            print(f"[compress-ratios] repaired {out_gguf.name}")
         size_bytes = out_gguf.stat().st_size
         if size_bytes > MAX_SINGLE_GGUF_BYTES:
             # HF single-file limit (~50 GB): split into shards instead.
@@ -1238,6 +1370,9 @@ def _process_model(spec: dict[str, Any], args: argparse.Namespace, token: str | 
                 )
             out_gguf.unlink(missing_ok=True)
             total_bytes = sum(s.stat().st_size for s in shards)
+            for shard in shards:
+                if repair_gguf_compress_ratios(shard, model_config):
+                    print(f"[compress-ratios] repaired {shard.name}")
             quant_files[quant] = {
                 "size": f"{total_bytes / 1e9:.2f} GB",
                 "size_bytes": total_bytes,

@@ -97,6 +97,7 @@ def load_preset(
         "scale": float(raw.get("scale", 1.0)),
         "min_selectivity_threshold": float(raw.get("min_selectivity_threshold", 0.25)),
         "shared_expert_damping": float(raw.get("shared_expert_damping", 0.40)),
+        "column_gating": bool(raw.get("column_gating", False)),
         "anchor_texts": anchor_texts,
         "target_pairs": target_pairs,
         "raw": raw,

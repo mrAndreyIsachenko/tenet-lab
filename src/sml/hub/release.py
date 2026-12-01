@@ -323,6 +323,7 @@ def build_cka_quant_recipe(
     layer_scr_profile: list[dict[str, Any]] | None = None,
     *,
     is_moe: bool = False,
+    has_linear_attn: bool = False,
 ) -> dict[str, Any]:
     """Build a CKA-aware mixed-precision quant recipe for llama.cpp / MLX.
 
@@ -384,14 +385,23 @@ def build_cka_quant_recipe(
     q6_layers = sorted(selected_set - set(q8_layers))
     q8_set, q6_set = set(q8_layers), set(q6_layers)
 
+    protected_llama_tensors = (
+        ("attn_output", "ssm_out", "ffn_down") if has_linear_attn else _PROTECTED_LLAMA_CPP_TENSORS
+    )
+    protected_hf_tensors = (
+        ("self_attn.o_proj.weight", "linear_attn.out_proj.weight", "mlp.down_proj.weight")
+        if has_linear_attn
+        else _PROTECTED_HF_TENSORS
+    )
+
     assignments: list[dict[str, Any]] = []
     universe = range(n_layers) if n_layers > 0 else sorted(q8_set | q6_set)
     for layer in universe:
         layer_int = int(layer)
         if layer_int in q8_set:
-            quant, tensors = "Q8_0", list(_PROTECTED_LLAMA_CPP_TENSORS)
+            quant, tensors = "Q8_0", list(protected_llama_tensors)
         elif layer_int in q6_set:
-            quant, tensors = "Q6_K", list(_PROTECTED_LLAMA_CPP_TENSORS)
+            quant, tensors = "Q6_K", list(protected_llama_tensors)
         else:
             quant, tensors = "Q4_K_M", []
         roles = []
@@ -429,8 +439,8 @@ def build_cka_quant_recipe(
         "q6_k_layers": q6_layers,
         "layer_assignments": assignments,
         "protected_tensors": {
-            "llama_cpp": list(_PROTECTED_LLAMA_CPP_TENSORS),
-            "hf": list(_PROTECTED_HF_TENSORS),
+            "llama_cpp": list(protected_llama_tensors),
+            "hf": list(protected_hf_tensors),
             "param_fraction": _PROTECTED_TENSOR_PARAM_FRACTION,
         },
         "llama_cpp_tensor_type_args": [],

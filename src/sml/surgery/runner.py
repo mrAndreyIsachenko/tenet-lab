@@ -47,6 +47,10 @@ _HIDDEN_SIZE_PROBES = (
     "self_attn.o_proj.weight",
     "attn.wo_ud.weight",
     "mlp.down_proj.weight",
+    "linear_attn.out_proj.weight",
+    "self_attn.linear_attn.out_proj.weight",
+    "gdn.out_proj.weight",
+    "mlp.shared_expert.down_proj.weight",
 )
 _VLM_MARKERS = (
     "vision_tower",
@@ -92,7 +96,7 @@ def _scan_shard_keys(model_dir: Path) -> dict[str, str]:
             key_to_shard[str(key)] = str(shard)
         return key_to_shard
     for shard_path in sorted(model_dir.glob("*.safetensors")):
-        if shard_path.name == "lancet_basis.safetensors":
+        if shard_path.name in {"lancet_basis.safetensors", "column_moments.safetensors"}:
             continue
         with safe_open(shard_path, framework="pt") as handle:
             for key in list(handle.keys()):
@@ -176,6 +180,16 @@ def inspect_checkpoint_topology(model_dir: Path | str) -> dict[str, Any]:
         for key in key_to_shard
     )
 
+    has_linear_attn = bool(
+        "linear_attention" in (text_cfg.get("layer_types") or ())
+        or any(str(k).startswith("linear_") for k in text_cfg)
+        or any(
+            token in key
+            for key in key_to_shard
+            for token in (".linear_attn.", ".gdn.", ".deltanet.")
+        )
+    )
+
     return {
         "num_hidden_layers": num_hidden_layers,
         "hidden_size": hidden_size,
@@ -185,6 +199,7 @@ def inspect_checkpoint_topology(model_dir: Path | str) -> dict[str, Any]:
         "arch_kind": arch_kind,
         "is_vlm": is_vlm,
         "has_mtp": has_mtp,
+        "has_linear_attn": has_linear_attn,
         "key_to_shard": key_to_shard,
     }
 
@@ -261,6 +276,7 @@ def run_tenet_surgery(
     public: bool = False,
     max_prompts_per_group: int = 24,
     quant_snap: bool = False,
+    column_gating: bool | None = None,
 ) -> dict[str, Any]:
     """Run the full Tenet surgery pipeline and bundle launchable artifacts."""
     if load_in_4bit:
@@ -284,12 +300,26 @@ def run_tenet_surgery(
         max_prompts_per_group=max_prompts_per_group,
     )
     effective_scale = float(scale) if scale is not None else float(preset_cfg["scale"])
+    effective_column_gating = (
+        bool(preset_cfg.get("column_gating", False))
+        if column_gating is None
+        else bool(column_gating)
+    )
 
     topology = inspect_checkpoint_topology(src_dir)
     num_hidden_layers = topology["num_hidden_layers"]
     is_moe = topology["arch_kind"] in ("moe", "looped_moe")
     target_layers = _choose_target_layers(selected_layers, num_hidden_layers)
 
+    import inspect
+
+    _calib_params = inspect.signature(calibrate_streaming_moe_basis_from_activations).parameters
+    _calib_var_kw = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in _calib_params.values())
+    calib_kwargs: dict[str, Any] = {}
+    if _calib_var_kw or "min_selectivity_threshold" in _calib_params:
+        calib_kwargs["min_selectivity_threshold"] = float(preset_cfg["min_selectivity_threshold"])
+    if _calib_var_kw or "collect_column_moments" in _calib_params:
+        calib_kwargs["collect_column_moments"] = effective_column_gating
     try:
         layer_bases_raw, expert_profiles, calib_meta = (
             calibrate_streaming_moe_basis_from_activations(
@@ -305,6 +335,7 @@ def run_tenet_surgery(
                 load_in_4bit=load_in_4bit,
                 anchor_texts=list(preset_cfg["anchor_texts"]),
                 target_pairs=list(preset_cfg["target_pairs"]),
+                **calib_kwargs,
             )
         )
     except (UnsupportedForwardArchError, ValueError, OSError, ImportError, RuntimeError) as exc:
@@ -343,6 +374,23 @@ def run_tenet_surgery(
         ),
     )
 
+    column_moments = (
+        (calib_meta or {}).get("column_moments") if isinstance(calib_meta, dict) else None
+    )
+    signed_target_dirs = (
+        (calib_meta or {}).get("signed_target_dirs") if isinstance(calib_meta, dict) else None
+    )
+
+    cg_kwargs: dict[str, Any] = (
+        {
+            "column_gating": True,
+            "column_moments": column_moments,
+            "signed_target_dirs": signed_target_dirs,
+        }
+        if effective_column_gating
+        else {}
+    )
+
     if is_moe:
         apply_result = apply_moe_lancet_recipe_streaming(
             src_dir,
@@ -353,10 +401,15 @@ def run_tenet_surgery(
             min_selectivity_threshold=float(preset_cfg["min_selectivity_threshold"]),
             shared_expert_damping=float(preset_cfg["shared_expert_damping"]),
             quant_snap=quant_snap,
+            **cg_kwargs,
         )
     else:
         apply_result = apply_lancet_recipe_streaming(
-            src_dir, output_path, recipe, quant_snap=quant_snap
+            src_dir,
+            output_path,
+            recipe,
+            quant_snap=quant_snap,
+            **cg_kwargs,
         )
 
     if topology["has_mtp"]:
@@ -405,7 +458,10 @@ def run_tenet_surgery(
         (output_path / "strata.toml").write_text(toml_text, encoding="utf-8")
 
     quant_recipe = build_cka_quant_recipe(
-        final_selected, int(num_hidden_layers or 0), is_moe=is_moe
+        final_selected,
+        int(num_hidden_layers or 0),
+        is_moe=is_moe,
+        has_linear_attn=bool(topology.get("has_linear_attn", False)),
     )
     quant_recipe_path = output_path / "cka_quant_recipe.json"
     quant_recipe_path.write_text(
@@ -433,6 +489,16 @@ def run_tenet_surgery(
     script_path.write_text(quantize_script, encoding="utf-8")
     script_path.chmod(0o755)
 
+    serializable_calib_meta: dict[str, Any] = {}
+    if isinstance(calib_meta, dict):
+        serializable_calib_meta = {
+            k: v for k, v in calib_meta.items() if k not in ("column_moments", "signed_target_dirs")
+        }
+        if isinstance(signed_target_dirs, dict):
+            serializable_calib_meta["signed_target_dir_layers"] = len(signed_target_dirs)
+        if isinstance(column_moments, dict):
+            serializable_calib_meta["column_moments_layers"] = len(column_moments)
+
     readme_text = generate_community_tenet_model_card(
         resolved_model_id,
         base_model,
@@ -443,7 +509,7 @@ def run_tenet_surgery(
             "selected_layers": final_selected,
             "arch_kind": topology["arch_kind"],
             "probes_sha256": recipe.probes_sha256,
-            "calibration": calib_meta if isinstance(calib_meta, dict) else {},
+            "calibration": serializable_calib_meta,
         },
         is_moe=is_moe,
         has_mtp=bool(topology["has_mtp"]),
@@ -467,7 +533,7 @@ def run_tenet_surgery(
         "is_vlm": bool(topology["is_vlm"]),
         "scale": effective_scale,
         "probes_sha256": recipe.probes_sha256,
-        "calibration": calib_meta if isinstance(calib_meta, dict) else {},
+        "calibration": serializable_calib_meta,
     }
 
 

@@ -368,6 +368,7 @@ def synchronize_speculative_drafter_streaming(
     same_dir = src_dir.resolve() == dst_dir.resolve()
 
     index_path = src_dir / "model.safetensors.index.json"
+    non_weight_safetensors = {"lancet_basis.safetensors", "column_moments.safetensors"}
     if index_path.is_file():
         with index_path.open("r", encoding="utf-8") as fh:
             weight_map = json.load(fh).get("weight_map", {})
@@ -376,7 +377,7 @@ def synchronize_speculative_drafter_streaming(
             shard_names.append("mtp.safetensors")
     else:
         shard_names = sorted(
-            p.name for p in src_dir.glob("*.safetensors") if p.name != "lancet_basis.safetensors"
+            p.name for p in src_dir.glob("*.safetensors") if p.name not in non_weight_safetensors
         )
 
     edited = 0
