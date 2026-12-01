@@ -7,11 +7,42 @@ as provider-ready FP8 checkpoints for vLLM and OpenRouter providers.
 
 from __future__ import annotations
 
+import importlib.util
 import re
 from pathlib import Path
 from typing import Any
 
 import yaml
+
+try:  # Prefer the installed package; fall back to direct file load.
+    from sml.hub import citations as _citations
+except Exception:  # pragma: no cover - torch-free venvs / standalone loads
+    import types
+
+    _spec = importlib.util.spec_from_file_location(
+        "_sml_hub_citations", Path(__file__).with_name("citations.py")
+    )
+    _module = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(_module)
+    _citations = types.SimpleNamespace(
+        citation_tags=_module.citation_tags,
+        render_citation_section=_module.render_citation_section,
+    )
+
+# Day-0 registry is optional: fall back to a sibling-file load and finally
+# to ``None`` so torch-free venvs can still import this module.
+try:
+    from sml.hub import day0_registry as _day0
+except Exception:  # pragma: no cover - standalone loads
+    try:
+        _day0_spec_load = importlib.util.spec_from_file_location(
+            "_sml_hub_day0_registry", Path(__file__).with_name("day0_registry.py")
+        )
+        _day0_mod = importlib.util.module_from_spec(_day0_spec_load)
+        _day0_spec_load.loader.exec_module(_day0_mod)
+        _day0 = _day0_mod
+    except Exception:
+        _day0 = None
 
 CANONICAL_TENET_NAMES = (
     "Tenet-3B-Qwen2.5-Unslop-v1",
@@ -47,14 +78,26 @@ CANONICAL_TENET_NAMES = (
 # ``parse_tenet_model_name``; the accepted language is identical to the
 # original dense-only pattern because the MoE group is optional and the
 # ``-A<n>B`` token is itself a valid family segment.
+# Dual-branch canonical Tenet naming: legacy dense/MoE form (branch 1) and
+# the full-SEO upstream form (branch 2, e.g.
+# ``Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3``). Group names are distinct
+# per branch so ``parse_tenet_model_name`` can coalesce them.
 _TENET_NAME_PATTERN = re.compile(
-    r"^Tenet-"
-    r"(?P<size>\d+(?:\.\d+)?)B"
-    r"(?:-A(?P<active>\d+)B)?"
+    r"^(?:"
+    r"Tenet-(?P<size>\d+(?:\.\d+)?)B"
+    r"(?:-A(?P<active>\d+(?:\.\d+)?)B)?"
     r"-"
     r"(?P<family>[A-Za-z0-9](?:[A-Za-z0-9.\-]*[A-Za-z0-9])?)"
     r"-Unslop-"
-    r"(?P<version>v\d+)$"
+    r"(?P<version>v\d+(?:\.\d+)?)"
+    r"|"
+    r"Tenet-(?:(?P<seo_pre>[A-Za-z0-9][A-Za-z0-9.\-]*)-)?"
+    r"(?P<seo_size>\d+(?:\.\d+)?)B"
+    r"(?:-A(?P<seo_active>\d+(?:\.\d+)?)B)?"
+    r"(?:-(?P<seo_post>[A-Za-z0-9][A-Za-z0-9.\-]*))?"
+    r"-Abliterated-Unslop-"
+    r"(?P<seo_version>v\d+(?:\.\d+)?)"
+    r")$"
 )
 
 _TAGS = (
@@ -172,9 +215,22 @@ VLM_TENET_MODELS: frozenset[str] = frozenset(
 )
 
 
+def _day0_spec_for(model_id: str) -> dict[str, Any] | None:
+    """Best-effort Day-0 spec lookup for ``model_id`` (never raises)."""
+    if _day0 is None:
+        return None
+    try:
+        return _day0.load_day0_spec(model_id)
+    except Exception:  # pragma: no cover - defensive
+        return None
+
+
 def is_vlm_model(model_id: str) -> bool:
     """Return True when ``model_id`` is a multimodal Tenet checkpoint."""
-    return model_id in VLM_TENET_MODELS
+    if model_id in VLM_TENET_MODELS:
+        return True
+    spec = _day0_spec_for(model_id)
+    return bool(spec and spec.get("is_vlm"))
 
 
 # Official Tenet MLX companion repositories keyed by the parent (FP8)
@@ -200,9 +256,17 @@ _MTP_MODEL_PATTERNS: tuple[str, ...] = ("Qwen3.6", "Qwen3.8", "GLM4.7", "GLM4.5"
 
 def _is_mtp_model(*model_ids: str | None) -> bool:
     """Return True when any model id belongs to an MTP-capable model family."""
-    return any(
+    if any(
         pattern in model_id for model_id in model_ids if model_id for pattern in _MTP_MODEL_PATTERNS
-    )
+    ):
+        return True
+    for model_id in model_ids:
+        if not model_id:
+            continue
+        spec = _day0_spec_for(model_id)
+        if spec and spec.get("has_drafter"):
+            return True
+    return False
 
 
 def generate_tenet_model_card(
@@ -214,6 +278,9 @@ def generate_tenet_model_card(
     include_pareto_asset: bool = False,
     has_bundled_gguf: bool | None = None,
     hf_namespace: str = DEFAULT_HF_NAMESPACE,
+    arxiv_id: str | None = None,
+    doi: str | None = None,
+    use_citation_manifest: bool = False,
 ) -> str:
     """Render a Hugging Face model card for a Tenet checkpoint.
 
@@ -239,12 +306,22 @@ def generate_tenet_model_card(
     """
     _validate_model_id(model_id)
 
-    resolved_bundled_gguf = (
-        (model_id not in _NO_BUNDLED_GGUF_MODELS) if has_bundled_gguf is None else has_bundled_gguf
-    )
+    m_rev = re.search(r"-v(\d+)(?:\.\d+)?$", model_id)
+    major_rev = int(m_rev.group(1)) if m_rev else 0
+    day0_spec = _day0_spec_for(model_id)
+    if has_bundled_gguf is None:
+        no_bundled = model_id in _NO_BUNDLED_GGUF_MODELS or major_rev >= 3 or day0_spec is not None
+        resolved_bundled_gguf = not no_bundled
+    else:
+        resolved_bundled_gguf = has_bundled_gguf
     tag_list = [tag for tag in _TAGS if tag != "gguf" or resolved_bundled_gguf]
     if model_id in COMMUNITY_BASALT_BUILDS and "basalt" not in tag_list:
         tag_list.append("basalt")
+    for citation_tag in _citations.citation_tags(
+        arxiv_id=arxiv_id, doi=doi, use_manifest=use_citation_manifest
+    ):
+        if citation_tag not in tag_list:
+            tag_list.append(citation_tag)
     drafter_type = (recipe_metadata or {}).get("drafter_type")
     if _is_mtp_model(model_id) or drafter_type == "MTP":
         for mtp_tag in ("mtp", "speculative-decoding"):
@@ -274,13 +351,13 @@ def generate_tenet_model_card(
     model_index_block = render_model_index_yaml(model_id, metrics)
     model_index_frontmatter = f"{model_index_block}\n" if model_index_block else ""
 
-    if "-v3" in model_id:
+    if major_rev >= 3:
         collection_link = (
             "[Tenet v3 Collection]"
             "(https://huggingface.co/collections/mr-andrey-isachenko/"
             "tenet-v3-strata-and-tier-aware-moe-lancet-h21-h22-6b095c687e525659415bd6f1)"
         )
-    elif "-v2" in model_id:
+    elif major_rev >= 2:
         collection_link = (
             "[Tenet v2 Collection]"
             "(https://huggingface.co/collections/mr-andrey-isachenko/"
@@ -294,11 +371,20 @@ def generate_tenet_model_card(
         )
 
     datasets_block = _datasets_frontmatter_block(hf_namespace)
+    base_relation_line = (
+        "base_model_relation: finetune\n"
+        if (major_rev >= 3 or day0_spec is not None) and not resolved_bundled_gguf
+        else ""
+    )
+    cli_callout = _tenet_cli_callout_section(base_model, is_moe=_is_moe_for_card(model_id))
+    citation_block = _citations.render_citation_section(
+        arxiv_id=arxiv_id, doi=doi, use_manifest=use_citation_manifest
+    )
     return f"""---
 license: apache-2.0
 language: [en, zh, ru]
 base_model: {base_model}
-{datasets_block}
+{base_relation_line}{datasets_block}
 pipeline_tag: text-generation
 library_name: transformers
 tags:
@@ -444,7 +530,7 @@ Deterministic reconstruction:
    match the published recipe, making the reconstruction
    deterministic relative to the released BF16 surgery output.
 {recipe_details}
-"""
+{cli_callout}{citation_block}"""
 
 
 def _recipe_reconstruction_details(recipe_metadata: dict[str, Any] | None) -> str:
@@ -710,7 +796,7 @@ def _strata_section(
     recipe = recipe_metadata or {}
     combined = {**recipe, **metrics}
     has_telemetry = any(key in combined for key in _STRATA_KEYS)
-    revision_match = re.search(r"-v(\d+)$", model_id)
+    revision_match = re.search(r"-v(\d+)(?:\.\d+)?$", model_id)
     revision = int(revision_match.group(1)) if revision_match else 0
     if not (revision >= 3 or has_telemetry):
         return ""
@@ -747,7 +833,9 @@ Nebius benchmark passport pipeline.
 
 def _gguf_callout_section(model_id: str, hf_namespace: str) -> str:
     """Render the official GGUF (and optional MLX) companion-repo callout."""
-    gguf_repo = TENET_V2_GGUF_REPOS.get(model_id)
+    gguf_repo = TENET_V2_GGUF_REPOS.get(model_id) or (
+        (_day0_spec_for(model_id) or {}).get("gguf_repo_name")
+    )
     if gguf_repo is None:
         return ""
     quant_ladder = (
@@ -794,7 +882,9 @@ your VRAM budget.
 
 def _community_gguf_section(model_id: str, hf_namespace: str = DEFAULT_HF_NAMESPACE) -> str:
     """Render the community GGUF / local inference section."""
-    gguf_repo = TENET_V2_GGUF_REPOS.get(model_id)
+    gguf_repo = TENET_V2_GGUF_REPOS.get(model_id) or (
+        (_day0_spec_for(model_id) or {}).get("gguf_repo_name")
+    )
     if gguf_repo is not None:
         gguf_repo_id = f"{hf_namespace}/{gguf_repo}"
         gguf_url = _hf_url(gguf_repo_id)
@@ -983,13 +1073,19 @@ def parse_tenet_model_name(model_id: str) -> dict[str, Any]:
             "'Tenet-<size>B-<base>-Unslop-v<revision>', e.g. " + examples
         )
     match = _TENET_NAME_PATTERN.match(model_id)
-    active_token = match.group("active")
+    size = match.group("size") or match.group("seo_size")
+    active_token = match.group("active") or match.group("seo_active")
     active_params = f"A{active_token}B" if active_token is not None else None
+    family = match.group("family")
+    if family is None:
+        seo_segments = [p for p in (match.group("seo_pre"), match.group("seo_post")) if p]
+        family = "-".join(seo_segments)
+    version = match.group("version") or match.group("seo_version")
     return {
-        "total_params": float(match.group("size")),
+        "total_params": float(size),
         "active_params": active_params,
-        "family": match.group("family"),
-        "version": match.group("version"),
+        "family": family,
+        "version": version,
         "is_moe": active_params is not None,
     }
 
@@ -1670,6 +1766,39 @@ llama-cli -m ./__MODEL_ID__-CKA-Quant-Q4_K_M.gguf -ngl 99 -n 256 \\
     return template.replace("__MODEL_ID__", model_id)
 
 
+def _is_moe_for_card(model_id: str) -> bool:
+    """Best-effort MoE detection for a canonical Tenet model id."""
+    try:
+        return bool(parse_tenet_model_name(model_id)["is_moe"])
+    except (ValueError, TypeError, KeyError):
+        return False
+
+
+def _tenet_cli_callout_section(base_model: str, *, is_moe: bool = False) -> str:
+    """Render the Apache-2.0 CLI callout for running Tenet on custom models."""
+    moe_note = (
+        " For MoE checkpoints the recipe automatically freezes the router and\n"
+        "shared-expert weights."
+        if is_moe
+        else ""
+    )
+    return f"""## Run Tenet on Custom Models & Merges (Apache-2.0 CLI)
+
+You can reproduce this surgery on any compatible checkpoint — your own
+models and merges included — with the open-source Tenet CLI:
+
+```bash
+pip install tenet-lab
+tenet {base_model}
+```
+
+The CLI detects the model architecture, builds the probe manifest and
+applies the bi-projected norm-preserving subspace surgery, then emits the
+`cka_quant_recipe.json` needed for quantization-safe exports.{moe_note}
+
+"""
+
+
 def _hf_url(repo_id: str) -> str:
     """Return the Hugging Face hub URL for ``repo_id``."""
     return f"https://huggingface.co/{repo_id}"
@@ -1699,11 +1828,18 @@ def generate_tenet_gguf_model_card(
     is_moe: bool | None = None,
     has_mmproj: bool = False,
     mmproj_filename: str = "mmproj-model-f16.gguf",
+    arxiv_id: str | None = None,
+    doi: str | None = None,
+    use_citation_manifest: bool = False,
 ) -> str:
     """Render an SEO model card for an official Tenet ``-GGUF`` companion repo."""
     _validate_model_id(parent_model_id)
 
-    resolved_repo = gguf_repo_name or TENET_V2_GGUF_REPOS.get(parent_model_id)
+    resolved_repo = (
+        gguf_repo_name
+        or TENET_V2_GGUF_REPOS.get(parent_model_id)
+        or ((_day0_spec_for(parent_model_id) or {}).get("gguf_repo_name"))
+    )
     if not resolved_repo:
         raise ValueError(
             f"gguf_repo_name not supplied and no official GGUF repo is registered "
@@ -1882,6 +2018,11 @@ ladder below retains these within measurement noise:
 - coding
 - agentic
 - tool-use{moe_tag}{mtp_tag}{vision_tag}"""
+    for citation_tag in _citations.citation_tags(
+        arxiv_id=arxiv_id, doi=doi, use_manifest=use_citation_manifest
+    ):
+        if f"\n- {citation_tag}" not in tags:
+            tags += f"\n- {citation_tag}"
 
     resolved_base_model = (
         base_model.strip() if isinstance(base_model, str) and base_model.strip() else parent_repo
@@ -1992,7 +2133,12 @@ never re-leaks under 4-6 bit quantization:
 Compared to a uniform quantization of the same average size, this keeps the
 surgery's suppression intact while still hitting the laptop-friendly
 bitrates listed above.
-"""
+""" + (
+        _tenet_cli_callout_section(resolved_base_model, is_moe=moe_flag)
+        + _citations.render_citation_section(
+            arxiv_id=arxiv_id, doi=doi, use_manifest=use_citation_manifest
+        )
+    )
 
 
 def generate_tenet_mlx_model_card(
@@ -2006,11 +2152,18 @@ def generate_tenet_mlx_model_card(
     metrics: dict[str, Any] | None = None,
     is_moe: bool | None = None,
     is_vlm: bool | None = None,
+    arxiv_id: str | None = None,
+    doi: str | None = None,
+    use_citation_manifest: bool = False,
 ) -> str:
     """Render a model card for an official Tenet ``-MLX-4bit`` companion repo."""
     _validate_model_id(parent_model_id)
 
-    resolved_repo = mlx_repo_name or TENET_MLX_REPOS.get(parent_model_id)
+    resolved_repo = (
+        mlx_repo_name
+        or TENET_MLX_REPOS.get(parent_model_id)
+        or ((_day0_spec_for(parent_model_id) or {}).get("mlx_repo_name"))
+    )
     if not resolved_repo:
         raise ValueError(
             f"mlx_repo_name not supplied and no official MLX repo is registered "
@@ -2050,6 +2203,11 @@ def generate_tenet_mlx_model_card(
         tags.extend(["mtp", "speculative-decoding"])
     if vlm_flag:
         tags.extend(["vision", "image-text-to-text"])
+    for citation_tag in _citations.citation_tags(
+        arxiv_id=arxiv_id, doi=doi, use_manifest=use_citation_manifest
+    ):
+        if citation_tag not in tags:
+            tags.append(citation_tag)
     tags_block = "\n".join(f"- {tag}" for tag in tags)
 
     gguf_companion = TENET_V2_GGUF_REPOS.get(parent_model_id)
@@ -2203,7 +2361,12 @@ only compresses the cold capacity:
 {summary_block}
 Compared to a uniform 4-bit conversion of the same size, this keeps the
 surgery's suppression intact while still fitting unified-memory Macs.
-"""
+""" + (
+        _tenet_cli_callout_section(resolved_base_model, is_moe=moe_flag)
+        + _citations.render_citation_section(
+            arxiv_id=arxiv_id, doi=doi, use_manifest=use_citation_manifest
+        )
+    )
 
 
 def generate_community_tenet_model_card(
@@ -2217,6 +2380,9 @@ def generate_community_tenet_model_card(
     has_mtp: bool = False,
     is_vlm: bool | None = None,
     license_id: str = "apache-2.0",
+    arxiv_id: str | None = None,
+    doi: str | None = None,
+    use_citation_manifest: bool = True,
 ) -> str:
     """Render a community model card for a user-run Tenet surgery.
 
@@ -2239,6 +2405,11 @@ def generate_community_tenet_model_card(
         tags.append("speculative-decoding")
     if resolved_is_vlm:
         tags.append("vision")
+    for citation_tag in _citations.citation_tags(
+        arxiv_id=arxiv_id, doi=doi, use_manifest=use_citation_manifest
+    ):
+        if citation_tag not in tags:
+            tags.append(citation_tag)
 
     recipe = dict(recipe_metadata or {})
     selected_layers = recipe.get("selected_layers", "see cka_quant_recipe.json")
@@ -2278,6 +2449,9 @@ def generate_community_tenet_model_card(
         "tags:\n" + "".join(f"- {tag}\n" for tag in tags)
     )
 
+    citation_block = _citations.render_citation_section(
+        arxiv_id=arxiv_id, doi=doi, use_manifest=use_citation_manifest
+    )
     body = f"""# {repo_name}
 
 A community [Tenet](https://github.com/mrAndreyIsachenko/tenet-lab) surgical
@@ -2315,6 +2489,6 @@ The script consumes `cka_quant_recipe.json` (per-layer tensor types, including
 MoE router / MTP drafter / vision-tower exclusions) and `strata.toml`
 (the strata precision plan). Both files ship alongside this checkpoint.
 
-"""
+{citation_block}"""
 
     return frontmatter + "---\n\n" + body

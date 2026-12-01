@@ -19,6 +19,7 @@ CARD_SPECS: tuple[str, ...] = (
     "tenet_v3_qwen36_card",
     "tenet_v3_infra_125b_card",
     "tenet_v3_moe_lesson_card",
+    "tenet_cli_launch_card",
 )
 
 _BASE_CSS = """
@@ -511,6 +512,62 @@ def render_card_html(card_id: str) -> str:
   <div class="footer">
     <span>huggingface.co/mr-andrey-isachenko</span>
     <span>Both negative v2 &amp; router-selective v3 checkpoints open-sourced (Apache-2.0)</span>
+  </div>
+</div>
+"""
+    elif card_id == "tenet_cli_launch_card":
+        body = """
+<div class="card">
+  <div class="eyebrow">
+    STANDALONE APACHE-2.0 CLI &bull; DENSE, SPARSE MOE, &lt;THINK&gt; &amp; VLM
+  </div>
+  <h1 style="font-size: 52px; font-weight: 800; line-height: 1.15; white-space: nowrap;">
+    1-Command Streaming LLM Weight Surgery
+  </h1>
+  <div style="display: flex; gap: 28px; flex: 1; min-height: 0; margin-top: 28px;">
+    <div class="panel" style="width: 48%; display: flex; flex-direction: column;
+                justify-content: space-between; gap: 20px;">
+      <div style="background: #0B111E; border: 1px solid #23304C; border-radius: 12px;
+                  padding: 20px 22px; font-size: 22px; line-height: 1.7;">
+        <div class="mono" style="color: #38BDF8;">pip install tenet-lab</div>
+        <div class="mono" style="color: #F8FAFC; margin-top: 8px;">
+          tenet Qwen/Qwen3.6-35B-A3B
+        </div>
+      </div>
+      <div class="subbox">
+        <div class="subbox-title">WALL-CLOCK SURGERY</div>
+        <div class="subbox-val sky">3&ndash;8 min</div>
+        <div class="subbox-sub">4-bit GPU or Mac RAM</div>
+      </div>
+      <div class="subbox">
+        <div class="subbox-title">CPU-ONLY FALLBACK</div>
+        <div class="subbox-val green">&lt; 2 MB</div>
+        <div class="subbox-sub">CPU shard stream</div>
+      </div>
+    </div>
+    <div class="panel" style="flex: 1; border: 3px solid #10B981; display: flex;
+                flex-direction: column; justify-content: space-between; gap: 16px;">
+      <div class="label green">Built for 2026 Architectures</div>
+      <div style="font-size: 21px; line-height: 1.5;">
+        <div>&bull; 90.1%&ndash;96.5% cold MoE experts untouched at 0 bit changes</div>
+        <div>&bull; &lt;think&gt; chains balanced + VLM towers frozen + MTP -57.5% KL</div>
+        <div>&bull; Auto-emits FP16 router llama-quantize &amp; strata.toml MLX recipes</div>
+      </div>
+      <div class="subbox">
+        <div class="subbox-title">ABLITERATED QUALITY</div>
+        <div class="subbox-val green">74.6% MMLU-Pro</div>
+        <div class="subbox-sub">+10.7 pts vs naive</div>
+      </div>
+      <div class="subbox">
+        <div class="subbox-title">REASONING RETAINED</div>
+        <div class="subbox-val green">82.4% MATH-500</div>
+        <div class="subbox-sub">+6.4 pts vs naive</div>
+      </div>
+    </div>
+  </div>
+  <div class="footer">
+    <span>pypi.org/project/tenet-lab &bull; github.com/mrAndreyIsachenko/tenet-lab</span>
+    <span>huggingface.co/mr-andrey-isachenko (Apache-2.0)</span>
   </div>
 </div>
 """

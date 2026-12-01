@@ -4,10 +4,18 @@
 
 from __future__ import annotations
 
+import argparse
 import os
+import sys
 from pathlib import Path
 
 from huggingface_hub import HfApi
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT / "src"))
+
+from sml.hub import citations as _citations  # noqa: E402
 
 HF_NAMESPACE = "mr-andrey-isachenko"
 SPACE_ID = f"{HF_NAMESPACE}/README"
@@ -43,6 +51,11 @@ pinned: false
 - **Open Datasets:** [Tenet-Unslop-Arena-Bench](https://huggingface.co/datasets/mr-andrey-isachenko/Tenet-Unslop-Arena-Bench) · [Tenet-Contrast-TriAnchor](https://huggingface.co/datasets/mr-andrey-isachenko/Tenet-Contrast-TriAnchor) · [Tenet-Incident-SQL-RLVR](https://huggingface.co/datasets/mr-andrey-isachenko/Tenet-Incident-SQL-RLVR)
 - **[FP8 & Abliteration Inspector Space](https://huggingface.co/spaces/mr-andrey-isachenko/fp8-abliteration-inspector)** — Interactive layer-wise refusal projection, crest factor & surgical telemetry
 - **[PyPI: `pip install tenet-lab`](https://pypi.org/project/tenet-lab/)** · **[GitHub: mrAndreyIsachenko/tenet-lab](https://github.com/mrAndreyIsachenko/tenet-lab)** — Open-source surgery CLI, OpenEvals harness, CKA-GGUF & Strata-MLX builders
+
+```bash
+pip install tenet-lab
+tenet Qwen/Qwen3.6-35B-A3B --preset default
+```
 """
 
 NEW_V3_GGUF_REPOS = (
@@ -83,7 +96,13 @@ def _new_v3_repo_present(name: str, existing_repos: set[str] | None) -> bool:
     return name in existing_repos or f"{HF_NAMESPACE}/{name}" in existing_repos
 
 
-def build_profile_readme(existing_repos: set[str] | None = None) -> str:
+def build_profile_readme(
+    existing_repos: set[str] | None = None,
+    *,
+    arxiv_id: str | None = None,
+    doi: str | None = None,
+    use_citation_manifest: bool = False,
+) -> str:
     """Render the profile README, optionally filtered to uploaded repos."""
     gated_repos = (*NEW_V3_GGUF_REPOS, *NEW_MLX_REPOS)
     all_rows = [row for row in QUICK_PICKER_ROWS.splitlines() if row.strip()]
@@ -119,10 +138,18 @@ def build_profile_readme(existing_repos: set[str] | None = None) -> str:
             + " — frozen BF16 MoE routers & vision towers with 6-bit CKA surgical layers."
         )
     just_dropped = ("\n\n".join(parts) + "\n") if parts else ""
-
-    return PROFILE_README.replace("{QUICK_PICKER_ROWS}", "\n".join(rows)).replace(
+    rendered = PROFILE_README.replace("{QUICK_PICKER_ROWS}", "\n".join(rows)).replace(
         "{JUST_DROPPED}", just_dropped
     )
+    if arxiv_id or doi or use_citation_manifest:
+        rendered = (
+            rendered.rstrip("\n")
+            + "\n\n"
+            + _citations.render_citation_section(
+                arxiv_id=arxiv_id, doi=doi, use_manifest=use_citation_manifest
+            )
+        )
+    return rendered
 
 
 def _new_v3_repo_present_row(row: str, existing_repos: set[str] | None) -> bool:
@@ -145,7 +172,22 @@ def _load_env_token() -> str:
     return os.environ["HF_TOKEN"]
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--arxiv-id", default=None)
+    parser.add_argument("--doi", default=None)
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args(argv)
+    if args.dry_run:
+        print(
+            build_profile_readme(
+                None,
+                arxiv_id=args.arxiv_id,
+                doi=args.doi,
+                use_citation_manifest=True,
+            )
+        )
+        return 0
     api = HfApi(token=_load_env_token())
     api.create_repo(
         repo_id=SPACE_ID,
@@ -158,16 +200,22 @@ def main() -> None:
         existing_repos = {m.id for m in api.list_models(author=HF_NAMESPACE)}
     except Exception:  # pragma: no cover - offline / rate-limited fallback
         existing_repos = None
-    readme = build_profile_readme(existing_repos)
+    readme = build_profile_readme(
+        existing_repos,
+        arxiv_id=args.arxiv_id,
+        doi=args.doi,
+        use_citation_manifest=True,
+    )
     api.upload_file(
         path_or_fileobj=readme.encode("utf-8"),
         path_in_repo="README.md",
         repo_id=SPACE_ID,
         repo_type="space",
-        commit_message="Create Tenet Lab profile showcase README",
+        commit_message="Refresh Tenet Lab profile README",
     )
     print(f"Profile Space updated: https://huggingface.co/spaces/{SPACE_ID}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

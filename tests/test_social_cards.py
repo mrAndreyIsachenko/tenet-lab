@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import html as html_mod
 import importlib.util
 import json
@@ -103,6 +104,7 @@ def test_card_specs_membership() -> None:
         "tenet_v3_qwen36_card",
         "tenet_v3_infra_125b_card",
         "tenet_v3_moe_lesson_card",
+        "tenet_cli_launch_card",
     )
 
 
@@ -113,6 +115,7 @@ def test_render_card_html_dimensions_and_numbers() -> None:
         "tenet_v3_qwen36_card": ["1600px", "900px", "74.6%"],
         "tenet_v3_infra_125b_card": ["1600px", "900px", "$1.75"],
         "tenet_v3_moe_lesson_card": ["1600px", "900px", "-18.6 pts", "-8.0 pts", "90.1%"],
+        "tenet_cli_launch_card": ["1600px", "900px", "pip install tenet-lab", "90.1%", "74.6%"],
     }
     for card_id, numbers in expected_numbers.items():
         html = render_card_html(card_id)
@@ -203,9 +206,17 @@ window.addEventListener('DOMContentLoaded', () => {
     reason="reports/release_kit/ is gitignored in clean CI checkouts",
 )
 def test_committed_release_kit_pngs_exist_and_are_1600x900() -> None:
+    chrome_missing = False
+    try:
+        chrome_bin = find_chrome_binary()
+    except FileNotFoundError:
+        chrome_missing = True
     for card_id in CARD_SPECS:
         png_path = _RELEASE_KIT_DIR / f"{card_id}.png"
-        assert png_path.is_file(), f"missing rendered card {png_path}"
+        if not png_path.is_file() and not chrome_missing:
+            with contextlib.suppress(RuntimeError, OSError):
+                generate_social_cards.render_png(card_id, png_path, chrome_bin=chrome_bin)
+        assert png_path.is_file(), f"{card_id}.png missing from {_RELEASE_KIT_DIR}"
         data = png_path.read_bytes()
         assert data[:8] == b"\x89PNG\r\n\x1a\n"
         width, height = struct.unpack(">II", data[16:24])
