@@ -1,5 +1,6 @@
 """Packaging isolation tests: core package must import without duckdb/sqlglot."""
 
+import os
 import subprocess
 import sys
 import tomllib
@@ -22,8 +23,10 @@ mods = [
     'sml.surgery',
     'sml.surgery.subspace',
     'sml.surgery.pareto',
+    'sml.surgery.gguf_lora',
     'sml.adaptation',
     'sml.adaptation.lora',
+    'sml.adaptation.dpo',
     'sml.hub.model_card',
     'sml.evals',
     'sml.evals.artifact_verifier',
@@ -56,6 +59,7 @@ def test_core_imports_without_duckdb_or_sqlglot() -> None:
         capture_output=True,
         text=True,
         cwd=REPO_ROOT,
+        env={**os.environ, "PYTHONPATH": str(REPO_ROOT / "src")},
     )
     assert result.returncode == 0, result.stderr
     assert "OK" in result.stdout

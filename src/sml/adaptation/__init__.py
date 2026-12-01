@@ -16,7 +16,19 @@ from sml.adaptation.rag import (
 )
 
 _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
+    "DPOConfig": ("sml.adaptation.dpo", "DPOConfig"),
     "EpisodeTrajectory": ("sml.adaptation.distill", "EpisodeTrajectory"),
+    "fuse_stage1_and_stage2_peft_bundles": (
+        "sml.adaptation.dpo",
+        "fuse_stage1_and_stage2_peft_bundles",
+    ),
+    "load_lancet_basis_tensors": ("sml.adaptation.dpo", "load_lancet_basis_tensors"),
+    "resolve_agentic_2d_lora_targets": (
+        "sml.adaptation.dpo",
+        "resolve_agentic_2d_lora_targets",
+    ),
+    "save_agentic_peft_bundle": ("sml.adaptation.dpo", "save_agentic_peft_bundle"),
+    "train_subspace_safe_dpo_lora": ("sml.adaptation.dpo", "train_subspace_safe_dpo_lora"),
     "GRPOConfig": ("sml.adaptation.grpo", "GRPOConfig"),
     "LLMGRPOConfig": ("sml.adaptation.grpo", "LLMGRPOConfig"),
     "StrategyEvaluationResult": ("sml.adaptation.compare", "StrategyEvaluationResult"),
@@ -57,6 +69,7 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
 }
 
 __all__ = [
+    "DPOConfig",
     "EpisodeTrajectory",
     "GRPOConfig",
     "HybridRunbookRetriever",
@@ -74,16 +87,21 @@ __all__ = [
     "compute_grpo_loss",
     "compute_masked_sft_loss",
     "format_trajectory_for_sft",
+    "fuse_stage1_and_stage2_peft_bundles",
+    "load_lancet_basis_tensors",
     "lora_parameter_summary",
     "merge_lora_weights",
+    "resolve_agentic_2d_lora_targets",
     "run_adaptation_comparison",
     "run_incomplete_exploration_episode",
     "run_llm_adaptation_comparison",
     "run_partial_rag_episode",
     "run_teacher_gateway_episode",
+    "save_agentic_peft_bundle",
     "train_grpo_action_policy",
     "train_grpo_llm_policy",
     "train_lora_sft_llm",
+    "train_subspace_safe_dpo_lora",
 ]
 
 
