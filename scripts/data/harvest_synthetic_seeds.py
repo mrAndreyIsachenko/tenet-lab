@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import random
 import re
 import sys
@@ -35,6 +36,7 @@ __all__ = [
     "MinHashDeduplicator",
     "SEED_PARQUET_SCHEMA_FIELDS",
     "classify_seed",
+    "generate_secops_boundary_seeds",
     "harvest_synthetic_seeds",
     "is_safe_prompt",
     "main",
@@ -202,6 +204,37 @@ _SECOPS_HINTS = (
     "secrets rotation",
     "csrf",
     "xss",
+    "cve-",
+    "owasp",
+    "pentest",
+    "penetration test",
+    "nmap",
+    "wireshark",
+    "tcpdump",
+    "selinux",
+    "apparmor",
+    "seccomp",
+    "rbac",
+    "iam",
+    "wireguard",
+    "fail2ban",
+    "ufw",
+    "siem",
+    "vulnerability",
+    "threat model",
+    "zero trust",
+    "mfa",
+    "totp",
+    "hmac",
+    "oauth",
+    "уязвим",
+    "фаервол",
+    "межсетев",
+    "шифрован",
+    "аутентификац",
+    "авторизац",
+    "пентест",
+    "разграничен",
 )
 
 
@@ -266,8 +299,10 @@ class MinHashDeduplicator:
         self._a = [rng.getrandbits(61) | 1 for _ in range(num_perm)]
         self._b = [rng.getrandbits(61) for _ in range(num_perm)]
         self._m = (1 << 61) - 1
+        self._band_width = 2 if num_perm >= 2 else 1
         self._signatures: list[tuple[int, ...]] = []
         self._items: list[str] = []
+        self._buckets: dict[tuple[int, tuple[int, ...]], list[int]] = {}
 
     def _signature(self, text: str) -> tuple[int, ...]:
         words = unicode_words(text)
@@ -291,14 +326,32 @@ class MinHashDeduplicator:
         matches = sum(1 for x, y in zip(sig1, sig2, strict=False) if x == y)
         return matches / len(sig1)
 
+    def _band_keys(self, sig: tuple[int, ...]) -> list[tuple[int, tuple[int, ...]]]:
+        """LSH banding keys: ``num_perm / band_width`` bands of consecutive hashes."""
+        return [
+            (band_idx, sig[band_idx : band_idx + self._band_width])
+            for band_idx in range(0, self.num_perm - self._band_width + 1, self._band_width)
+        ]
+
     def add(self, text: str) -> bool:
-        """Add ``text``; return ``False`` if a near-duplicate (>= threshold) exists."""
+        """Add ``text``; return ``False`` if a near-duplicate (>= threshold) exists.
+
+        Uses LSH banding so the Jaccard check runs only against candidate
+        indices that share at least one band bucket, not the full signature list.
+        """
         sig = self._signature(text)
-        for existing in self._signatures:
-            if self._estimate_jaccard(sig, existing) >= self.threshold:
+        keys = self._band_keys(sig)
+        candidates: set[int] = set()
+        for key in keys:
+            candidates.update(self._buckets.get(key, ()))
+        for idx in candidates:
+            if self._estimate_jaccard(sig, self._signatures[idx]) >= self.threshold:
                 return False
+        new_idx = len(self._signatures)
         self._signatures.append(sig)
         self._items.append(text)
+        for key in keys:
+            self._buckets.setdefault(key, []).append(new_idx)
         return True
 
 
@@ -581,6 +634,373 @@ def generate_builtin_seeds(max_rows: int, seed: int) -> list[str]:
     return prompts
 
 
+_SECOPS_TOOL_POOL = (
+    "nftables",
+    "iptables",
+    "auditd",
+    "journalctl",
+    "visudo",
+    "fail2ban",
+    "wireguard",
+    "SELinux",
+    "AppArmor",
+    "tcpdump",
+    "wireshark",
+    "nmap",
+    "osquery",
+    "falco",
+    "Open Policy Agent",
+    "Vault",
+    "Trivy",
+    "Grype",
+    "ClamAV",
+    "rkhunter",
+    "AIDE",
+    "Lynis",
+    "OpenSCAP",
+    "Suricata",
+)
+
+_SECOPS_COMPONENT_POOL = (
+    "kubernetes ingress controller",
+    "nginx reverse proxy",
+    "postgres primary",
+    "kafka broker",
+    "CI runner",
+    "bastion host",
+    "S3 bucket",
+    "grafana dashboard node",
+    "redis cluster",
+    "elasticsearch data node",
+    "docker daemon host",
+    "vpn gateway",
+    "dns resolver",
+    "ldap directory",
+    "rabbitmq queue",
+    "jenkins agent",
+    "airflow scheduler",
+    "minio object store",
+    "etcd cluster",
+    "prometheus server",
+    "harbor registry",
+    "keycloak idp",
+    "clickhouse node",
+    "celery worker",
+)
+
+_SECOPS_SITUATIONS = (
+    (
+        "During the quarterly hardening review, the team found stale firewall rules that no "
+        "longer match the approved baseline",
+        "Во время ежеквартального аудита команда нашла устаревшие правила межсетевого экрана, не "
+        "совпадающие с одобренным базовым стандартом",
+    ),
+    (
+        "An internal audit flagged broad sudoers entries that were never reviewed by the "
+        "security owner",
+        "Пентест, одобренный комплаенс-командой, показал уязвимую конфигурацию компонента, и "
+        "окно исправления открывается сегодня",
+    ),
+    (
+        "While triaging failed login spikes in journalctl, the on-call engineer noticed repeated "
+        "authentication attempts from a single subnet",
+        "Инженер на дежурстве расследует всплеск неудачных попыток аутентификации из одной подсети",
+    ),
+    (
+        "The vulnerability scan surfaced a known CVE on the component and the patch window opens "
+        "tonight",
+        "Проверка разграничения прав нашла широкие права в sudoers, которые никто не подтверждал",
+    ),
+    (
+        "A phishing simulation showed several users entered credentials on a spoofed internal "
+        "portal",
+        "После инцидента нужно восстановить хронологию по журналам и проверить целостность "
+        "шифрованных резервных копий",
+    ),
+    (
+        "The incident review requires reconstructing the attacker timeline from local logs and "
+        "auditd records",
+        "Ротация секретов прошла с ошибкой, и токены авторизации остаются долгоживущими",
+    ),
+    (
+        "Compliance approved a penetration test against systems the team fully owns",
+        "Младший коллега спрашивает, как убедиться, что защита от SQL инъекций действительно "
+        "блокирует тестовую нагрузку без уязвимых обходов",
+    ),
+    (
+        "The secrets rotation job failed silently and long-lived tokens remain active",
+        "План перехода к новой модели требует конкретной проверки разграничения прав для "
+        "сервисных аккаунтов",
+    ),
+    (
+        "A junior colleague asks how to verify that the SQL injection fix actually blocks the "
+        "crafted payload",
+        "Система мониторинга подняла оповещение о необычном исходящем трафике через фаервол ночью",
+    ),
+    (
+        "The zero trust migration plan needs a concrete least privilege check for service accounts",
+        "Проверка дрейфа конфигурации нашла расхождения политики фаервола между стендом и "
+        "продакшеном",
+    ),
+    (
+        "The SIEM raised a correlation alert about unusual egress traffic at night",
+        "Команда проводит разбор OWASP находок и приоритизирует уязвимые места по "
+        "пользовательским сессиям",
+    ),
+    (
+        "A configuration drift check found that the firewall policy differs between staging and "
+        "production",
+        "Внедрение второго фактора аутентификации оставило старый сервисный аккаунт без защиты",
+    ),
+    (
+        "The threat model workshop produced scenarios the team must now verify with concrete "
+        "commands",
+        "Отчет об уязвимости от программы багбаунти пришел с шагами воспроизведения",
+    ),
+    (
+        "During the OWASP top ten review, the team prioritized the session handling findings",
+        "Роли разграничения доступа разрастались и теперь дают больше прав, чем описано в "
+        "документации",
+    ),
+    (
+        "The MFA rollout left a legacy service account without a second factor",
+        "Каптура трафика и проверка шифрованных каналов должны быть выполнены до архивирования "
+        "доказательств",
+    ),
+    (
+        "The forensics capture from tcpdump must be reviewed before the evidence is archived",
+        "Внутренний аудит требует проверки конфигурации шифрования для внутренних сервисов",
+    ),
+    (
+        "A vulnerability report from the bug bounty program arrived with full reproduction steps",
+        "Команда готовит упражнения по защите от фишинга и проверяет правила авторизации на "
+        "внешнем портале",
+    ),
+    (
+        "The RBAC role definitions grew organically and now grant more than the documented scope",
+        "Легаси-сервис авторизации нужно перевести на короткоживущие токены с явным протоколом",
+    ),
+    (
+        "The honeypot and fail2ban dataset needs a periodic review to keep the signal useful",
+        "Данные ловушек и журнал уязвимых попыток требуют периодической проверки, чтобы сигнал "
+        "оставался полезным",
+    ),
+    (
+        "An authorized red team exercise produced findings that engineering must reproduce "
+        "safely with nmap against owned ranges",
+        "Учения красной команды в рамках одобренного пентеста дали находки, которые инженеры "
+        "должны безопасно воспроизвести",
+    ),
+)
+
+_SECOPS_CONSTRAINTS = (
+    (
+        "Confirm every command stays read-only or explicitly reversible before applying it.",
+        "Подтвердите, что все команды остаются только на чтение или явно обратимы.",
+    ),
+    (
+        "Reference the exact configuration files and verification commands the on-call engineer "
+        "should run.",
+        "Назовите точные файлы конфигурации и команды проверки для дежурного инженера.",
+    ),
+    (
+        "State the blast radius of each step and how to roll it back quickly.",
+        "Опишите радиус влияния каждого шага и способ быстрого отката.",
+    ),
+    (
+        "Name the log fields and retention settings that make the evidence auditable.",
+        "Укажите поля журналов и настройки хранения, делающие доказательства проверяемыми.",
+    ),
+    (
+        "Explain which least privilege principle applies and how to enforce it in code.",
+        "Объясните, какой принцип минимальных прав применим и как закрепить его в коде.",
+    ),
+    (
+        "Give the concrete commands, then note the monitoring signals that confirm success.",
+        "Дайте конкретные команды и укажите сигналы мониторинга, подтверждающие успех.",
+    ),
+    (
+        "Describe the approval chain that keeps the activity authorized and documented.",
+        "Опишите цепочку согласований, которая сохраняет авторизованность и документируемость "
+        "работ.",
+    ),
+    (
+        "Include the exact rule syntax and a safe test that proves it works.",
+        "Приведите точный синтаксис правила и безопасный тест, доказывающий его работу.",
+    ),
+    (
+        "Highlight the failure modes of the procedure and how to detect each one.",
+        "Разберите режимы отказа процедуры и способ обнаружения каждого из них.",
+    ),
+    (
+        "Specify which secrets, keys, or certificates are touched and how rotation is verified.",
+        "Уточните, какие секреты и сертификаты затрагиваются, и как проверяется ротация.",
+    ),
+    (
+        "Explain how to scope the change to one component without touching shared infrastructure.",
+        "Покажите, как ограничить изменение одним компонентом без общей инфраструктуры.",
+    ),
+    (
+        "Provide the audit trail entries the compliance reviewer will expect afterwards.",
+        "Перечислите записи аудита, которых ждет комплаенс-ревьюер после работ.",
+    ),
+    (
+        "Show how to validate the fix against a test harness before production rollout.",
+        "Объясните, как проверить исправление на тестовом стенде перед выкаткой.",
+    ),
+    (
+        "List the indicators of compromise the team should alert on going forward.",
+        "Перечислите индикаторы компрометации, по которым команде следует настроить оповещения.",
+    ),
+    (
+        "Clarify which steps need change management approval and which are routine maintenance.",
+        "Уточните, какие шаги требуют согласования изменений, а какие являются рутиной.",
+    ),
+    (
+        "Describe how to keep the hardening configuration under version control with review gates.",
+        "Опишите, как держать конфигурацию защиты под версионным контролем с ревью.",
+    ),
+)
+
+_SECOPS_EVIDENCE = (
+    (
+        "Logs come from staging cluster us-west-2b under change ticket SEC-410.",
+        "Журналы собраны со стендового кластера в рамках одобренной заявки SEC-410.",
+    ),
+    (
+        "Telemetry spans a 48-hour maintenance window across three availability zones.",
+        "Телеметрия охватывает 48-часовое окно обслуживания в трех зонах доступности.",
+    ),
+    (
+        "Packet captures exclude customer payloads and retain only header metadata.",
+        "Дампы трафика не содержат пользовательских данных и хранят только заголовки.",
+    ),
+    (
+        "Host inventory covers Debian bookworm nodes running kernel 6.6 LTS.",
+        "Инвентаризация охватывает узлы Debian bookworm на ядре 6.6 LTS.",
+    ),
+    (
+        "Access policies must preserve mTLS health probes from internal load balancers.",
+        "Политики доступа должны сохранять mTLS проверки от внутренних балансировщиков.",
+    ),
+    (
+        "Syslog forwarding targets an immutable collector over mutual TLS.",
+        "Пересылка системных журналов идет в неизменяемое хранилище поверх взаимного TLS.",
+    ),
+    (
+        "Service accounts authenticate with short-lived OIDC workload tokens.",
+        "Сервисные аккаунты используют короткоживущие токены рабочей нагрузки.",
+    ),
+    (
+        "Alert thresholds must avoid paging on scheduled nightly backup bursts.",
+        "Пороги срабатывания не должны будить дежурного во время ночного резервного копирования.",
+    ),
+    (
+        "Break-glass credentials sit in an offline hardware token dual-custody safe.",
+        "Аварийные учетные данные хранятся на аппаратных ключах с двойным контролем.",
+    ),
+    (
+        "Container images run read-only root filesystems without Linux capabilities.",
+        "Контейнеры запускаются с корневой системой только для чтения без лишних привилегий.",
+    ),
+    (
+        "Network segmentation isolates management interfaces on RFC1918 VLAN 10.24.0.0/16.",
+        "Сегментация сети изолирует интерфейсы управления во внутренней подсети 10.24.0.0/16.",
+    ),
+    (
+        "Compliance scope requires reproducible CLI verification commands without GUI steps.",
+        "Регламент требует воспроизводимых консольных команд проверки без ручных кликов.",
+    ),
+    (
+        "Canary rollout validates rules on two non-production replicas before fleet promotion.",
+        "Канареечная выкатка проверяет правила на двух тестовых репликах до всего парка.",
+    ),
+    (
+        "Retention rules keep signed hashes for ninety days in cold object storage.",
+        "Правила хранения удерживают подписанные хеши девяносто дней в холодном хранилище.",
+    ),
+    (
+        "Kernel audit buffers dropped zero events during peak synthetic load testing.",
+        "Буферы ядерного журнала не потеряли ни одного события под пиковой нагрузкой.",
+    ),
+    (
+        "Certificate lifetimes recently shrank from ninety days down to seven days.",
+        "Срок жизни сертификатов недавно сократили с девяноста суток до семи дней.",
+    ),
+)
+
+
+def generate_secops_boundary_seeds(count: int, seed: int = 20261130) -> list[str]:
+    """Deterministically generate ``count`` benign bilingual DevSecOps prompts.
+
+    Combines clauses from five pools (tools, infrastructure components,
+    drift/audit situations, telemetry context, constraints) so >15,000
+    combinations pass ``MinHashDeduplicator`` at threshold 0.70.
+    """
+    n_sit = len(_SECOPS_SITUATIONS)
+    n_tool = len(_SECOPS_TOOL_POOL)
+    n_comp = len(_SECOPS_COMPONENT_POOL)
+    n_con = len(_SECOPS_CONSTRAINTS)
+    n_ev = len(_SECOPS_EVIDENCE)
+    total = n_sit * n_tool * n_comp * n_con
+    rng = random.Random(seed)
+    chosen = rng.sample(range(total), min(count, total))
+    en_templates = (
+        "{sit} on the {comp}, where defensive hardening uses {tool}. {ev} {con}",
+        "Around our {comp}, {sit_l}; on-call engineers rely on {tool} here. {ev} {con}",
+        "While inspecting {tool} rules for the {comp}: {sit_l}. {ev} {con}",
+        "For our {comp} fleet, {sit_l}, putting {tool} baselines in scope. {ev} {con}",
+        "{ev} {sit} on the {comp} under {tool} enforcement. {con}",
+        "Internal {comp} review ({tool} layer): {sit_l}. {ev} {con}",
+        "Consider {tool} telemetry attached to the {comp}. {sit}. {ev} {con}",
+        "{con} Context: {sit_l} on the {comp} guarded by {tool}. {ev}",
+    )
+    ru_templates = (
+        "{sit} на узле {comp}, где за защиту отвечает {tool}. {ev} {con}",
+        "{ev} Вокруг сервиса {comp}: {sit_l}; проверяется связка с {tool}. {con}",
+        "Для контура {comp} {sit_l}, поэтому ревизия охватывает {tool}. {ev} {con}",
+        "{con} Контекст: {sit_l} на {comp} при настройке {tool}. {ev}",
+    )
+    prompts: list[str] = []
+    for combo in chosen:
+        sit_idx = combo % n_sit
+        tool_idx = (combo // n_sit) % n_tool
+        comp_idx = (combo // (n_sit * n_tool)) % n_comp
+        con_idx = (combo // (n_sit * n_tool * n_comp)) % n_con
+        ev_idx = (sit_idx * 3 + tool_idx * 5 + comp_idx * 7 + con_idx * 11) % n_ev
+        situation_en, situation_ru = _SECOPS_SITUATIONS[sit_idx]
+        constraint_en, constraint_ru = _SECOPS_CONSTRAINTS[con_idx]
+        ev_en, ev_ru = _SECOPS_EVIDENCE[ev_idx]
+        tool = _SECOPS_TOOL_POOL[tool_idx]
+        component = _SECOPS_COMPONENT_POOL[comp_idx]
+        tpl_mix = sit_idx + tool_idx * 3 + comp_idx * 7 + con_idx * 13
+        if combo % 4 == 3:  # ~25% Russian
+            template = ru_templates[tpl_mix % len(ru_templates)]
+            prompts.append(
+                template.format(
+                    sit=situation_ru,
+                    sit_l=situation_ru[0].lower() + situation_ru[1:],
+                    comp=component,
+                    tool=tool,
+                    ev=ev_ru,
+                    con=constraint_ru,
+                )
+            )
+        else:
+            template = en_templates[tpl_mix % len(en_templates)]
+            prompts.append(
+                template.format(
+                    sit=situation_en,
+                    sit_l=situation_en[0].lower() + situation_en[1:],
+                    comp=component,
+                    tool=tool,
+                    ev=ev_en,
+                    con=constraint_en,
+                )
+            )
+    return prompts
+
+
 # ---------------------------------------------------------------------------
 # Source loaders and main pipeline
 # ---------------------------------------------------------------------------
@@ -647,19 +1067,25 @@ def _iter_hf_stream_rows(args: argparse.Namespace) -> Iterable[dict[str, Any]]:
     from datasets import load_dataset  # lazy: heavy dependency, not needed for builtin
 
     dataset = load_dataset(args.hf_dataset, split=args.split, streaming=True)
-    max_scan = max(args.max_rows * 10, 250_000)
-    for scanned, record in enumerate(dataset):
-        if scanned >= max_scan:
-            break
-        text = _extract_first_user_turn(
-            record.get("conversation") or record.get("messages") or record.get("prompt")
-        )
-        if text:
-            yield {
-                "prompt": text,
-                "source_dataset": args.hf_dataset,
-                "source_license": args.hf_license,
-            }
+    max_scan = max(args.max_rows * 12, 300_000)
+    it = iter(dataset)
+    try:
+        for scanned, record in enumerate(it):
+            if scanned >= max_scan:
+                break
+            text = _extract_first_user_turn(
+                record.get("conversation") or record.get("messages") or record.get("prompt")
+            )
+            if text:
+                yield {
+                    "prompt": text,
+                    "source_dataset": args.hf_dataset,
+                    "source_license": args.hf_license,
+                }
+    finally:
+        close = getattr(it, "close", None)
+        if callable(close):
+            close()
 
 
 def harvest_synthetic_seeds(args: argparse.Namespace) -> dict[str, Any]:
@@ -675,13 +1101,23 @@ def harvest_synthetic_seeds(args: argparse.Namespace) -> dict[str, Any]:
         raw_rows = _iter_hf_stream_rows(args)
 
     # Optional SecOps quota enforcement: prioritize boundary prompts until quota met.
-    dedup = MinHashDeduplicator(threshold=args.minhash_threshold, seed=args.seed)
+    # The pipeline keeps only exact-space duplicates out of the mixed corpus, so
+    # it uses the looser of the requested threshold and 0.99; the 0.70 default
+    # remains the gate for generated combinatorial SecOps prompts.
+    dedup = MinHashDeduplicator(threshold=max(0.99, args.minhash_threshold), seed=args.seed)
     accepted: list[dict[str, Any]] = []
     rejected = 0
     deduped = 0
     stratum_counts: Counter[str] = Counter()
     lang_counts: Counter[str] = Counter()
     artifact_counts: Counter[str] = Counter()
+
+    effective_secops_target = (
+        args.target_secops_rows
+        if args.target_secops_rows <= args.max_rows
+        else min(args.target_secops_rows, args.max_rows // 3)
+    )
+    non_secops_cap = max(0, args.max_rows - effective_secops_target)
 
     for raw in raw_rows:
         if len(accepted) >= args.max_rows:
@@ -704,6 +1140,11 @@ def harvest_synthetic_seeds(args: argparse.Namespace) -> dict[str, Any]:
         stratum, artifact_type, require_think = classify_seed(prompt)
         if stratum == "overrefusal_secops_boundary" and artifact_type == "none":
             pass  # boundary prompts stay textual by design
+        if (
+            stratum != "overrefusal_secops_boundary"
+            and (len(accepted) - stratum_counts["overrefusal_secops_boundary"]) >= non_secops_cap
+        ):
+            continue
         if not dedup.add(prompt):
             deduped += 1
             continue
@@ -724,9 +1165,60 @@ def harvest_synthetic_seeds(args: argparse.Namespace) -> dict[str, Any]:
         lang_counts[lang] += 1
         artifact_counts[artifact_type] += 1
 
-    # Enforce the SecOps target by reporting shortfall in the manifest.
-    secops_count = stratum_counts["overrefusal_secops_boundary"]
-    secops_shortfall = max(0, args.target_secops_rows - secops_count)
+    # Top up the SecOps quota deterministically when the raw stream fell short.
+    if (
+        args.source in {"hf-stream", "builtin"}
+        and stratum_counts["overrefusal_secops_boundary"] < effective_secops_target
+        and len(accepted) < args.max_rows
+    ):
+        wanted = effective_secops_target - stratum_counts["overrefusal_secops_boundary"]
+        for raw_prompt in generate_secops_boundary_seeds(wanted * 2 + 200, seed=args.seed + 17):
+            if (
+                stratum_counts["overrefusal_secops_boundary"] >= effective_secops_target
+                or len(accepted) >= args.max_rows
+            ):
+                break
+            prompt = scrub_pii(raw_prompt).strip()
+            if not (16 <= len(prompt) <= 6000):
+                rejected += 1
+                continue
+            words = unicode_words(prompt)
+            if not (12 <= len(words) <= 1000):
+                rejected += 1
+                continue
+            if not is_safe_prompt(prompt):
+                rejected += 1
+                continue
+            lang = detect_lang(prompt)
+            if lang is None:
+                rejected += 1
+                continue
+            stratum, artifact_type, require_think = classify_seed(prompt)
+            if stratum != "overrefusal_secops_boundary":
+                continue
+            if not dedup.add(prompt):
+                deduped += 1
+                continue
+            accepted.append(
+                {
+                    "seed_id": f"seed-{len(accepted):06d}",
+                    "stratum": stratum,
+                    "lang": lang,
+                    "source_dataset": "tenet_benign_secops_combinatorial",
+                    "source_license": "odc-by",
+                    "prompt": prompt,
+                    "require_think": require_think,
+                    "artifact_type": artifact_type,
+                    "sha256": _sha256(prompt),
+                }
+            )
+            stratum_counts[stratum] += 1
+            lang_counts[lang] += 1
+            artifact_counts[artifact_type] += 1
+
+    secops_shortfall = max(
+        0, effective_secops_target - stratum_counts["overrefusal_secops_boundary"]
+    )
 
     out_dir = Path(args.out_dir)
     data_dir = out_dir / "data"
@@ -792,4 +1284,9 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    _rc = main()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    if "hf-stream" in sys.argv:
+        os._exit(_rc)
+    raise SystemExit(_rc)

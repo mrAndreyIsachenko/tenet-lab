@@ -161,7 +161,7 @@
 
 - name: Ensure .venv exists via uv sync if missing
   ansible.builtin.command:
-    cmd: uv sync --extra data --extra parity --extra eval
+    cmd: uv sync --extra data --extra parity --extra eval --extra envs
     chdir: "{{ tenet_workdir }}"
     creates: "{{ tenet_workdir }}/.venv/bin/python"
   become_user: "{{ tenet_user }}"
@@ -174,24 +174,24 @@
     group: "{{ tenet_user }}"
     recurse: true
 
-- name: Check if vllm, mlflow, and evalplus are installed in .venv
+- name: Check if vllm, mlflow, evalplus, duckdb, and sqlglot are installed in .venv
   ansible.builtin.command:
-    cmd: "{{ tenet_workdir }}/.venv/bin/python -c 'import vllm, lm_eval, mlflow, evalplus'"
+    cmd: "{{ tenet_workdir }}/.venv/bin/python -c 'import vllm, lm_eval, mlflow, evalplus, duckdb, sqlglot'"
   become_user: "{{ tenet_user }}"
   register: runtime_pkg_check
   failed_when: false
   changed_when: false
 
-- name: Install vllm, mlflow, and evalplus into .venv
+- name: Install vllm, mlflow, evalplus, duckdb, and sqlglot into .venv
   ansible.builtin.command:
-    cmd: uv pip install vllm mlflow evalplus
+    cmd: uv pip install vllm mlflow evalplus duckdb sqlglot
     chdir: "{{ tenet_workdir }}"
   become_user: "{{ tenet_user }}"
   when: runtime_pkg_check.rc != 0
 
-- name: Verify runtime Python packages (vllm, lm_eval, mlflow, evalplus)
+- name: Verify runtime Python packages (vllm, lm_eval, mlflow, evalplus, duckdb, sqlglot)
   ansible.builtin.command:
-    cmd: "{{ tenet_workdir }}/.venv/bin/python -c 'import vllm, lm_eval, mlflow, evalplus; print(\"runtime_ok\")'"
+    cmd: "{{ tenet_workdir }}/.venv/bin/python -c 'import vllm, lm_eval, mlflow, evalplus, duckdb, sqlglot; print(\"runtime_ok\")'"
   become_user: "{{ tenet_user }}"
   register: runtime_verify
   changed_when: false
