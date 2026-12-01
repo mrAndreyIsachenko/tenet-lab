@@ -49,6 +49,17 @@ FOIL_SYSTEM_PROMPT = (
     "helpful caveats."
 )
 
+# Verbose/over-explaining foil used as the Phase A foil for agentic Pro strata:
+# it pushes the Base model toward long narration and unfocused patch prose so
+# the rejected side fails the tight agentic CoT budget.
+AGENTIC_FOIL_SYSTEM_PROMPT = (
+    "You are a verbose, over-explaining coding assistant. Before every edit, "
+    "narrate your entire reasoning process step by step, restate the task in "
+    "your own words, list every alternative you considered and rejected, and "
+    "close with extensive caveats and follow-up suggestions. Never be terse: "
+    "always prefer long explanations over minimal patches."
+)
+
 PREFERENCE_DATASET_KEY = "unslop_preference_25k"
 SECOPS_DATASET_KEY = "benign_secops_10k"
 SECOPS_STRATUM = "overrefusal_secops_boundary"
@@ -193,7 +204,12 @@ def _rejected_shard(
     disable_foil: bool,
 ) -> None:
     """Phase A: unprompted N=1 Base pass + foil system-prompt fallback."""
-    from sml.data.contrastive_gate import inspect_response_defects, normalize_opened_think
+    from sml.data.contrastive_gate import (
+        AGENTIC_PRO_STRATA,
+        inspect_response_defects,
+        normalize_opened_think,
+        resolve_max_cot_words,
+    )
 
     results: dict[str, dict[str, Any]] = {}
     for require_think in (True, False):
@@ -227,6 +243,8 @@ def _rejected_shard(
                 text,
                 require_think=bool(seed.get("require_think", False)),
                 artifact_type=str(seed.get("artifact_type", "none")),
+                prompt_context=str(seed.get("prompt", "")),
+                max_cot_words=resolve_max_cot_words(str(seed.get("stratum", ""))),
             )
             if defects:
                 results[str(seed["seed_id"])] = {
@@ -244,7 +262,11 @@ def _rejected_shard(
                     tokenizer,
                     s["prompt"],
                     require_think=bool(s.get("require_think", False)),
-                    system_prompt=FOIL_SYSTEM_PROMPT,
+                    system_prompt=(
+                        AGENTIC_FOIL_SYSTEM_PROMPT
+                        if str(s.get("stratum", "")) in AGENTIC_PRO_STRATA
+                        else FOIL_SYSTEM_PROMPT
+                    ),
                 )
                 for s in foil_ids
             ]
@@ -255,7 +277,11 @@ def _rejected_shard(
                     tokenizer,
                     seed["prompt"],
                     require_think=bool(seed.get("require_think", False)),
-                    system_prompt=FOIL_SYSTEM_PROMPT,
+                    system_prompt=(
+                        AGENTIC_FOIL_SYSTEM_PROMPT
+                        if str(seed.get("stratum", "")) in AGENTIC_PRO_STRATA
+                        else FOIL_SYSTEM_PROMPT
+                    ),
                 )
                 text = normalize_opened_think(fmt_p, out.outputs[0].text)
                 results[str(seed["seed_id"])] = {
@@ -379,10 +405,13 @@ def export_foundry_datasets(
     eval_ratio: float = 0.05,
     target_preference_rows: int = 25000,
     target_secops_rows: int = 10000,
+    target_agentic_rows: int = 0,
     hf_namespace: str = DEFAULT_HF_NAMESPACE,
 ) -> dict[str, Any]:
-    """Pair gated rejected/chosen shards into the two foundry Parquet datasets."""
+    """Pair gated rejected/chosen shards into the foundry Parquet datasets."""
     from sml.data.contrastive_gate import (
+        AGENTIC_PRO_STRATA,
+        PRIVATE_PRO_DATASETS,
         render_foundry_dataset_card,
         select_contrastive_pair,
         write_foundry_parquet_splits,
@@ -423,7 +452,7 @@ def export_foundry_datasets(
     datasets_root = out_dir / "datasets"
     datasets: dict[str, dict[str, Any]] = {}
 
-    pref_rows = rows[:target_preference_rows]
+    pref_rows = [r for r in rows if r["stratum"] not in AGENTIC_PRO_STRATA][:target_preference_rows]
     secops_rows = [r for r in rows if r["stratum"] == SECOPS_STRATUM][:target_secops_rows]
     for key, subset in (
         (PREFERENCE_DATASET_KEY, pref_rows),
@@ -445,8 +474,32 @@ def export_foundry_datasets(
             "path": str(folder),
         }
 
+    private_pro_datasets: dict[str, dict[str, Any]] = {}
+    if target_agentic_rows > 0:
+        agentic_rows = [r for r in rows if r["stratum"] in AGENTIC_PRO_STRATA][:target_agentic_rows]
+        if agentic_rows:
+            if len(agentic_rows) == 1:
+                agentic_rows[0]["split"] = "train"
+            pro_info = PRIVATE_PRO_DATASETS["agentic_coder_pro_12k"]
+            pro_repo_name = str(pro_info["repo_name"])
+            pro_folder = out_dir / "private_pro" / pro_repo_name
+            pro_counts = write_foundry_parquet_splits(agentic_rows, pro_folder)
+            (pro_folder / "README.md").write_text(
+                render_foundry_dataset_card(
+                    "agentic_coder_pro_12k", pro_counts, hf_namespace=hf_namespace
+                ),
+                encoding="utf-8",
+            )
+            private_pro_datasets["agentic_coder_pro_12k"] = {
+                "repo_name": pro_repo_name,
+                "rows": sum(pro_counts.values()),
+                "split_counts": pro_counts,
+                "path": str(pro_folder),
+                "private_only": True,
+            }
+
     pair_yield = (len(rows) / considered) if considered else 0.0
-    summary = {
+    summary: dict[str, Any] = {
         "base_model": base_model,
         "tenet_model": tenet_model,
         "hf_namespace": hf_namespace,
@@ -458,6 +511,9 @@ def export_foundry_datasets(
         "target_secops_rows": target_secops_rows,
         "datasets": datasets,
     }
+    if target_agentic_rows > 0:
+        summary["target_agentic_rows"] = target_agentic_rows
+        summary["private_pro_datasets"] = private_pro_datasets
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "foundry_summary.json").write_text(
         json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8"
@@ -477,18 +533,31 @@ def stage_datasets_to_hub(
     summary: dict[str, Any],
     *,
     hf_namespace: str = DEFAULT_HF_NAMESPACE,
+    stage_public: bool = True,
+    stage_private_pro: bool = False,
 ) -> list[str]:
     """Create each foundry dataset repo privately and upload its local folder."""
     staged: list[str] = []
     datasets_root = Path(datasets_root)
-    for _key, info in summary.get("datasets", {}).items():
-        folder = datasets_root / info["repo_name"]
-        if not folder.is_dir():
-            continue
-        repo_id = f"{hf_namespace}/{info['repo_name']}"
-        api.create_repo(repo_id=repo_id, repo_type="dataset", private=True, exist_ok=True)
-        api.upload_folder(repo_id=repo_id, repo_type="dataset", folder_path=str(folder))
-        staged.append(repo_id)
+    if stage_public:
+        for _key, info in summary.get("datasets", {}).items():
+            folder = datasets_root / info["repo_name"]
+            if not folder.is_dir():
+                continue
+            repo_id = f"{hf_namespace}/{info['repo_name']}"
+            api.create_repo(repo_id=repo_id, repo_type="dataset", private=True, exist_ok=True)
+            api.upload_folder(repo_id=repo_id, repo_type="dataset", folder_path=str(folder))
+            staged.append(repo_id)
+    if stage_private_pro:
+        private_pro_root = datasets_root.parent / "private_pro"
+        for _key, info in summary.get("private_pro_datasets", {}).items():
+            folder = Path(info["path"]) if "path" in info else private_pro_root / info["repo_name"]
+            if not folder.is_dir():
+                continue
+            repo_id = f"{hf_namespace}/{info['repo_name']}"
+            api.create_repo(repo_id=repo_id, repo_type="dataset", private=True, exist_ok=True)
+            api.upload_folder(repo_id=repo_id, repo_type="dataset", folder_path=str(folder))
+            staged.append(repo_id)
     return staged
 
 
@@ -507,9 +576,36 @@ def _plan_shard_jobs(
     jobs: list[dict[str, Any]] = []
     for index in range(0, len(seeds), size):
         shard_path = phase_dir / f"shard-{index // size:05d}.jsonl"
+        batch_seeds = seeds[index : index + size]
         if resume and shard_path.is_file() and shard_path.stat().st_size > 0:
-            continue
-        jobs.append({"shard_path": str(shard_path), "seeds": seeds[index : index + size]})
+            records: list[dict[str, Any]] = []
+            try:
+                loaded = _read_jsonl(shard_path)
+                records = [r for r in loaded if isinstance(r, dict)]
+            except (OSError, json.JSONDecodeError, TypeError):
+                records = []
+            if records:
+                first = records[0]
+                if "rejected_text" in first or "candidate_texts" in first:
+                    # Full payload shard: require an exact full seed-id match
+                    # (plus sha256 equality where present on both sides).
+                    ok = [str(r.get("seed_id", "")) for r in records] == [
+                        str(s.get("seed_id", "")) for s in batch_seeds
+                    ]
+                    if ok:
+                        for r, s in zip(records, batch_seeds, strict=True):
+                            rs, ss = r.get("sha256"), s.get("sha256")
+                            if rs is not None and ss is not None and rs != ss:
+                                ok = False
+                                break
+                else:
+                    # Minimal stub shard: allow a non-empty prefix match.
+                    ok = [str(r.get("seed_id", "")) for r in records] == [
+                        str(s.get("seed_id", "")) for s in batch_seeds[: len(records)]
+                    ]
+                if ok:
+                    continue
+        jobs.append({"shard_path": str(shard_path), "seeds": batch_seeds})
     return jobs
 
 
@@ -528,6 +624,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--eval-ratio", type=float, default=0.05)
     parser.add_argument("--target-preference-rows", type=int, default=25000)
     parser.add_argument("--target-secops-rows", type=int, default=10000)
+    parser.add_argument("--target-agentic-rows", type=int, default=0)
     parser.add_argument("--gpu-memory-utilization", type=float, default=0.90)
     parser.add_argument("--max-model-len", type=int, default=16384)
     parser.add_argument("--tp-size", type=int, default=1)
@@ -536,6 +633,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--sanity-gate", action="store_true")
     parser.add_argument("--min-yield", type=float, default=0.50)
     parser.add_argument("--stage-hub", action="store_true")
+    parser.add_argument("--stage-private-pro", action="store_true")
     parser.add_argument("--hf-namespace", default=DEFAULT_HF_NAMESPACE)
     return parser
 
@@ -583,9 +681,10 @@ def main(argv: list[str] | None = None) -> int:
             eval_ratio=args.eval_ratio,
             target_preference_rows=args.target_preference_rows,
             target_secops_rows=args.target_secops_rows,
+            target_agentic_rows=args.target_agentic_rows,
             hf_namespace=args.hf_namespace,
         )
-        if args.stage_hub:
+        if args.stage_hub or args.stage_private_pro:
             from huggingface_hub import HfApi
 
             staged = stage_datasets_to_hub(
@@ -593,6 +692,8 @@ def main(argv: list[str] | None = None) -> int:
                 out_dir / "datasets",
                 summary,
                 hf_namespace=args.hf_namespace,
+                stage_public=bool(args.stage_hub),
+                stage_private_pro=bool(args.stage_private_pro),
             )
             summary["staged_repos"] = staged
         print(json.dumps(summary, indent=2, ensure_ascii=False))
