@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tenet Lab — Open-Weight LLM Systems &amp; Subspace Surgery Research</title>
+  <meta name="description" content="Tenet Lab is an independent machine learning systems research group developing structure-preserving subspace surgery (Lancet &amp; Strata), subspace-safe RL, and CKA-guided low-bit quantization.">
+
+  <!-- Google Scholar / Highwire Press Bibliographic Metadata -->
+  <meta name="citation_title" content="Lancet &amp; Strata: Anchor-Orthogonal Subspace Surgery, Coupled Speculative Drafter Sync, and CKA-Guided Low-Bit Quantization Survival Across 3B-125B Language Models">
+  <meta name="citation_author" content="Isachenko, Andrey">
+  <meta name="citation_author_institution" content="Tenet Lab">
+  <meta name="citation_author_orcid" content="0009-0008-0461-4954">
+  <meta name="citation_publication_date" content="2026/12/01">
+  <meta name="citation_doi" content="10.5281/zenodo.24705758">
+  <meta name="citation_pdf_url" content="https://tenet-lab.org/papers/strata_lancet_v3.pdf">
+  <meta name="citation_technical_report_institution" content="Tenet Lab">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "ResearchOrganization",
+    "name": "Tenet Lab",
+    "url": "https://tenet-lab.org",
+    "email": "andrey.isachenko@tenet-lab.org",
+    "sameAs": [
+      "https://github.com/mrAndreyIsachenko/tenet-lab",
+      "https://huggingface.co/mr-andrey-isachenko"
+    ],
+    "member": [
+      {
+        "@type": "Person",
+        "name": "Andrey Isachenko",
+        "jobTitle": "Principal Researcher & Founder",
+        "email": "andrey.isachenko@tenet-lab.org",
+        "identifier": "https://orcid.org/0009-0008-0461-4954",
+        "sameAs": [
+          "https://orcid.org/0009-0008-0461-4954",
+          "https://github.com/mrAndreyIsachenko",
+          "https://huggingface.co/mr-andrey-isachenko"
+        ]
+      }
+    ]
+  }
+  </script>
+
+  <style>
+    :root {
+      --bg: #fcfcfa;
+      --surface: #ffffff;
+      --ink: #16181d;
+      --muted: #525866;
+      --border: #e2e4e9;
+      --accent: #1a365d;
+      --accent-soft: #eef2f7;
+      --code-bg: #f3f4f6;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      line-height: 1.62;
+      font-size: 16px;
+      -webkit-font-smoothing: antialiased;
+    }
+    .container {
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 48px 24px 72px;
+    }
+    header {
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 28px;
+      margin-bottom: 36px;
+    }
+    .eyebrow {
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin-bottom: 8px;
+    }
+    h1 {
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 34px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      margin: 0 0 12px;
+      line-height: 1.2;
+    }
+    .lead {
+      font-size: 17px;
+      color: var(--muted);
+      margin: 0 0 20px;
+      max-width: 760px;
+    }
+    .nav-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 18px;
+      font-size: 14px;
+      font-weight: 500;
+    }
+    a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+    a:hover {
+      text-decoration: underline;
+    }
+    h2 {
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 21px;
+      margin: 36px 0 14px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--border);
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 20px 22px;
+      margin-bottom: 16px;
+    }
+    .paper-title {
+      font-weight: 600;
+      font-size: 17px;
+      line-height: 1.4;
+      margin: 0 0 6px;
+    }
+    .meta {
+      font-size: 14px;
+      color: var(--muted);
+      margin: 0 0 12px;
+    }
+    .pill-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .pill {
+      display: inline-block;
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 3px 10px;
+      border-radius: 4px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid #d5dfec;
+    }
+    code, pre {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 13.5px;
+    }
+    pre {
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 14px 16px;
+      overflow-x: auto;
+      margin: 12px 0 0;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+      gap: 14px;
+    }
+    .person-name {
+      font-weight: 600;
+      font-size: 16.5px;
+      margin: 0 0 4px;
+    }
+    .person-role {
+      font-size: 14px;
+      color: var(--muted);
+      margin: 0 0 10px;
+    }
+    ul.clean {
+      margin: 8px 0 0;
+      padding-left: 20px;
+    }
+    ul.clean li {
+      margin-bottom: 6px;
+    }
+    footer {
+      margin-top: 48px;
+      padding-top: 20px;
+      border-top: 1px solid var(--border);
+      font-size: 13.5px;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 12px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="eyebrow">Independent ML Systems &amp; Representation Engineering Lab</div>
+      <h1>Tenet Lab</h1>
+      <p class="lead">
+        Open-weight language model systems research focused on structure-preserving subspace surgery
+        (<strong>Lancet</strong> &amp; <strong>Strata</strong>), coupled Multi-Token Prediction (MTP) drafter synchronization,
+        subspace-safe reinforcement learning, and CKA-guided low-bit quantization survival across 3B–125B architectures.
+      </p>
+      <div class="nav-links">
+        <a href="https://github.com/mrAndreyIsachenko/tenet-lab">GitHub Repository</a>
+        <a href="https://huggingface.co/mr-andrey-isachenko">Hugging Face (40 Models &amp; Datasets)</a>
+        <a href="https://pypi.org/project/tenet-lab/">PyPI (<code>tenet-lab</code>)</a>
+        <a href="https://doi.org/10.5281/zenodo.24705758">Preprint DOI</a>
+        <a href="https://orcid.org/0009-0008-0461-4954">ORCID Directory</a>
+        <a href="mailto:andrey.isachenko@tenet-lab.org">andrey.isachenko@tenet-lab.org</a>
+      </div>
+    </header>
+
+    <section id="people">
+      <h2>Research Directory &amp; People</h2>
+      <div class="card">
+        <p class="person-name">Andrey Isachenko</p>
+        <p class="person-role">Founder &amp; Principal Research Engineer — Tenet Lab (United Arab Emirates)</p>
+        <p class="meta" style="margin-bottom: 10px;">
+          Institutional Email: <a href="mailto:andrey.isachenko@tenet-lab.org"><code>andrey.isachenko@tenet-lab.org</code></a>
+          &nbsp;&middot;&nbsp;
+          ORCID: <a href="https://orcid.org/0009-0008-0461-4954"><code>0009-0008-0461-4954</code></a>
+        </p>
+        <div class="pill-row">
+          <a class="pill" href="https://orcid.org/0009-0008-0461-4954">ORCID: 0009-0008-0461-4954</a>
+          <a class="pill" href="https://github.com/mrAndreyIsachenko">GitHub: @mrAndreyIsachenko</a>
+          <a class="pill" href="https://huggingface.co/mr-andrey-isachenko">Hugging Face: @mr-andrey-isachenko</a>
+          <a class="pill" href="https://scholar.google.com/scholar?q=%2210.5281%2Fzenodo.24705758%22+OR+%22Andrey+Isachenko%22+%22Tenet+Lab%22">Google Scholar</a>
+        </div>
+      </div>
+    </section>
+
+    <section id="publications">
+      <h2>Publications &amp; Technical Preprints</h2>
+      <div class="card">
+        <p class="paper-title">
+          Lancet &amp; Strata: Anchor-Orthogonal Subspace Surgery, Coupled Speculative Drafter Sync,
+          and CKA-Guided Low-Bit Quantization Survival Across 3B–125B Language Models
+        </p>
+        <p class="meta">
+          <strong>Andrey Isachenko</strong> (Tenet Lab) &middot; Preprint, 2026 &middot; <code>cs.CL / cs.LG</code>
+        </p>
+        <p style="font-size: 14.5px; margin: 0 0 12px;">
+          Consolidates 22 pre-registered hypotheses (<code>H1–H22</code>) across dense transformers, hybrid 3:1 Gated DeltaNet MoEs,
+          51.2B Engram banks, Hyper-Connections, and weight-tied Looped MoEs: Tri-Anchor Modified Gram–Schmidt subspace projection
+          (cutting collateral KL by 89.9%–99.4% and FP8 re-leakage from 50.0% to 2.7%–3.1%), differential MoE router-selective
+          surgery leaving 90.14%–96.48% of cold experts at exact <code>0.0</code> drift (+10.71 pp MMLU-Pro and +6.40 pp MATH-500 vs. uniform abliteration on Qwen3.6-35B-A3B),
+          coupled MTP drafter bi-projection (-57.5% target–drafter KL), and CKA-guided mixed-precision GGUF/MLX recipes.
+        </p>
+        <div class="pill-row">
+          <a class="pill" href="/papers/strata_lancet_v3.pdf">PDF (Full Paper)</a>
+          <a class="pill" href="https://doi.org/10.5281/zenodo.24705758">DOI: 10.5281/zenodo.24705758</a>
+          <a class="pill" href="https://hal.science/hal-05889094">HAL: hal-05889094</a>
+          <a class="pill" href="https://doi.org/10.5281/zenodo.24705522">Software DOI: 10.5281/zenodo.24705522</a>
+        </div>
+      </div>
+    </section>
+
+    <section id="software">
+      <h2>Open-Source Foundry &amp; Reproducible Artifacts</h2>
+      <div class="grid">
+        <div class="card">
+          <p class="paper-title"><code>tenet-lab</code> CLI &amp; Python SDK</p>
+          <p class="meta">Apache-2.0 &middot; PyPI &amp; GitHub</p>
+          <p style="font-size: 14px; margin: 0;">
+            Standalone training-free subspace surgery and CKA quantization recipe generator with a &lt;2&nbsp;MB shard-streaming buffer.
+          </p>
+          <pre>pip install tenet-lab
+tenet Qwen/Qwen3.6-35B-A3B</pre>
+        </div>
+        <div class="card">
+          <p class="paper-title">Open Benchmarks &amp; Model Fleet</p>
+          <p class="meta">40 Repositories on Hugging Face Hub</p>
+          <ul class="clean" style="font-size: 14px;">
+            <li><a href="https://huggingface.co/datasets/mr-andrey-isachenko/Tenet-Contrast-TriAnchor-1.5K">Tenet-Contrast-TriAnchor-1.5K</a></li>
+            <li><a href="https://huggingface.co/datasets/mr-andrey-isachenko/Tenet-Unslop-Arena-Bench">Tenet-Unslop-Arena-Bench</a></li>
+            <li><a href="https://huggingface.co/datasets/mr-andrey-isachenko/Tenet-Incident-SQL-RLVR">Tenet-Incident-SQL-RLVR</a></li>
+            <li><a href="https://huggingface.co/spaces/mr-andrey-isachenko/fp8-abliteration-inspector">FP8 Abliteration Inspector Space</a></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <div>&copy; 2026 Tenet Lab &middot; Principal Contact: <a href="mailto:andrey.isachenko@tenet-lab.org">andrey.isachenko@tenet-lab.org</a></div>
+      <div><a href="https://tenet-lab.org">tenet-lab.org</a> &middot; ORCID <a href="https://orcid.org/0009-0008-0461-4954">0009-0008-0461-4954</a></div>
+    </footer>
+  </div>
+</body>
+</html>
