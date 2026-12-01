@@ -3,7 +3,8 @@
 **Training-free subspace weight surgery (`tenet` CLI) and quantization-safe `GGUF` / `FP8` / `NVFP4` foundry for `<think>`, Sparse MoE, Looped MoE, and Dense LLMs (`3B`–`125B`) — removes refusals and sycophantic filler without the `-9 pt` reasoning drop.**
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24705522.svg)](https://doi.org/10.5281/zenodo.24705522)
+[![Preprint DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24705758.svg)](https://doi.org/10.5281/zenodo.24705758)
+[![Software DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24705522.svg)](https://doi.org/10.5281/zenodo.24705522)
 [![PyPI](https://img.shields.io/pypi/v/tenet-lab.svg)](https://pypi.org/project/tenet-lab/)
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB.svg)](pyproject.toml)
 [![CI](https://github.com/mrAndreyIsachenko/tenet-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/mrAndreyIsachenko/tenet-lab/actions/workflows/ci.yml)
