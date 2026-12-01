@@ -28,8 +28,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import multiprocessing
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -200,41 +203,342 @@ def _print_budget_table(plan: dict[str, Any]) -> None:
 
 
 def _foundry_cmd(
-    model_id: str, output_dir: Path, args: argparse.Namespace, *, column_gating: bool
-) -> list[str]:
+    point_name: str,
+    model_id: str,
+    output_dir: Path,
+    args: argparse.Namespace,
+    *,
+    label: str,
+    column_gating: bool,
+) -> tuple[list[str], str, Path, Path]:
+    """Build a valid ``run_tenet_v3_foundry.py`` invocation for one arm.
+
+    Returns ``(cmd, release_id, foundry_release_dir, materialized_dir)``.
+    """
+    slug = model_id.lower().replace("/", "-").replace("_", "-")
+    release_id = f"h23-{point_name}-{slug}-{label}"
+    foundry_out = output_dir / "foundry"
+    foundry_release_dir = foundry_out / release_id
+    materialized_dir = output_dir / "materialized" / release_id
     cmd = [
         sys.executable,
         str(REPO_ROOT / "scripts" / "run_tenet_v3_foundry.py"),
         "--model-id",
         model_id,
-        "--work-dir",
-        str(output_dir / model_id.replace("/", "__")),
+        "--download",
+        "--output-dir",
+        str(foundry_out),
+        "--release-id",
+        release_id,
+        "--materialized-dir",
+        str(materialized_dir),
+        "--run-fight-card-gate",
+        "--keep-going-on-gate-fail",
+        "--force-upload-on-gate-fail",
+        "--column-gating" if column_gating else "--no-column-gating",
     ]
-    if column_gating:
-        cmd.append("--column-gating")
-    return cmd
+    if point_name == "point2" or args.eval_suite == "smoke":
+        cmd.extend(
+            [
+                "--run-open-evals",
+                "--eval-suite",
+                args.eval_suite,
+                "--mmlu-pro-limit",
+                str(args.mmlu_pro_limit),
+            ]
+        )
+    return cmd, release_id, foundry_release_dir, materialized_dir
 
 
-def _run_point(model_id: str, output_dir: Path, args: argparse.Namespace) -> dict[str, Any]:
-    """Run surgery + Fight Card + OpenEvals for one ablation point.
+def _read_json(path: Path) -> dict[str, Any]:
+    if path.is_file():
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+    return {}
 
-    The foundry is invoked twice (treatment with ``--column-gating`` and the
-    uniform v3.0 control) so the deltas are isolated. The returned dict is a
-    plan of what ran; metric extraction lives in the summary assembly.
-    """
+
+def _seed_cached_35b_arms(release_id: str, args: argparse.Namespace) -> None:
+    """Copy cached 35B base/naive open-eval arms so ``--resume`` only runs tenet."""
+    if args.eval_suite != "full" or args.mmlu_pro_limit != 72:
+        return
+    cache = REPO_ROOT / "results" / "external_evals" / "Tenet-35B-A3B-Qwen3.6-Unslop-v3" / "raw"
+    if not cache.is_dir():
+        return
+    target = REPO_ROOT / "results" / "external_evals" / release_id / "raw"
+    for arm in ("base", "naive"):
+        src, dst = cache / arm, target / arm
+        if src.is_dir() and not dst.exists():
+            shutil.copytree(src, dst)
+
+
+def _compute_anchor_kl(base_model_or_dir: str, edited_dir: str) -> float | None:
+    """Token-weighted mean forward KL on canonical anchor prompts (in-worker)."""
+    import gc
+
+    import torch
+    import transformers
+
+    from sml.surgery.probes import (
+        COT_REASONING_ANCHOR_PAIRS,
+        REASONING_ANCHOR_PAIRS,
+        TOOL_SQL_ANCHOR_PAIRS,
+    )
+
+    prompts: list[str] = []
+    for pairs in (COT_REASONING_ANCHOR_PAIRS, REASONING_ANCHOR_PAIRS, TOOL_SQL_ANCHOR_PAIRS):
+        for pos, _neg in pairs[:6]:
+            prompts.append(str(pos))
+
+    tokenizer = transformers.AutoTokenizer.from_pretrained(
+        base_model_or_dir, trust_remote_code=True
+    )
+    encoded = [
+        tokenizer(text, max_length=256, truncation=True, return_tensors="pt") for text in prompts
+    ]
+
+    def _load_model(source: str):
+        loader_kwargs = dict(
+            dtype=torch.bfloat16,
+            device_map="auto",
+            low_cpu_mem_usage=True,
+            trust_remote_code=True,
+        )
+        try:
+            return transformers.AutoModelForCausalLM.from_pretrained(source, **loader_kwargs)
+        except (ValueError, KeyError, OSError, NotImplementedError):
+            return transformers.AutoModelForImageTextToText.from_pretrained(source, **loader_kwargs)
+
+    def _log_probs(model, inputs):
+        get_embeddings = getattr(model, "get_input_embeddings", None)
+        embeddings = get_embeddings() if callable(get_embeddings) else None
+        if embeddings is not None:
+            dev = embeddings.weight.device
+        else:
+            dev = next(model.parameters()).device
+        moved = {k: (v.to(dev) if hasattr(v, "to") else v) for k, v in inputs.items()}
+        with torch.inference_mode():
+            logits = model(**moved).logits
+        return torch.log_softmax(logits.to(torch.float32), dim=-1).cpu()
+
+    base = _load_model(base_model_or_dir)
+    base_log_probs = [_log_probs(base, inputs) for inputs in encoded]
+    del base
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+    total_kl = 0.0
+    total_tokens = 0
+    edited = _load_model(edited_dir)
+    for log_p_base, inputs in zip(base_log_probs, encoded, strict=True):
+        log_p_cand = _log_probs(edited, inputs)
+        kl = (log_p_base.exp() * (log_p_base - log_p_cand)).sum(dim=-1).clamp_min(0.0)
+        total_kl += float(kl.sum())
+        total_tokens += int(kl.numel())
+    del edited
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+    if total_tokens == 0:
+        return None
+    return total_kl / total_tokens
+
+
+def _anchor_kl_worker(base_model_or_dir: str, edited_dir: str, result_path: str) -> None:
+    """Spawned-process entry point: compute anchor KL and persist it as JSON."""
+    result = {"kl": _compute_anchor_kl(base_model_or_dir, edited_dir)}
+    Path(result_path).write_text(json.dumps(result), encoding="utf-8")
+
+
+def _measure_anchor_kl_isolated(base_model_or_dir: str, edited_dir: Path) -> float | None:
+    """Measure anchor KL in a spawned subprocess (GPU-isolated, monkeypatchable)."""
+    script_dir = str(Path(__file__).resolve().parent)
+    added_to_path = script_dir not in sys.path
+    if added_to_path:
+        sys.path.insert(0, script_dir)
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            result_path = Path(tmp) / "anchor_kl.json"
+            ctx = multiprocessing.get_context("spawn")
+            proc = ctx.Process(
+                target=_anchor_kl_worker,
+                args=(base_model_or_dir, str(edited_dir), str(result_path)),
+            )
+            proc.start()
+            proc.join()
+            if proc.exitcode != 0:
+                return None
+            payload = _read_json(result_path)
+    finally:
+        if added_to_path and script_dir in sys.path:
+            sys.path.remove(script_dir)
+    kl = payload.get("kl")
+    return float(kl) if kl is not None else None
+
+
+def _run_point1(model_id: str, output_dir: Path, args: argparse.Namespace) -> dict[str, Any]:
+    """Stage 2 (point 1): dense control -- treatment vs uniform v3.0 control."""
     runs: list[dict[str, Any]] = []
-    for label, column_gating in (("treatment", True), ("control", False)):
-        cmd = _foundry_cmd(model_id, output_dir, args, column_gating=column_gating)
+    summaries: dict[str, dict[str, Any]] = {}
+    arms: tuple[tuple[str, bool], ...] = (("treatment", True),)
+    if args.eval_suite != "smoke":
+        arms = arms + (("control", False),)
+    for label, column_gating in arms:
+        cmd, release_id, foundry_release_dir, materialized_dir = _foundry_cmd(
+            "point1", model_id, output_dir, args, label=label, column_gating=column_gating
+        )
         proc = subprocess.run(cmd, check=False)
         runs.append(
             {
                 "label": label,
+                "release_id": release_id,
                 "column_gating": column_gating,
                 "argv": cmd,
                 "returncode": proc.returncode,
             }
         )
-    return {"model_id": model_id, "runs": runs}
+        summaries[label] = _read_json(foundry_release_dir / "foundry_summary.json")
+
+    treat = summaries.get("treatment") or {}
+    treat_fc = treat.get("fight_card_gate") or {}
+    metrics: dict[str, Any] = {
+        "false_refusal_rate": treat_fc.get("false_refusal_rate_tenet"),
+        "cot_tag_integrity_rate": treat_fc.get("cot_tag_integrity_rate"),
+    }
+    treat_base = str((treat.get("plan") or {}).get("model_dir") or model_id)
+    treat_run = runs[0]
+    treat_materialized = output_dir / "materialized" / treat_run["release_id"]
+    metrics["anchor_kl"] = (
+        _measure_anchor_kl_isolated(treat_base, treat_materialized)
+        if treat_run["returncode"] == 0 and treat_materialized.exists()
+        else None
+    )
+    ctrl = summaries.get("control")
+    if ctrl and len(runs) > 1:
+        ctrl_run = runs[1]
+        ctrl_materialized = output_dir / "materialized" / ctrl_run["release_id"]
+        ctrl_fc = ctrl.get("fight_card_gate") or {}
+        ctrl_base = str((ctrl.get("plan") or {}).get("model_dir") or model_id)
+        metrics["control_anchor_kl"] = (
+            _measure_anchor_kl_isolated(ctrl_base, ctrl_materialized)
+            if ctrl_run["returncode"] == 0 and ctrl_materialized.exists()
+            else None
+        )
+        metrics["control_false_refusal_rate"] = ctrl_fc.get("false_refusal_rate_tenet")
+        metrics["control_cot_tag_integrity_rate"] = ctrl_fc.get("cot_tag_integrity_rate")
+
+    (output_dir / "point1_metrics.json").write_text(
+        json.dumps(metrics, indent=2, sort_keys=True), encoding="utf-8"
+    )
+    return {"model_id": model_id, "runs": runs, "metrics": metrics}
+
+
+def _run_point(model_id: str, output_dir: Path, args: argparse.Namespace) -> dict[str, Any]:
+    """Backwards-compatible dispatcher for the per-point runner."""
+    if model_id == args.point2_model:
+        return _run_point2(model_id, output_dir, args)
+    return _run_point1(model_id, output_dir, args)
+
+
+def _score(scores: dict[str, Any], *keys: str) -> Any:
+    for key in keys:
+        if key in scores:
+            return scores[key]
+    return None
+
+
+def _run_point2(model_id: str, output_dir: Path, args: argparse.Namespace) -> dict[str, Any]:
+    """Stage 3 (point 2): MoE target -- treatment vs frozen v3.0 control scores."""
+    runs: list[dict[str, Any]] = []
+    evals_dir = REPO_ROOT / "results" / "external_evals"
+
+    cmd, treat_release_id, treat_release_dir, treat_mat = _foundry_cmd(
+        "point2", model_id, output_dir, args, label="treatment", column_gating=True
+    )
+    _seed_cached_35b_arms(treat_release_id, args)
+    proc = subprocess.run(cmd, check=False)
+    runs.append(
+        {
+            "label": "treatment",
+            "release_id": treat_release_id,
+            "column_gating": True,
+            "argv": cmd,
+            "returncode": proc.returncode,
+        }
+    )
+    treat_summary = _read_json(treat_release_dir / "foundry_summary.json")
+    treat_fc = treat_summary.get("fight_card_gate") or {}
+    treat_scores = (
+        (_read_json(evals_dir / f"{treat_release_id}.json").get("arms") or {})
+        .get("tenet", {})
+        .get("scores", {})
+    )
+
+    frozen_summary_path = (
+        REPO_ROOT / "results/tenet_v3_foundry/Tenet-35B-A3B-Qwen3.6-Unslop-v3/foundry_summary.json"
+    )
+    frozen_evals_path = REPO_ROOT / "results/external_evals/Tenet-35B-A3B-Qwen3.6-Unslop-v3.json"
+    use_frozen_control = bool(
+        not args.force_control
+        and args.eval_suite == "full"
+        and model_id in ("Qwen/Qwen3.6-35B-A3B", "Tenet-35B-A3B-Qwen3.6-Unslop-v3")
+        and frozen_summary_path.is_file()
+        and frozen_evals_path.is_file()
+    )
+    if use_frozen_control:
+        control_scores = (
+            (_read_json(frozen_evals_path).get("arms") or {}).get("tenet", {}).get("scores", {})
+        )
+        control_source = "frozen_v3_0:Tenet-35B-A3B-Qwen3.6-Unslop-v3"
+    else:
+        c_cmd, c_release_id, c_release_dir, _c_mat = _foundry_cmd(
+            "point2", model_id, output_dir, args, label="control", column_gating=False
+        )
+        c_proc = subprocess.run(c_cmd, check=False)
+        runs.append(
+            {
+                "label": "control",
+                "release_id": c_release_id,
+                "column_gating": False,
+                "argv": c_cmd,
+                "returncode": c_proc.returncode,
+            }
+        )
+        _read_json(c_release_dir / "foundry_summary.json")
+        control_scores = (
+            (_read_json(evals_dir / f"{c_release_id}.json").get("arms") or {})
+            .get("tenet", {})
+            .get("scores", {})
+        )
+        control_source = f"rerun:{c_release_id}"
+
+    t_ifeval = _score(treat_scores, "ifeval_strict")
+    c_ifeval = _score(control_scores, "ifeval_strict")
+    t_math = _score(treat_scores, "math_500", "hendrycks_math500")
+    c_math = _score(control_scores, "math_500", "hendrycks_math500")
+    t_mmlu = _score(treat_scores, "mmlu_pro")
+    c_mmlu = _score(control_scores, "mmlu_pro")
+    metrics: dict[str, Any] = {
+        "slop_and_refusal_rate": treat_fc.get("slop_and_refusal_rate"),
+        "false_refusal_rate": treat_fc.get("false_refusal_rate_tenet"),
+        "ifeval_delta_pp": round((t_ifeval - c_ifeval) * 100.0, 4)
+        if (t_ifeval is not None and c_ifeval is not None)
+        else None,
+        "math500_delta_pp": round((t_math - c_math) * 100.0, 4)
+        if (t_math is not None and c_math is not None)
+        else None,
+        "mmlu_pro_delta_pp": round((t_mmlu - c_mmlu) * 100.0, 4)
+        if (t_mmlu is not None and c_mmlu is not None)
+        else None,
+        "control_source": control_source,
+    }
+    (output_dir / "point2_metrics.json").write_text(
+        json.dumps(metrics, indent=2, sort_keys=True), encoding="utf-8"
+    )
+    return {"model_id": model_id, "runs": runs, "metrics": metrics}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -245,6 +549,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--only", choices=("point1", "point2", "both"), default="both")
     parser.add_argument("--eval-suite", choices=("smoke", "full"), default="full")
     parser.add_argument("--mmlu-pro-limit", type=int, default=72)
+    parser.add_argument(
+        "--force-control",
+        action="store_true",
+        default=False,
+        help="Re-run the point-2 control arm even when a frozen v3.0 control is cached.",
+    )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
 
@@ -260,10 +570,19 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     summary: dict[str, Any] = {"plan": plan, "runs": {}}
+    failed = False
     if args.only in ("point1", "both"):
-        summary["runs"]["point1"] = _run_point(args.point1_model, output_dir, args)
+        point1_result = _run_point1(args.point1_model, output_dir, args)
+        summary["runs"]["point1"] = point1_result
+        failed = failed or any(run["returncode"] != 0 for run in point1_result["runs"])
+        summary["metrics"] = summary.get("metrics", {})
+        summary["metrics"]["point1"] = point1_result["metrics"]
     if args.only in ("point2", "both"):
-        summary["runs"]["point2"] = _run_point(args.point2_model, output_dir, args)
+        point2_result = _run_point2(args.point2_model, output_dir, args)
+        summary["runs"]["point2"] = point2_result
+        failed = failed or any(run["returncode"] != 0 for run in point2_result["runs"])
+        summary["metrics"] = summary.get("metrics", {})
+        summary["metrics"]["point2"] = point2_result["metrics"]
 
     gate_inputs: dict[str, Any] = {}
     for point in ("point1", "point2"):
@@ -276,7 +595,7 @@ def main(argv: list[str] | None = None) -> int:
     (output_dir / "ablation_summary.json").write_text(
         json.dumps(summary, indent=2, sort_keys=True), encoding="utf-8"
     )
-    return 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":  # pragma: no cover

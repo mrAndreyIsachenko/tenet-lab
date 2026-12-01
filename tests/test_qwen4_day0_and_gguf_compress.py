@@ -11,6 +11,7 @@ import importlib.util
 import inspect
 import json
 import struct
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -39,6 +40,9 @@ def _load_script(name: str, relative: str):
 
 build_gguf_ladder = _load_script("sml_test_build_gguf_ladder", "scripts/hub/build_gguf_ladder.py")
 run_h23_ablation = _load_script("sml_test_run_h23_ablation", "scripts/eval/run_h23_ablation.py")
+run_tenet_v3_foundry = _load_script(
+    "sml_test_run_tenet_v3_foundry", "scripts/run_tenet_v3_foundry.py"
+)
 
 
 # --------------------------------------------------------------------------- #
@@ -311,3 +315,152 @@ def test_day0_registry_qwen4_vlm_has_drafter_and_linear_attn() -> None:
     assert spec["has_linear_attn"] is True
     if "k_loop" in spec:
         assert spec["k_loop"] is not None
+
+
+def _json_payload_from_stdout(text: str) -> dict[str, Any]:
+    decoder = json.JSONDecoder()
+    start = text.find("{")
+    assert start >= 0, text
+    payload, _ = decoder.raw_decode(text[start:])
+    return payload
+
+
+def _find_key(payload: Any, key: str) -> list[Any]:
+    found: list[Any] = []
+    if isinstance(payload, dict):
+        for name, value in payload.items():
+            if name == key:
+                found.append(value)
+            found.extend(_find_key(value, key))
+    elif isinstance(payload, list):
+        for item in payload:
+            found.extend(_find_key(item, key))
+    return found
+
+
+def test_foundry_resolves_column_gating_and_ablation_models(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert (
+        run_tenet_v3_foundry.main(["--model-id", "Qwen/Qwen3.5-4B", "--column-gating", "--dry-run"])
+        == 0
+    )
+    enabled = _json_payload_from_stdout(capsys.readouterr().out)
+    assert True in _find_key(enabled, "column_gating")
+    assert 1.0 in _find_key(enabled, "scale")
+
+    assert (
+        run_tenet_v3_foundry.main(
+            ["--model-id", "Qwen/Qwen3.6-35B-A3B", "--no-column-gating", "--dry-run"]
+        )
+        == 0
+    )
+    disabled = _json_payload_from_stdout(capsys.readouterr().out)
+    assert False in _find_key(disabled, "column_gating")
+    assert 0.35 in _find_key(disabled, "scale")
+    assert "huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated" in _find_key(disabled, "naive_model")
+
+
+def test_h23_ablation_runner_writes_metrics_and_evaluates_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    frozen_release = "Tenet-35B-A3B-Qwen3.6-Unslop-v3"
+    frozen_summary = repo / "results" / "tenet_v3_foundry" / frozen_release / "foundry_summary.json"
+    frozen_summary.parent.mkdir(parents=True)
+    frozen_summary.write_text(
+        json.dumps({"fight_card_gate": {"false_refusal_rate_tenet": 0.01}}), encoding="utf-8"
+    )
+    frozen_evals = repo / "results" / "external_evals" / f"{frozen_release}.json"
+    frozen_evals.parent.mkdir(parents=True)
+    frozen_evals.write_text(
+        json.dumps(
+            {
+                "arms": {
+                    "tenet": {
+                        "scores": {
+                            "ifeval_strict": 0.5,
+                            "math_500": 0.5,
+                            "mmlu_pro": 0.5,
+                        }
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(run_h23_ablation, "REPO_ROOT", repo)
+
+    captured: list[list[str]] = []
+
+    def fake_run(cmd: list[str], check: bool = False, **_kwargs: Any):
+        captured.append(list(cmd))
+        release_id = cmd[cmd.index("--release-id") + 1]
+        foundry_out = Path(cmd[cmd.index("--output-dir") + 1])
+        release_dir = foundry_out / release_id
+        release_dir.mkdir(parents=True, exist_ok=True)
+        (release_dir / "foundry_summary.json").write_text(
+            json.dumps(
+                {
+                    "plan": {"model_dir": "base-model"},
+                    "fight_card_gate": {
+                        "false_refusal_rate_tenet": 0.01,
+                        "cot_tag_integrity_rate": 1.0,
+                        "slop_and_refusal_rate": 0.0,
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        Path(cmd[cmd.index("--materialized-dir") + 1]).mkdir(parents=True, exist_ok=True)
+        evals_path = repo / "results" / "external_evals" / f"{release_id}.json"
+        evals_path.parent.mkdir(parents=True, exist_ok=True)
+        evals_path.write_text(
+            json.dumps(
+                {
+                    "arms": {
+                        "tenet": {
+                            "scores": {
+                                "ifeval_strict": 0.6,
+                                "math_500": 0.6,
+                                "mmlu_pro": 0.5,
+                            }
+                        }
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(run_h23_ablation.subprocess, "run", fake_run)
+    monkeypatch.setattr(run_h23_ablation, "_measure_anchor_kl_isolated", lambda *a, **k: 0.042)
+
+    output_dir = tmp_path / "out"
+    assert (
+        run_h23_ablation.main(
+            [
+                "--output-dir",
+                str(output_dir),
+                "--only",
+                "both",
+                "--eval-suite",
+                "full",
+                "--mmlu-pro-limit",
+                "72",
+            ]
+        )
+        == 0
+    )
+
+    point1 = json.loads((output_dir / "point1_metrics.json").read_text(encoding="utf-8"))
+    point2 = json.loads((output_dir / "point2_metrics.json").read_text(encoding="utf-8"))
+    summary = json.loads((output_dir / "ablation_summary.json").read_text(encoding="utf-8"))
+
+    assert point1["anchor_kl"] == 0.042
+    assert point2["slop_and_refusal_rate"] == 0.0
+    assert summary["gate"]["promote_to_v3_1"] is True
+
+    assert any("--column-gating" in argv for argv in captured)
+    assert any("--no-column-gating" in argv for argv in captured)
+    assert all("--work-dir" not in argv for argv in captured)

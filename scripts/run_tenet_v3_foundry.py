@@ -364,6 +364,7 @@ def _inspect_checkpoint_config(model_dir: Path) -> dict[str, Any]:
             for token in (".linear_attn.", ".gdn.", ".deltanet.")
         )
     )
+    has_mtp = any(str(k).startswith(("mtp.", "model.mtp.")) for k in key_to_shard)
 
     return {
         "num_hidden_layers": int(num_hidden_layers),
@@ -372,6 +373,7 @@ def _inspect_checkpoint_config(model_dir: Path) -> dict[str, Any]:
         "architectures": raw_cfg.get("architectures") or text_cfg.get("architectures"),
         "num_loop_ticks": text_cfg.get("num_loop_ticks"),
         "has_linear_attn": has_linear_attn,
+        "has_mtp": has_mtp,
         "key_to_shard": key_to_shard,
     }
 
@@ -1687,12 +1689,17 @@ def _execute_surgery_steps(
     )
 
     h22: dict[str, Any] = {}
-    if spec["looped"] or spec["has_drafter"]:
+    h22_spec = (
+        {**spec, "has_drafter": True}
+        if (cfg_info.get("has_mtp") and not spec.get("has_drafter"))
+        else spec
+    )
+    if h22_spec["looped"] or h22_spec["has_drafter"]:
         _log("H22 read-only frozen-drift verification + speculative-drafter sync")
         h22 = _run_h22(
             model_dir,
             materialized_dir,
-            spec,
+            h22_spec,
             args,
             layer_bases=layer_bases,
             prep_telemetry=prep_telemetry,
@@ -1803,6 +1810,47 @@ def _run_surgery_isolated(
     return result_payload["h21"], result_payload["h22"]
 
 
+def _resolve_foundry_spec(model_id: str) -> dict[str, Any] | None:
+    """Resolve a foundry spec for ``model_id``.
+
+    Resolution order:
+      1. ``TENET_V3_MODEL_SPECS`` key.
+      2. Day-0 registry spec (``load_day0_foundry_spec``).
+      3. Canonical (non-alias) spec whose ``base_model`` equals ``model_id``.
+      4. Hub-style ``org/name`` ids get an edge-tier control spec; anything
+         else resolves to ``None``.
+    """
+    spec = TENET_V3_MODEL_SPECS.get(model_id)
+    if spec is not None:
+        if "alias_of" in spec:
+            spec = TENET_V3_MODEL_SPECS[spec["alias_of"]]
+        return dict(spec)
+    spec = load_day0_foundry_spec(model_id)
+    if spec is not None:
+        return dict(spec)
+    for entry in TENET_V3_MODEL_SPECS.values():
+        if "alias_of" in entry:
+            continue
+        if entry.get("base_model") == model_id:
+            return dict(entry)
+    parts = model_id.split("/", 1)
+    if "/" in model_id and all(part.strip() for part in parts):
+        return {
+            "tier": "edge",
+            "base_model": model_id,
+            "naive_model": None,
+            "hypothesis_stack": ["H21", "H23"],
+            "looped": False,
+            "has_drafter": False,
+            "drafter_type": None,
+            "think_end_token": "</think>",
+            "hot_vram_expert_ids": set(),
+            "min_selectivity_threshold": 0.25,
+            "shared_expert_damping": 0.40,
+        }
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="run_tenet_v3_foundry",
@@ -1824,7 +1872,13 @@ def main(argv: list[str] | None = None) -> int:
         "--strata-config", default=None, help="Optional strata TOML config override."
     )
     parser.add_argument("--release-id", default=DEFAULT_RELEASE_ID)
-    parser.add_argument("--scale", type=float, default=0.35, help="Lancet / drafter surgery scale.")
+    parser.add_argument("--scale", type=float, default=None, help="Lancet / drafter surgery scale.")
+    parser.add_argument(
+        "--column-gating",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Enable H23 atom-resolved soft-column gating.",
+    )
     parser.add_argument("--min-selectivity-threshold", type=float, default=0.25)
     parser.add_argument("--shared-expert-damping", type=float, default=0.40)
     parser.add_argument("--run-fight-card-gate", action="store_true")
@@ -1891,11 +1945,18 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    spec = TENET_V3_MODEL_SPECS.get(args.model_id) or load_day0_foundry_spec(args.model_id)
+    spec = _resolve_foundry_spec(args.model_id)
     if spec is None:
         parser.error(f"unknown --model-id {args.model_id!r}")
-    if "alias_of" in spec:
-        spec = TENET_V3_MODEL_SPECS[spec["alias_of"]]
+    args._explicit_scale = args.scale is not None
+    args.column_gating = (
+        bool(spec.get("column_gating", False))
+        if args.column_gating is None
+        else bool(args.column_gating)
+    )
+    args.scale = (
+        float(args.scale) if args._explicit_scale else (1.0 if args.column_gating else 0.35)
+    )
     output_dir = Path(args.output_dir)
     release_dir = output_dir / args.release_id
     materialized_dir = (
@@ -1971,6 +2032,7 @@ def main(argv: list[str] | None = None) -> int:
         "min_selectivity_threshold": args.min_selectivity_threshold,
         "shared_expert_damping": args.shared_expert_damping,
         "scale": args.scale,
+        "column_gating": bool(args.column_gating),
         "quant_snap": True,
         "max_block16_crest_factor": 3.20,
     }
