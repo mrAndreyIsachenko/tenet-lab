@@ -303,6 +303,8 @@ def _rejected_shard(
 
 def _chosen_system_prompt(seed: dict[str, Any]) -> str | None:
     """Return a context-distillation teacher system prompt for agentic Pro strata."""
+    from sml.data.contrastive_gate import AGENTIC_PRO_STRATA
+
     stratum = str(seed.get("stratum", ""))
     if stratum not in AGENTIC_PRO_STRATA:
         return None
