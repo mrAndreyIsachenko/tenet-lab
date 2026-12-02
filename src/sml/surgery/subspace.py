@@ -877,15 +877,23 @@ def calibrate_streaming_moe_basis_from_activations(
                     for st in _slot_map.values():
                         st.pop("gate_act", None)
             for (idx, key), slot in sums.items():
+                ref_sum = (
+                    slot["sum_target"] if slot["sum_target"] is not None else slot["sum_anchor"]
+                )
+                zero_ref = (
+                    torch.zeros_like(ref_sum, dtype=torch.float32, device="cpu")
+                    if ref_sum is not None
+                    else torch.zeros(0, dtype=torch.float32)
+                )
                 mean_target = (
                     (slot["sum_target"] / max(slot["n_target"], 1)).to(torch.float32).cpu()
                     if slot["sum_target"] is not None
-                    else torch.zeros(0)
+                    else zero_ref.clone()
                 )
                 mean_anchor = (
                     (slot["sum_anchor"] / max(slot["n_anchor"], 1)).to(torch.float32).cpu()
                     if slot["sum_anchor"] is not None
-                    else torch.zeros(0)
+                    else zero_ref.clone()
                 )
                 rms_anchor = (
                     (slot["sum_sq_anchor"] / max(slot["n_anchor"], 1))
@@ -894,7 +902,7 @@ def calibrate_streaming_moe_basis_from_activations(
                     .to(torch.float32)
                     .cpu()
                     if slot["sum_sq_anchor"] is not None
-                    else torch.zeros(0)
+                    else zero_ref.clone()
                 )
                 column_moments.setdefault(idx, {})[key] = {
                     "mean_target": mean_target,
@@ -3153,7 +3161,11 @@ def _apply_column_gated_to_weight(
     if (
         moment_dict is not None
         and moment_dict.get("mean_target") is not None
+        and moment_dict.get("mean_anchor") is not None
+        and moment_dict.get("rms_anchor") is not None
         and int(moment_dict["mean_target"].numel()) == int(weight.shape[1])
+        and int(moment_dict["mean_anchor"].numel()) == int(weight.shape[1])
+        and int(moment_dict["rms_anchor"].numel()) == int(weight.shape[1])
     ):
         gates = compute_soft_column_gates(
             weight,

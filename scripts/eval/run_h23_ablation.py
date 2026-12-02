@@ -590,6 +590,8 @@ def main(argv: list[str] | None = None) -> int:
         metrics_path = output_dir / f"{point}_metrics.json"
         if metrics_path.is_file():
             gate_inputs[point] = json.loads(metrics_path.read_text(encoding="utf-8"))
+    if gate_inputs:
+        summary["metrics"] = {**dict(gate_inputs), **dict(summary.get("metrics") or {})}
     summary["gate"] = evaluate_h23_promotion_gate(
         gate_inputs.get("point1"), gate_inputs.get("point2")
     )
