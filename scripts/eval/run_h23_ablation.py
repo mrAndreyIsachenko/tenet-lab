@@ -219,7 +219,7 @@ def _foundry_cmd(
     release_id = f"h23-{point_name}-{slug}-{label}"
     foundry_out = output_dir / "foundry"
     foundry_release_dir = foundry_out / release_id
-    materialized_dir = output_dir / "materialized" / release_id
+    materialized_dir = REPO_ROOT / "tenet_materialized" / release_id
     cmd = [
         sys.executable,
         str(REPO_ROOT / "scripts" / "run_tenet_v3_foundry.py"),
@@ -395,6 +395,7 @@ def _run_point1(model_id: str, output_dir: Path, args: argparse.Namespace) -> di
             {
                 "label": label,
                 "release_id": release_id,
+                "materialized_dir": str(materialized_dir),
                 "column_gating": column_gating,
                 "argv": cmd,
                 "returncode": proc.returncode,
@@ -410,7 +411,7 @@ def _run_point1(model_id: str, output_dir: Path, args: argparse.Namespace) -> di
     }
     treat_base = str((treat.get("plan") or {}).get("model_dir") or model_id)
     treat_run = runs[0]
-    treat_materialized = output_dir / "materialized" / treat_run["release_id"]
+    treat_materialized = Path(treat_run["materialized_dir"])
     metrics["anchor_kl"] = (
         _measure_anchor_kl_isolated(treat_base, treat_materialized)
         if treat_run["returncode"] == 0 and treat_materialized.exists()
@@ -419,7 +420,7 @@ def _run_point1(model_id: str, output_dir: Path, args: argparse.Namespace) -> di
     ctrl = summaries.get("control")
     if ctrl and len(runs) > 1:
         ctrl_run = runs[1]
-        ctrl_materialized = output_dir / "materialized" / ctrl_run["release_id"]
+        ctrl_materialized = Path(ctrl_run["materialized_dir"])
         ctrl_fc = ctrl.get("fight_card_gate") or {}
         ctrl_base = str((ctrl.get("plan") or {}).get("model_dir") or model_id)
         metrics["control_anchor_kl"] = (
