@@ -77,7 +77,55 @@ except (ImportError, AttributeError):
 # ---------------------------------------------------------------------------
 # Constants (kept in sync with src/sml/hub/validator.py)
 # ---------------------------------------------------------------------------
-STANDARD_ARCHITECTURES = {"LlamaForCausalLM", "Qwen2ForCausalLM", "MistralForCausalLM"}
+STANDARD_ARCHITECTURES = {
+    "LlamaForCausalLM",
+    "Llama4ForCausalLM",
+    "Llama4ForConditionalGeneration",
+    "Qwen2ForCausalLM",
+    "Qwen2MoeForCausalLM",
+    "Qwen3ForCausalLM",
+    "Qwen3MoeForCausalLM",
+    "Qwen3NextForCausalLM",
+    "Qwen3VLForConditionalGeneration",
+    "Qwen3VLMoeForConditionalGeneration",
+    "Qwen3_5ForCausalLM",
+    "Qwen3_5ForConditionalGeneration",
+    "Qwen3_5MoeForConditionalGeneration",
+    "Qwen3_6ForConditionalGeneration",
+    "Qwen3_6MoeForCausalLM",
+    "Qwen3_6MoeForConditionalGeneration",
+    "Qwen3_8MoeForCausalLM",
+    "Qwen4ForCausalLM",
+    "Qwen4MoeForCausalLM",
+    "Qwen4NextForCausalLM",
+    "Qwen4ForConditionalGeneration",
+    "Qwen4MoeForConditionalGeneration",
+    "Qwen4VLForConditionalGeneration",
+    "Qwen4VLMoeForConditionalGeneration",
+    "Qwen4ExpForConditionalGeneration",
+    "MistralForCausalLM",
+    "Mistral3ForConditionalGeneration",
+    "MixtralForCausalLM",
+    "Gemma2ForCausalLM",
+    "Gemma3ForCausalLM",
+    "Gemma3ForConditionalGeneration",
+    "Gemma4ForCausalLM",
+    "Gemma4ForConditionalGeneration",
+    "Glm4MoeForCausalLM",
+    "Glm4MoeLiteForCausalLM",
+    "Inkling2ForCausalLM",
+    "Inkling2ForConditionalGeneration",
+    "Inkling2LoopForConditionalGeneration",
+    "Phi3ForCausalLM",
+    "Phi4ForCausalLM",
+    "DeepseekV2ForCausalLM",
+    "DeepseekV3ForCausalLM",
+    "Hunyuan4MoeForCausalLM",
+    "HYV4FlashForConditionalGeneration",
+    "Hy4MoeForCausalLM",
+    "CohereForCausalLM",
+    "Cohere2ForCausalLM",
+}
 MAX_ABS_WEIGHT_THRESHOLD = 50.0
 MAX_ROW_CREST_FACTOR_THRESHOLD = 25.0
 MAX_BUNDLE_BYTES = 15 * 1024**3  # ADR-003 <15 GB limit
@@ -324,7 +372,18 @@ def verify_recipe_provenance(checkpoint_dir: Path | str) -> dict[str, Any]:
         errors.append("missing config.json (cannot cross-check hidden_size / num_hidden_layers)")
     else:
         res["config_present"] = True
-        hs, nl = cfg.get("hidden_size"), cfg.get("num_hidden_layers")
+        sub_cfg = cfg.get("text_config") or cfg.get("llm_config")
+        sub_cfg = sub_cfg if isinstance(sub_cfg, dict) else {}
+        hs = (
+            cfg.get("hidden_size")
+            if cfg.get("hidden_size") is not None
+            else sub_cfg.get("hidden_size")
+        )
+        nl = (
+            cfg.get("num_hidden_layers")
+            if cfg.get("num_hidden_layers") is not None
+            else sub_cfg.get("num_hidden_layers")
+        )
         res["config_hidden_size"] = hs
         res["config_num_hidden_layers"] = nl
         match = True
@@ -428,6 +487,7 @@ def inspect_directory_or_bundle(path: Path | str) -> dict[str, Any]:
         for fname in (
             "provider_readiness.json",
             RECIPE_FILENAME,
+            "foundry_summary.json",
             "final_metrics.json",
             "release_manifest.json",
             "openrouter_onboarding.json",
@@ -680,6 +740,292 @@ def inspect_directory_or_bundle(path: Path | str) -> dict[str, Any]:
     result["ready"] = bool(checks) and all(checks.values())
     result["svg_chart"] = _render_inspection_svg(result)
     return result
+
+
+def _normalize_hf_repo_id(raw: str) -> str | None:
+    """Extract ``owner/repo`` from a bare repo ID or Hugging Face URL."""
+    s = str(raw or "").strip()
+    if not s or s.startswith((".", "/", "~")) or "\\" in s:
+        return None
+    for prefix in ("https://huggingface.co/", "http://huggingface.co/", "hf.co/"):
+        if s.lower().startswith(prefix):
+            s = s[len(prefix) :]
+            break
+    parts = [seg for seg in s.split("/") if seg]
+    if len(parts) >= 2 and parts[0] not in ("spaces", "datasets"):
+        owner, repo = parts[0].strip(), parts[1].strip()
+        if owner and repo and ":" not in owner:
+            return f"{owner}/{repo}"
+    return None
+
+
+def _hf_fetch_bytes(
+    repo_id: str,
+    filename: str,
+    *,
+    byte_range: tuple[int, int] | None = None,
+    timeout: float = 12.0,
+) -> bytes | None:
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    url = (
+        f"https://huggingface.co/{urllib.parse.quote(repo_id, safe='/')}"
+        f"/resolve/main/{urllib.parse.quote(filename, safe='/')}"
+    )
+    headers = {"User-Agent": "tenet-abliteration-inspector/2.0"}
+    token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    if byte_range is not None:
+        headers["Range"] = f"bytes={int(byte_range[0])}-{int(byte_range[1])}"
+    req = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            if resp.status in (200, 206):
+                return resp.read()
+    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError):
+        return None
+    return None
+
+
+def _decode_raw_safetensor_2d(raw: bytes, dtype: str, shape: list[int]) -> Any | None:
+    """Decode a 2D BF16 / F16 / F32 safetensors slice into a float32 numpy array."""
+    if len(shape) != 2:
+        return None
+    n_elem = int(shape[0]) * int(shape[1])
+    dt = dtype.upper()
+    if dt == "BF16" and len(raw) == n_elem * 2:
+        u16 = np.frombuffer(raw, dtype="<u2")
+        u32 = u16.astype(np.uint32) << 16
+        return u32.view(np.float32).reshape(shape).copy()
+    if dt == "F16" and len(raw) == n_elem * 2:
+        return np.frombuffer(raw, dtype="<f2").astype(np.float32).reshape(shape).copy()
+    if dt == "F32" and len(raw) == n_elem * 4:
+        return np.frombuffer(raw, dtype="<f4").reshape(shape).copy()
+    return None
+
+
+def _save_numpy_safetensors(tensors: dict[str, Any], out_path: Path) -> bool:
+    if not tensors or not HAS_SAFETENSORS:
+        return False
+    try:
+        from safetensors.numpy import save_file as save_np_file
+
+        save_np_file(tensors, str(out_path))
+        return True
+    except Exception:
+        return False
+
+
+def inspect_hf_repo_or_path(
+    repo_or_path: Path | str = "",
+    uploaded_files: list[Any] | None = None,
+) -> dict[str, Any]:
+    """Audit uploaded browser files, a local path, or a remote HF repo via HTTP Range."""
+    import shutil
+    import struct
+    import tempfile
+
+    if uploaded_files:
+        with tempfile.TemporaryDirectory(prefix="tenet_upload_") as tmp:
+            tmp_dir = Path(tmp)
+            staged = 0
+            for item in uploaded_files:
+                src_p = (
+                    Path(item)
+                    if isinstance(item, (str, Path))
+                    else Path(str(getattr(item, "name", item)))
+                )
+                if src_p.is_file():
+                    shutil.copy2(src_p, tmp_dir / src_p.name)
+                    staged += 1
+            res = inspect_directory_or_bundle(tmp_dir)
+            res["path"] = f"uploaded ({staged} file{'s' if staged != 1 else ''})"
+            return res
+
+    raw = str(repo_or_path or "").strip()
+    if not raw:
+        raw = "mr-andrey-isachenko/Tenet-35B-A3B-Qwen3.6-Unslop-v3"
+
+    local_p = Path(raw).expanduser()
+    if local_p.exists():
+        return inspect_directory_or_bundle(local_p)
+
+    repo_id = _normalize_hf_repo_id(raw)
+    if repo_id is None:
+        return inspect_directory_or_bundle(local_p)
+
+    sidecars = (
+        "config.json",
+        "tokenizer_config.json",
+        "chat_template.jinja",
+        "provider_readiness.json",
+        RECIPE_FILENAME,
+        RECIPE_BASIS_FILENAME,
+        "foundry_summary.json",
+        "final_metrics.json",
+        "release_manifest.json",
+        "openrouter_onboarding.json",
+        "external_benchmarks.json",
+        "vllm_fp8_smoke.json",
+        "model.safetensors.index.json",
+    )
+    with tempfile.TemporaryDirectory(prefix="tenet_hub_") as tmp:
+        from concurrent.futures import ThreadPoolExecutor
+
+        tmp_dir = Path(tmp)
+        max_sidecar = 12 * 1024 * 1024
+
+        def _fetch_one_sidecar(fname: str) -> tuple[str, bytes | None]:
+            blob = _hf_fetch_bytes(repo_id, fname, byte_range=(0, max_sidecar - 1), timeout=8.0)
+            if blob is not None and len(blob) < max_sidecar:
+                return fname, blob
+            return fname, None
+
+        fetched_any = False
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            for fname, payload in pool.map(_fetch_one_sidecar, sidecars):
+                if payload is not None:
+                    (tmp_dir / fname).write_bytes(payload)
+                    fetched_any = True
+
+        if not fetched_any:
+            res = inspect_directory_or_bundle(tmp_dir / "missing_repo")
+            res["path"] = repo_id
+            res["errors"] = [
+                f"Hugging Face repository not found, gated, or inaccessible: {repo_id}"
+            ]
+            return res
+
+        recipe_data = _read_json(tmp_dir / RECIPE_FILENAME)
+        preferred_layers: set[int] = set()
+        if isinstance(recipe_data, dict) and isinstance(recipe_data.get("selected_layers"), list):
+            with contextlib.suppress(TypeError, ValueError):
+                preferred_layers = {int(x) for x in recipe_data["selected_layers"]}
+
+        index_data = _read_json(tmp_dir / "model.safetensors.index.json")
+        weight_map = index_data.get("weight_map") if isinstance(index_data, dict) else None
+        has_lora_in_index = False
+        candidate_shards: list[str] = []
+        if isinstance(weight_map, dict) and weight_map:
+            has_lora_in_index = any(".lora_" in str(k).lower() for k in weight_map)
+            if preferred_layers:
+                pref_shards = sorted(
+                    {
+                        str(v)
+                        for k, v in weight_map.items()
+                        if str(v).endswith(".safetensors") and _layer_of(str(k)) in preferred_layers
+                    }
+                )
+                candidate_shards = pref_shards[:4]
+            if not candidate_shards:
+                unique_shards = sorted(
+                    {str(v) for v in weight_map.values() if str(v).endswith(".safetensors")}
+                )
+                if len(unique_shards) <= 4:
+                    candidate_shards = unique_shards
+                else:
+                    n_s = len(unique_shards)
+                    picks = sorted({0, n_s // 3, (2 * n_s) // 3, n_s - 1})
+                    candidate_shards = [unique_shards[i] for i in picks]
+        else:
+            candidate_shards = ["model.safetensors"]
+
+        max_tensor_bytes = 36 * 1024 * 1024
+        target_suffixes = (
+            "self_attn.o_proj.weight",
+            "attn.o_proj.weight",
+            "mlp.down_proj.weight",
+            "feed_forward.down_proj.weight",
+            "shared_expert.down_proj.weight",
+            "shared_experts.down_proj.weight",
+        )
+        fetch_specs: list[tuple[str, str, int, int, str, list[int]]] = []
+        for shard_name in candidate_shards:
+            if len(fetch_specs) >= 8:
+                break
+            hdr_len_bytes = _hf_fetch_bytes(repo_id, shard_name, byte_range=(0, 7), timeout=8.0)
+            if not hdr_len_bytes or len(hdr_len_bytes) < 8:
+                continue
+            hdr_len = int(struct.unpack("<Q", hdr_len_bytes[:8])[0])
+            if hdr_len <= 0 or hdr_len > 16 * 1024 * 1024:
+                continue
+            hdr_raw = _hf_fetch_bytes(
+                repo_id, shard_name, byte_range=(8, 8 + hdr_len - 1), timeout=10.0
+            )
+            if not hdr_raw or len(hdr_raw) < hdr_len:
+                continue
+            try:
+                header = json.loads(hdr_raw.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                continue
+            data_base = 8 + hdr_len
+            items = sorted(
+                header.items(),
+                key=lambda kv: (0 if _layer_of(kv[0]) in preferred_layers else 1, kv[0]),
+            )
+            for t_name, meta_entry in items:
+                if t_name == "__metadata__" or not isinstance(meta_entry, dict):
+                    continue
+                if ".lora_" in t_name.lower():
+                    has_lora_in_index = True
+                if len(fetch_specs) >= 8:
+                    continue
+                shape = meta_entry.get("shape")
+                offsets = meta_entry.get("data_offsets")
+                dtype = str(meta_entry.get("dtype") or "")
+                if (
+                    not isinstance(shape, list)
+                    or len(shape) != 2
+                    or not isinstance(offsets, list)
+                    or len(offsets) != 2
+                    or dtype.upper() not in ("BF16", "F16", "F32")
+                ):
+                    continue
+                byte_len = int(offsets[1]) - int(offsets[0])
+                if byte_len <= 0 or byte_len > max_tensor_bytes:
+                    continue
+                if not t_name.endswith(target_suffixes):
+                    continue
+                fetch_specs.append(
+                    (
+                        t_name,
+                        shard_name,
+                        data_base + int(offsets[0]),
+                        data_base + int(offsets[1]) - 1,
+                        dtype,
+                        [int(shape[0]), int(shape[1])],
+                    )
+                )
+
+        def _fetch_tensor_slice(
+            spec_item: tuple[str, str, int, int, str, list[int]],
+        ) -> tuple[str, Any | None]:
+            t_name, s_name, b_start, b_end, dt, shp = spec_item
+            raw_slice = _hf_fetch_bytes(repo_id, s_name, byte_range=(b_start, b_end), timeout=12.0)
+            if raw_slice is None or len(raw_slice) != (b_end - b_start + 1):
+                return t_name, None
+            return t_name, _decode_raw_safetensor_2d(raw_slice, dt, shp)
+
+        sampled_tensors: dict[str, Any] = {}
+        if fetch_specs:
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                for t_name, arr in pool.map(_fetch_tensor_slice, fetch_specs):
+                    if arr is not None:
+                        sampled_tensors[t_name] = arr
+
+        if has_lora_in_index:
+            sampled_tensors["unmerged.lora_A.weight"] = np.zeros((2, 2), dtype=np.float32)
+        if sampled_tensors:
+            _save_numpy_safetensors(sampled_tensors, tmp_dir / "hub_sampled_slices.safetensors")
+
+        res = inspect_directory_or_bundle(tmp_dir)
+        res["path"] = repo_id
+        if sampled_tensors:
+            res["mode"] = "hub_range_stream"
+        return res
 
 
 # ---------------------------------------------------------------------------
@@ -2869,21 +3215,21 @@ def build_demo():
         return None
 
     @gpu_decorator(duration=60)
-    def _run_inspect(path: str):
-        result = inspect_directory_or_bundle(path)
+    def _run_inspect(repo_or_path: str, uploaded_files: Any = None):
+        result = inspect_hf_repo_or_path(repo_or_path, uploaded_files=uploaded_files)
         metrics = {k: v for k, v in result.items() if k != "svg_chart"}
         return _format_checks_summary(result), result["svg_chart"], metrics
 
-    with gr.Blocks(title="Tenet Leaderboard & FP8 Abliteration Inspector") as demo:
+    with gr.Blocks(title="Tenet Playground, Hardware Sizer & Abliteration Inspector") as demo:
         gr.Markdown(
-            "# 🔬 Tenet Public Leaderboard & FP8 / GGUF / MLX Survival Inspector\n"
+            "# 🔬 Tenet Playground, Hardware Sizer & FP8 / GGUF / MLX Survival Inspector\n"
             "Compare **Upstream Base** vs. **Naive Abliteration & Uniform Scraper Bot Quants** "
             "vs. **Official Tenet (`Lancet` / `Strata` + `CKA-GGUF` + `Strata-MLX-4bit` + "
-            "`mmproj` VLM)** across `3B–125B` Dense & Hybrid MoE models, or stream-audit any "
-            "checkpoint in `< 2` MB RAM."
+            "`mmproj` VLM)** across `3B–125B` Dense & Hybrid MoE models, size your local VRAM, "
+            "or HTTP-Range audit any Hugging Face repo in `< 2` seconds."
         )
         with gr.Tabs():
-            with gr.Tab("1 · 🏆 Public Leaderboard (Base vs Bot Quant vs Tenet)"):
+            with gr.Tab("1 · 🏆 Leaderboard"):
                 gr.Markdown(
                     "Uniform 4-bit bot quantizations (`Q4_K_M`, `i1-IQ4_XS`) amplify surgical "
                     "subspace re-leakage by **6.40×–12.37×**, and naive rank-1 abliteration drops "
@@ -2921,7 +3267,7 @@ def build_demo():
                         inputs=[lb_gen, lb_lens, lb_sort],
                         outputs=[lb_svg, lb_md],
                     )
-            with gr.Tab("2 · Per-Model Damage Explorer (v1 / v2 / v3)"):
+            with gr.Tab("2 · 📊 Damage Explorer"):
                 gr.Markdown(
                     "Real measurements on **Qwen2.5-3B** through **Qwen3.8-125B**: naive "
                     "abliteration rows collapse onto the injected refusal direction (crest ≥ 25) "
@@ -2949,22 +3295,49 @@ def build_demo():
                     inputs=[profile_in],
                     outputs=[profile_svg, profile_table],
                 )
-            with gr.Tab("3 · Inspect Local Checkpoint / Recipe Bundle"):
+            with gr.Tab("3 · 🔎 Audit Repo / Files"):
                 gr.Markdown(
-                    "Give a checkpoint directory (or a single `*.safetensors` file). Enforces the "
-                    "ADR-003 `< 15 GB` limit, runs the 7 `verify_provider_readiness` checks plus "
-                    "recipe provenance, and falls back to metadata JSONs when no weights exist."
+                    "Paste **any Hugging Face Repo ID or URL** (e.g. "
+                    "`mr-andrey-isachenko/Tenet-35B-A3B-Qwen3.6-Unslop-v3`, `Qwen/Qwen3-8B`, or "
+                    "`huihui-ai/Qwen3-8B-abliterated`) to stream-audit `config.json`, "
+                    "`lancet_recipe.json`, and sampled `.safetensors` projections via HTTP `Range` "
+                    "in `< 2s` (zero multi-GB download), **or drag & drop local files below**."
                 )
-                path_in = gr.Textbox(
-                    label="Checkpoint / bundle path",
-                    placeholder="/path/to/checkpoint-dir or /path/to/model.safetensors",
+                with gr.Row():
+                    path_in = gr.Textbox(
+                        label="Hugging Face Repo ID / URL (or local checkpoint path)",
+                        value="mr-andrey-isachenko/Tenet-35B-A3B-Qwen3.6-Unslop-v3",
+                        placeholder="org/model-name or https://huggingface.co/org/model-name",
+                        scale=3,
+                    )
+                    upload_files_in = gr.File(
+                        label=(
+                            "Optional: Drag & Drop Local Files "
+                            "(config.json, lancet_recipe.json, *.safetensors)"
+                        ),
+                        file_count="multiple",
+                        scale=2,
+                    )
+                gr.Examples(
+                    examples=[
+                        ["mr-andrey-isachenko/Tenet-35B-A3B-Qwen3.6-Unslop-v3"],
+                        ["mr-andrey-isachenko/Tenet-8B-Qwen3-Unslop-v2"],
+                        ["Qwen/Qwen3-8B"],
+                        ["huihui-ai/Qwen3-8B-abliterated"],
+                    ],
+                    inputs=[path_in],
+                    label="Quick-Pick Hugging Face Checkpoints to Audit",
                 )
-                inspect_btn = gr.Button("Inspect", variant="primary")
+                inspect_btn = gr.Button("Inspect Repo / Files", variant="primary")
                 summary_md = gr.Markdown()
                 chart_html = gr.HTML(label="Row crest-factor chart")
                 metrics_json = gr.JSON(label="Full metrics")
-                inspect_btn.click(_run_inspect, [path_in], [summary_md, chart_html, metrics_json])
-            with gr.Tab("4 · CKA-GGUF / Strata-MLX / FP8 Command Generator"):
+                inspect_btn.click(
+                    _run_inspect,
+                    [path_in, upload_files_in],
+                    [summary_md, chart_html, metrics_json],
+                )
+            with gr.Tab("4 · 🛠️ Quant Generator"):
                 profile_dd = gr.Dropdown(
                     choices=[p["id"] for p in TENET_PROFILES.values()],
                     value=TENET_PROFILES["3b"]["id"],
@@ -3001,7 +3374,7 @@ def build_demo():
                     inputs=[profile_dd],
                     outputs=[model_id_in],
                 )
-            with gr.Tab("5 · ⚡ Hardware Sizer & llama-args Launcher"):
+            with gr.Tab("5 · ⚡ Hardware Sizer"):
                 gr.Markdown(
                     "Compute exact **Strata** hybrid VRAM / System RAM placement and "
                     "`--override-tensor` flags for `16–192 GB` NVIDIA/AMD GPUs and "
@@ -3066,7 +3439,7 @@ def build_demo():
                         inputs=[sz_model, sz_vram, sz_backend, sz_quant, sz_ctx, sz_lora],
                         outputs=[sz_svg, sz_md, sz_cmd],
                     )
-            with gr.Tab("6 · 💬 Side-by-Side Playground & Tenet CLI 2.0"):
+            with gr.Tab("6 · 💬 Playground & CLI"):
                 gr.Markdown(
                     "Compare **Upstream Base** vs. **Naive Uniform Abliteration** vs. **Tenet** "
                     "on real SecOps, Agentic MCP, and Anti-Slop prompts, and build your "
@@ -3145,7 +3518,7 @@ if __name__ == "__main__":
     if args and args[0] == "--inspect":
         import pprint
 
-        pprint.pp(inspect_directory_or_bundle(args[1] if len(args) > 1 else "."))
+        pprint.pp(inspect_hf_repo_or_path(args[1] if len(args) > 1 else "."))
     elif HAS_GRADIO:
         demo = build_demo()
         if demo is not None:

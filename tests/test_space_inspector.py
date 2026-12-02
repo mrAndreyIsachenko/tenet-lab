@@ -265,3 +265,101 @@ def test_wave2_hardware_sizer_playground_and_v3_leaderboard_telemetry() -> None:
     assert "--pareto" in cli_txt
     assert "--export-lora --lora-format gguf" in cli_txt
     assert "--load-in-4bit" in cli_txt
+
+
+def test_tab3_hub_repo_range_stream_and_uploaded_files_v3_arch(tmp_path: Path, monkeypatch) -> None:
+    """Tab 3 accepts HF repo IDs/URLs (HTTP Range stream) and browser-uploaded v3 VLM files."""
+    import torch
+    from safetensors.torch import save_file
+
+    assert (
+        app._normalize_hf_repo_id(
+            "https://huggingface.co/mr-andrey-isachenko/Tenet-8B-Qwen3-Unslop-v2/tree/main"
+        )
+        == "mr-andrey-isachenko/Tenet-8B-Qwen3-Unslop-v2"
+    )
+    assert app._normalize_hf_repo_id("./local_dir") is None
+
+    # 1. Browser drag-and-drop upload of a v3 VLM checkpoint (nested text_config)
+    up_src = tmp_path / "upload_src"
+    up_src.mkdir()
+    (up_src / "config.json").write_text(
+        json.dumps(
+            {
+                "architectures": ["Qwen3_6MoeForConditionalGeneration"],
+                "text_config": {"hidden_size": 8, "num_hidden_layers": 2},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (up_src / "chat_template.jinja").write_text("{{ messages[0]['content'] }}", encoding="utf-8")
+    (up_src / "lancet_recipe.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "1.0",
+                "hidden_size": 8,
+                "num_hidden_layers": 2,
+                "selected_layers": [0],
+            }
+        ),
+        encoding="utf-8",
+    )
+    torch.manual_seed(13)
+    save_file(
+        {"layer_0": torch.eye(8)[:2]},
+        str(up_src / "lancet_basis.safetensors"),
+    )
+    save_file(
+        {
+            "model.layers.0.self_attn.o_proj.weight": torch.randn(8, 8, dtype=torch.bfloat16),
+            "model.layers.0.mlp.shared_expert.down_proj.weight": torch.randn(
+                8, 8, dtype=torch.bfloat16
+            ),
+        },
+        str(up_src / "model-00001-of-00001.safetensors"),
+    )
+    uploaded = [
+        up_src / "config.json",
+        up_src / "chat_template.jinja",
+        up_src / "lancet_recipe.json",
+        up_src / "lancet_basis.safetensors",
+        up_src / "model-00001-of-00001.safetensors",
+    ]
+    up_res = app.inspect_hf_repo_or_path("", uploaded_files=uploaded)
+    assert up_res["fp8_verdict"] == "PASS"
+    assert up_res["ready"] is True
+    assert up_res["recipe_provenance"]["ok"] is True
+
+    # 2. Mocked HTTP Range stream of a remote HF repo (BF16 safetensors shard)
+    remote_files: dict[str, bytes] = {
+        "config.json": (up_src / "config.json").read_bytes(),
+        "chat_template.jinja": (up_src / "chat_template.jinja").read_bytes(),
+        "model.safetensors.index.json": json.dumps(
+            {
+                "weight_map": {
+                    "model.layers.0.self_attn.o_proj.weight": "model-00001-of-00001.safetensors",
+                    "model.layers.0.mlp.shared_expert.down_proj.weight": (
+                        "model-00001-of-00001.safetensors"
+                    ),
+                }
+            }
+        ).encode("utf-8"),
+        "model-00001-of-00001.safetensors": (
+            up_src / "model-00001-of-00001.safetensors"
+        ).read_bytes(),
+    }
+
+    def _mock_fetch(repo_id: str, filename: str, *, byte_range=None, timeout: float = 12.0):
+        blob = remote_files.get(filename)
+        if blob is None:
+            return None
+        if byte_range is None:
+            return blob
+        return blob[byte_range[0] : byte_range[1] + 1]
+
+    monkeypatch.setattr(app, "_hf_fetch_bytes", _mock_fetch)
+    hub_res = app.inspect_hf_repo_or_path("https://huggingface.co/org/qwen36-demo")
+    assert hub_res["path"] == "org/qwen36-demo"
+    assert hub_res["mode"] == "hub_range_stream"
+    assert hub_res["fp8_verdict"] == "PASS"
+    assert hub_res["ready"] is True
