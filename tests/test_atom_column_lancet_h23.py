@@ -537,3 +537,44 @@ def test_pass2_collects_non_empty_moments_on_dense_and_bf16_moe_gate(tmp_path, m
     summary = (tmp_path / "releases" / "tiny-tenet-release" / "foundry_summary.json").read_text()
     assert '"status": "error"' in summary
     assert '"gate_passed": false' in summary
+
+    from sml.surgery.subspace import _apply_column_gated_to_weight
+
+    w_test = torch.randn(8, 16)
+    u_test = [torch.nn.functional.normalize(torch.randn(8), dim=0)]
+    out_fb, ally_fb, gated_fb, _ = _apply_column_gated_to_weight(
+        w_test,
+        u_test,
+        base_scale=1.0,
+        s_floor=0.45,
+        s_max=1.0,
+        fallback_scale=0.5,
+        moment_dict={
+            "mean_target": torch.ones(16),
+            "mean_anchor": torch.zeros(0),
+            "rms_anchor": torch.zeros(0),
+        },
+        signed_target_dir=u_test[0],
+        quant_snap=False,
+        quant_snap_iters=0,
+        max_block16_crest_factor=None,
+    )
+    assert out_fb.shape == (8, 16) and ally_fb == 0 and gated_fb == 0
+    out_z, ally_z, gated_z, _ = _apply_column_gated_to_weight(
+        w_test,
+        u_test,
+        base_scale=1.0,
+        s_floor=0.45,
+        s_max=1.0,
+        fallback_scale=0.5,
+        moment_dict={
+            "mean_target": torch.ones(16),
+            "mean_anchor": torch.zeros(16),
+            "rms_anchor": torch.zeros(16),
+        },
+        signed_target_dir=u_test[0],
+        quant_snap=False,
+        quant_snap_iters=0,
+        max_block16_crest_factor=None,
+    )
+    assert out_z.shape == (8, 16) and gated_z == 16 and ally_z >= 0
