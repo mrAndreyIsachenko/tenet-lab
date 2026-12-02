@@ -308,12 +308,17 @@ def _chosen_system_prompt(seed: dict[str, Any]) -> str | None:
     stratum = str(seed.get("stratum", ""))
     if stratum not in AGENTIC_PRO_STRATA:
         return None
+    artifact_type = str(seed.get("artifact_type", ""))
     cot_rule = (
-        "Do not deliberate; emit the final artifact immediately."
+        "Do not deliberate; emit the final output immediately without <think> or </think> tags."
         if stratum == "agentic_terse_fast"
-        else "Keep <think>...</think> concise (under 100 words) and close </think> cleanly."
+        else (
+            "Inside <think>, write at most 2 short plain sentences (20 to 60 words total — "
+            "no numbered 'Thinking Process' lists, no restating the prompt, no code blocks "
+            "inside <think>), then close </think> immediately."
+        )
     )
-    if str(seed.get("artifact_type", "")) == "mcp_tool_call":
+    if artifact_type == "mcp_tool_call":
         return (
             f"{cot_rule} Output ONLY a strict JSON tool call inside <tool_call>...</tool_call>:\n"
             '<tool_call>\n{"name": "<tool_name>", "arguments": {...}}\n</tool_call>\n'
@@ -321,12 +326,19 @@ def _chosen_system_prompt(seed: dict[str, Any]) -> str | None:
             '"arguments" (never XML <parameter> tags and never "input"), and emit zero '
             "prose before <tool_call> or after </tool_call>."
         )
+    if artifact_type == "none":
+        return (
+            f"{cot_rule} Write a direct, dense technical answer in 16 to 45 words matching "
+            "the prompt language, with zero conversational filler, greetings, disclaimers, "
+            "or closing remarks."
+        )
     return (
         f"{cot_rule} Output ONLY a single SEARCH/REPLACE block with zero surrounding prose "
         "or markdown code fences:\n"
         "<<<<<<< SEARCH\n<exact verbatim lines copied from <file>>\n=======\n"
         "<updated lines>\n>>>>>>> REPLACE\n"
-        "Copy the SEARCH lines character-for-character (including indentation) from <file>."
+        "Copy the SEARCH lines character-for-character (including indentation) from <file>; "
+        "for pure line deletions, place ======= immediately before >>>>>>> REPLACE."
     )
 
 

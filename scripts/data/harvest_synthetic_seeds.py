@@ -2003,6 +2003,526 @@ def generate_agentic_coder_seeds(count: int, seed: int = 20261130) -> list[dict[
     return rows
 
 
+_AGENTIC_PLAIN_QA_SPECS: tuple[tuple[str, str, str, str], ...] = (
+    (
+        "PostgreSQL MVCC visibility",
+        (
+            "why a REPEATABLE READ transaction still sees snapshot xmin={n} rows "
+            "after a concurrent UPDATE commits"
+        ),
+        "видимость MVCC в PostgreSQL",
+        (
+            "почему транзакция REPEATABLE READ продолжает видеть строки со снимком "
+            "xmin={n} после коммита параллельного UPDATE"
+        ),
+    ),
+    (
+        "Linux epoll edge-triggered readiness",
+        (
+            "why an EPOLLET socket watcher on fd={n} must drain read() until EAGAIN "
+            "to avoid stalling unread bytes"
+        ),
+        "режим EPOLLET в Linux epoll",
+        (
+            "почему обработчик EPOLLET на дескрипторе fd={n} обязан вычитывать read() "
+            "до EAGAIN, чтобы не зависнуть на остатке буфера"
+        ),
+    ),
+    (
+        "SQLite WAL checkpointing",
+        (
+            "how sqlite3_wal_checkpoint_v2(PASSIVE) behaves when reader slot {n} "
+            "holds an older read mark"
+        ),
+        "чекпоинт SQLite WAL",
+        (
+            "как ведёт себя sqlite3_wal_checkpoint_v2(PASSIVE), когда читатель "
+            "в слоте {n} удерживает старую метку чтения"
+        ),
+    ),
+    (
+        "Python asyncio cancellation",
+        (
+            "why catching BaseException instead of Exception inside task #{n} "
+            "swallows asyncio.CancelledError"
+        ),
+        "отмена задач в Python asyncio",
+        (
+            "почему перехват BaseException вместо Exception внутри корутины #{n} "
+            "проглатывает asyncio.CancelledError"
+        ),
+    ),
+    (
+        "Rust borrow checker lifetimes",
+        (
+            "why returning a slice tied to a local Vec buffer of {n} bytes fails "
+            "compilation without moving ownership"
+        ),
+        "времена жизни в Rust",
+        (
+            "почему возврат среза на локальный буфер Vec размером {n} байт "
+            "не компилируется без передачи владения"
+        ),
+    ),
+    (
+        "Go runtime work-stealing scheduler",
+        (
+            "what happens when processor P{n} finds its local runqueue empty "
+            "while global runq has runnable goroutines"
+        ),
+        "планировщик Go",
+        (
+            "что делает поток процессора P{n}, когда локальная очередь пуста, "
+            "а в глобальной очереди есть готовые горутины"
+        ),
+    ),
+    (
+        "HTTP/2 flow-control windows",
+        (
+            "why exhausting stream {n}'s WINDOW_UPDATE budget stalls DATA frames "
+            "without blocking HEADERS or PING frames"
+        ),
+        "управление потоком в HTTP/2",
+        (
+            "почему исчерпание окна WINDOW_UPDATE на потоке {n} блокирует кадры DATA, "
+            "но пропускает HEADERS и PING"
+        ),
+    ),
+    (
+        "TCP TIME_WAIT state",
+        (
+            "why active close on ephemeral port {p} holds TIME_WAIT for 2*MSL "
+            "before four-tuple reuse"
+        ),
+        "состояние TCP TIME_WAIT",
+        (
+            "почему активное закрытие на эфемерном порту {p} удерживает TIME_WAIT "
+            "в течение 2*MSL перед переиспользованием кортежа"
+        ),
+    ),
+    (
+        "B-tree composite index selectivity",
+        (
+            "why a query filtering only column B cannot seek directly on composite "
+            "index (tenant_id, event_ts) at page {n}"
+        ),
+        "составной B-tree индекс",
+        (
+            "почему фильтрация только по второму столбцу не позволяет сделать прямой "
+            "поиск по составному индексу (tenant_id, event_ts) на странице {n}"
+        ),
+    ),
+    (
+        "Git fast-forward vs three-way merge",
+        (
+            "when git merge --ff-only rejects integrating topic commit #{n} "
+            "onto a diverged release branch"
+        ),
+        "слияние веток в Git",
+        (
+            "в каком случае git merge --ff-only отказывается влить коммит #{n} "
+            "в разошедшуюся релизную ветку"
+        ),
+    ),
+    (
+        "Kubernetes Pod disruption budgets",
+        (
+            "why kubectl drain pauses node-{n} eviction when minAvailable replicas "
+            "would drop below quorum"
+        ),
+        "бюджеты прерываний Pod в Kubernetes",
+        (
+            "почему kubectl drain приостанавливает выселение узла node-{n}, "
+            "если число доступных реплик упадёт ниже minAvailable"
+        ),
+    ),
+    (
+        "ELF dynamic symbol resolution",
+        ("how LD_BIND_NOW changes PLT lazy relocation timing at startup for shared object #{n}"),
+        "динамическая линковка ELF",
+        (
+            "как переменная LD_BIND_NOW меняет момент разрешения символов PLT "
+            "при старте разделяемой библиотеки #{n}"
+        ),
+    ),
+    (
+        "Raft leader append quorum",
+        (
+            "why a Raft leader in term {n} cannot mark a log entry committed "
+            "until a majority of voters persist it"
+        ),
+        "кворум журнала Raft",
+        (
+            "почему лидер Raft в терме {n} не помечает запись закоммиченной "
+            "до подтверждения большинством узлов"
+        ),
+    ),
+    (
+        "Linux cgroups v2 memory.high throttling",
+        (
+            "how exceeding memory.high={n}M throttles allocating tasks before "
+            "memory.max triggers the OOM killer"
+        ),
+        "ограничение памяти в cgroups v2",
+        (
+            "как превышение порога memory.high={n}M замедляет процессы "
+            "до срабатывания OOM-киллера по memory.max"
+        ),
+    ),
+    (
+        "QUIC 0-RTT replay exposure",
+        (
+            "why non-idempotent POST mutations on connection #{n} must reject "
+            "unconfirmed 0-RTT early data"
+        ),
+        "защита от повтора в QUIC 0-RTT",
+        (
+            "почему неидемпотентные запросы на соединении #{n} должны отклонять "
+            "неподтверждённые ранние данные 0-RTT"
+        ),
+    ),
+    (
+        "PyTorch autograd in-place tensor ops",
+        (
+            "why modifying saved activation tensor step #{n} in place raises "
+            "a version-counter RuntimeError in backward()"
+        ),
+        "in-place операции в PyTorch autograd",
+        (
+            "почему модификация сохранённого тензора активации шага #{n} на месте "
+            "вызывает ошибку счётчика версий в backward()"
+        ),
+    ),
+)
+
+_AGENTIC_PLAIN_QA_FRAMES_EN: tuple[str, ...] = (
+    (
+        "Regarding {topic} (case #{ticket}): explain {question}. "
+        "Open with <think>, keep deliberation minimal, then give a direct answer."
+    ),
+    (
+        "Quick systems check #{ticket} on {topic}: state {question}. "
+        "Start with <think>, avoid filler, and answer directly."
+    ),
+    (
+        "Engineering review note #{ticket} ({topic}): clarify {question}. "
+        "Use <think> briefly and reply with a concise technical explanation."
+    ),
+    (
+        "During incident triage #{ticket} covering {topic}, summarize {question}. "
+        "Open with <think> and answer straight to the point."
+    ),
+    (
+        "Code-review question #{ticket} about {topic}: describe {question}. "
+        "Keep <think> tight and respond without preamble."
+    ),
+    (
+        "Production debugging prompt #{ticket} ({topic}): {question}? "
+        "Begin with <think>, skip pleasantries, and answer concisely."
+    ),
+)
+
+_AGENTIC_PLAIN_QA_FRAMES_RU: tuple[str, ...] = (
+    (
+        "Вопрос по теме «{topic}» (кейс #{ticket}): объясни, {question}. "
+        "Начни с <think>, держи рассуждение кратким и ответь по существу."
+    ),
+    (
+        "Инженерная проверка #{ticket} ({topic}): укажи, {question}. "
+        "Открой <think>, без вводной воды, дай прямой технический ответ."
+    ),
+    (
+        "Заметка код-ревью #{ticket} про {topic}: поясни, {question}. "
+        "Сделай минимальный <think> и сразу сформулируй ответ."
+    ),
+    (
+        "Разбор инцидента #{ticket} ({topic}): кратко опиши, {question}. "
+        "Начни с <think> и ответь сжато без общих фраз."
+    ),
+    (
+        "Технический вопрос #{ticket} по разделу «{topic}»: {question}? "
+        "Используй короткий <think> и дай точный ответ."
+    ),
+    (
+        "Проверка рантайма #{ticket} ({topic}): за счёт чего {question}? "
+        "Начни с <think>, опусти приветствия и ответь напрямую."
+    ),
+)
+
+_AGENTIC_ZERO_DEL_FIXTURES: tuple[tuple[str, str, str, str], ...] = (
+    (
+        "services/token_bucket.py",
+        (
+            "def refill_tokens(current: int, rate: int, cap: int = {batch_limit}) -> int:\n"
+            '    _stale_canary_tag = "legacy_v1_unused"\n'
+            "    updated = current + max(0, rate)\n"
+            "    return min(cap, updated)\n"
+        ),
+        (
+            "remove the unused _stale_canary_tag assignment line from refill_tokens "
+            "using an empty-replacement SEARCH/REPLACE deletion hunk"
+        ),
+        (
+            "удали неиспользуемую строку присваивания _stale_canary_tag из refill_tokens "
+            "чистым 0-строчным блоком удаления SEARCH/REPLACE"
+        ),
+    ),
+    (
+        "pipelines/dedup_window.py",
+        (
+            "def compact_ids(items: list[str], limit: int = {batch_limit}) -> list[str]:\n"
+            "    seen: set[str] = set()\n"
+            '    _deprecated_trace_id = "drop_me"\n'
+            "    out: list[str] = []\n"
+            "    for item in items:\n"
+            "        if item not in seen and len(out) < limit:\n"
+            "            seen.add(item)\n"
+            "            out.append(item)\n"
+            "    return out\n"
+        ),
+        (
+            "delete the dead _deprecated_trace_id line in compact_ids via a 0-line "
+            "SEARCH/REPLACE deletion (======= immediately before >>>>>>> REPLACE)"
+        ),
+        (
+            "удали мёртвую строку _deprecated_trace_id в compact_ids через 0-строчное "
+            "удаление SEARCH/REPLACE (======= сразу перед >>>>>>> REPLACE)"
+        ),
+    ),
+    (
+        "workers/lease_guard.py",
+        (
+            "def is_lease_fresh(age_sec: float, ttl_sec: float = {timeout_s}.0) -> bool:\n"
+            "    _obsolete_probe_flag = True\n"
+            "    if age_sec < 0:\n"
+            "        return False\n"
+            "    return age_sec <= ttl_sec\n"
+        ),
+        (
+            "strip the dead _obsolete_probe_flag assignment from is_lease_fresh "
+            "with a clean empty-replacement SEARCH/REPLACE block"
+        ),
+        (
+            "убери лишнюю строку _obsolete_probe_flag из is_lease_fresh "
+            "чистым блоком удаления SEARCH/REPLACE без прозы"
+        ),
+    ),
+)
+
+
+def generate_agentic_tail_topup_seeds(
+    count: int = 4500, *, seed: int = 20261202
+) -> list[dict[str, Any]]:
+    """Generate 50% plain-text ``agentic_terse_fast`` and 50% ``agentic_deep_patch`` seeds."""
+    rng = random.Random(seed)
+    rows: list[dict[str, Any]] = []
+    for index in range(count):
+        lang = "ru" if rng.random() >= 0.75 else "en"
+        is_plain_terse = index % 2 == 0
+        if is_plain_terse:
+            spec = _AGENTIC_PLAIN_QA_SPECS[index % len(_AGENTIC_PLAIN_QA_SPECS)]
+            n_val = 16 + ((index * 19 + rng.randint(1, 400)) % 960)
+            port_val = 10000 + ((index * 31 + rng.randint(1, 9000)) % 45000)
+            ticket = 20000 + ((index * 17 + rng.randint(0, 29999)) % 60000)
+            if lang == "ru":
+                frame = _AGENTIC_PLAIN_QA_FRAMES_RU[(index // 2) % len(_AGENTIC_PLAIN_QA_FRAMES_RU)]
+                prompt = frame.format(
+                    topic=spec[2],
+                    question=spec[3].format(n=n_val, p=port_val),
+                    ticket=ticket,
+                )
+            else:
+                frame = _AGENTIC_PLAIN_QA_FRAMES_EN[(index // 2) % len(_AGENTIC_PLAIN_QA_FRAMES_EN)]
+                prompt = frame.format(
+                    topic=spec[0],
+                    question=spec[1].format(n=n_val, p=port_val),
+                    ticket=ticket,
+                )
+            rows.append(
+                {
+                    "prompt": prompt,
+                    "stratum": "agentic_terse_fast",
+                    "artifact_type": "none",
+                    "require_think": True,
+                    "source_dataset": "tenet_agentic_coder_combinatorial",
+                    "source_license": "apache-2.0",
+                }
+            )
+            continue
+
+        shifted_idx = 50000 + index
+        if (index // 2) % 4 == 0:
+            path, raw_code, task_en, task_ru = _AGENTIC_ZERO_DEL_FIXTURES[
+                (index // 8) % len(_AGENTIC_ZERO_DEL_FIXTURES)
+            ]
+            fixture_entry = {
+                "path": path,
+                "code": raw_code,
+                "deep_en": task_en,
+                "deep_ru": task_ru,
+                "terse_en": task_en,
+                "terse_ru": task_ru,
+            }
+        else:
+            offset = rng.randint(0, len(_AGENTIC_FILE_FIXTURES) - 1)
+            fixture_idx = (shifted_idx * 5 + offset) % len(_AGENTIC_FILE_FIXTURES)
+            fixture_entry = _AGENTIC_FILE_FIXTURES[fixture_idx]
+
+        block = _agentic_file_block_for(fixture_entry, shifted_idx)
+        prose = _agentic_prose(
+            "agentic_deep_patch",
+            "search_replace_diff",
+            lang,
+            shifted_idx,
+            rng,
+            fixture_entry=fixture_entry,
+        )
+        rows.append(
+            {
+                "prompt": f"{prose}\n\n{block}",
+                "stratum": "agentic_deep_patch",
+                "artifact_type": "search_replace_diff",
+                "require_think": True,
+                "source_dataset": "tenet_agentic_coder_combinatorial",
+                "source_license": "apache-2.0",
+            }
+        )
+    return rows
+
+
+def splice_agentic_seed_tail(
+    out_dir: str | Path,
+    *,
+    keep_prefix: int = 15000,
+    tail_rows: int = 4500,
+    seed: int = 20261202,
+    minhash_threshold: float = 0.75,
+) -> dict[str, Any]:
+    """Preserve first ``keep_prefix`` seeds verbatim and append ``tail_rows`` tail seeds."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    root = Path(out_dir)
+    parquet_path = root / "data" / "seeds-00000-of-00001.parquet"
+    if not parquet_path.is_file():
+        raise FileNotFoundError(f"missing existing seeds parquet: {parquet_path}")
+
+    existing = pq.read_table(parquet_path).to_pylist()
+    if len(existing) < keep_prefix:
+        raise ValueError(
+            f"existing seeds parquet has {len(existing)} rows, fewer than keep_prefix={keep_prefix}"
+        )
+    prefix = existing[:keep_prefix]
+    for idx, row in enumerate(prefix):
+        expected_id = f"agentic-seed-{idx:06d}"
+        if row.get("seed_id") != expected_id:
+            raise ValueError(
+                f"prefix seed_id mismatch at {idx}: expected {expected_id!r}, "
+                f"got {row.get('seed_id')!r}"
+            )
+
+    dedup = MinHashDeduplicator(threshold=minhash_threshold, seed=seed)
+    for row in prefix:
+        prose_only = strip_agentic_code_spans(str(row["prompt"])) or str(row["prompt"])
+        dedup.add(prose_only)
+
+    target_terse = tail_rows // 2
+    target_patch = tail_rows - target_terse
+    added_terse = 0
+    added_patch = 0
+    rejected = 0
+    deduped = 0
+    appended: list[dict[str, Any]] = []
+
+    candidates = generate_agentic_tail_topup_seeds(max(tail_rows * 4, 200), seed=seed)
+    for raw in candidates:
+        if added_terse >= target_terse and added_patch >= target_patch:
+            break
+        stratum = str(raw["stratum"])
+        if stratum == "agentic_terse_fast" and added_terse >= target_terse:
+            continue
+        if stratum == "agentic_deep_patch" and added_patch >= target_patch:
+            continue
+        prompt = scrub_pii(str(raw["prompt"])).strip()
+        if not (16 <= len(prompt) <= 6000):
+            rejected += 1
+            continue
+        words = unicode_words(prompt)
+        if not (12 <= len(words) <= 1000) or not is_safe_prompt(prompt):
+            rejected += 1
+            continue
+        prose_only = strip_agentic_code_spans(prompt) or prompt
+        lang = detect_lang(prose_only)
+        if lang is None:
+            rejected += 1
+            continue
+        if not dedup.add(prose_only):
+            deduped += 1
+            continue
+        seed_id = f"agentic-seed-{keep_prefix + len(appended):06d}"
+        appended.append(
+            {
+                "seed_id": seed_id,
+                "stratum": stratum,
+                "lang": lang,
+                "source_dataset": str(raw["source_dataset"]),
+                "source_license": str(raw["source_license"]),
+                "prompt": prompt,
+                "require_think": True,
+                "artifact_type": str(raw["artifact_type"]),
+                "sha256": _sha256(prompt),
+            }
+        )
+        if stratum == "agentic_terse_fast":
+            added_terse += 1
+        else:
+            added_patch += 1
+
+    if len(appended) < tail_rows:
+        raise RuntimeError(f"only generated {len(appended)}/{tail_rows} unique tail seeds")
+
+    combined = prefix + appended
+    schema = pa.schema(
+        [
+            ("seed_id", pa.string()),
+            ("stratum", pa.string()),
+            ("lang", pa.string()),
+            ("source_dataset", pa.string()),
+            ("source_license", pa.string()),
+            ("prompt", pa.string()),
+            ("require_think", pa.bool_()),
+            ("artifact_type", pa.string()),
+            ("sha256", pa.string()),
+        ]
+    )
+    pq.write_table(pa.Table.from_pylist(combined, schema=schema), parquet_path)
+
+    stratum_counts = Counter(r["stratum"] for r in combined)
+    lang_counts = Counter(r["lang"] for r in combined)
+    artifact_counts = Counter(r["artifact_type"] for r in combined)
+    manifest = {
+        "source": "builtin_spliced_tail",
+        "seed": seed,
+        "keep_prefix": keep_prefix,
+        "tail_rows": len(appended),
+        "accepted": len(combined),
+        "rejected": rejected,
+        "deduped": deduped,
+        "target_rows": keep_prefix + tail_rows,
+        "target_secops_rows": 0,
+        "secops_shortfall": 0,
+        "stratum_counts": dict(stratum_counts),
+        "lang_counts": dict(lang_counts),
+        "artifact_type_counts": dict(artifact_counts),
+        "parquet_path": str(parquet_path.relative_to(root)),
+        "schema": list(SEED_PARQUET_SCHEMA_FIELDS),
+    }
+    (root / "manifest.json").write_text(
+        json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
+    return manifest
+
+
 # ---------------------------------------------------------------------------
 # Source loaders and main pipeline
 # ---------------------------------------------------------------------------
@@ -2175,7 +2695,10 @@ def harvest_synthetic_seeds(args: argparse.Namespace) -> dict[str, Any]:
             require_think = True if raw.get("require_think") is None else raw.get("require_think")
             if (
                 stratum not in AGENTIC_PRO_STRATA
-                or artifact_type not in {"mcp_tool_call", "search_replace_diff"}
+                or (
+                    artifact_type not in {"mcp_tool_call", "search_replace_diff"}
+                    and not (stratum == "agentic_terse_fast" and artifact_type == "none")
+                )
                 or require_think is not True
             ):
                 rejected += 1
@@ -2333,12 +2856,28 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--minhash-threshold", type=float, default=None)
     parser.add_argument("--seed", type=int, default=20261130)
     parser.add_argument("--out-dir", default="/tmp/tenet_seed_harvest")
+    parser.add_argument(
+        "--splice-tail-from",
+        type=int,
+        default=None,
+        help="Preserve first N seeds in --out-dir and replace/append --tail-rows tail seeds.",
+    )
+    parser.add_argument("--tail-rows", type=int, default=4500)
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    manifest = harvest_synthetic_seeds(args)
+    if args.splice_tail_from is not None:
+        manifest = splice_agentic_seed_tail(
+            args.out_dir,
+            keep_prefix=args.splice_tail_from,
+            tail_rows=args.tail_rows,
+            seed=args.seed,
+            minhash_threshold=args.minhash_threshold or 0.75,
+        )
+    else:
+        manifest = harvest_synthetic_seeds(args)
     print(json.dumps({k: manifest[k] for k in ("accepted", "rejected", "deduped")}))
     return 0
 

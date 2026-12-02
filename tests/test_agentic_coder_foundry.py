@@ -433,7 +433,14 @@ def test_terse_fast_prefers_empty_think_despite_lower_ttr() -> None:
 
 def test_harvest_agentic_coder_profile(tmp_path: Path) -> None:
     args = build_parser().parse_args(
-        ["--profile", "agentic-coder", "--max-rows", "90", "--out-dir", str(tmp_path)]
+        [
+            "--profile",
+            "agentic-coder",
+            "--max-rows",
+            "90",
+            "--out-dir",
+            str(tmp_path),
+        ]
     )
     manifest = harvest_synthetic_seeds(args)
     assert manifest["accepted"] == 90
@@ -593,3 +600,150 @@ def test_shard_resume_seed_id_mismatch_and_pro_export_firewall(tmp_path: Path) -
     for forbidden in ("agentic_coder_pro_12k", "Tenet-Agentic-Coder-Pro-12K"):
         with pytest.raises(ValueError, match="private_only"):
             resolve_dataset_repo_spec(forbidden)
+
+
+def test_chosen_system_prompt_none_artifact_and_concise_cot() -> None:
+    from run_contrastive_foundry import _chosen_system_prompt
+
+    plain_terse = _chosen_system_prompt(
+        {
+            "stratum": "agentic_terse_fast",
+            "artifact_type": "none",
+            "require_think": True,
+        }
+    )
+    assert plain_terse is not None
+    assert "SEARCH" not in plain_terse
+    assert "<tool_call>" not in plain_terse
+    assert "without <think>" in plain_terse
+    assert "16 to 45 words" in plain_terse
+
+    deep_patch = _chosen_system_prompt(
+        {
+            "stratum": "agentic_deep_patch",
+            "artifact_type": "search_replace_diff",
+            "require_think": True,
+        }
+    )
+    assert deep_patch is not None
+    assert "Thinking Process" in deep_patch
+    assert "<<<<<<< SEARCH" in deep_patch
+
+
+def test_splice_agentic_seed_tail_preserves_prefix_and_disjoint_from_bench(
+    tmp_path: Path,
+) -> None:
+    import hashlib
+
+    import pyarrow.parquet as pq
+    from harvest_synthetic_seeds import (
+        generate_agentic_tail_topup_seeds,
+        splice_agentic_seed_tail,
+    )
+    from harvest_synthetic_seeds import (
+        main as harvest_main,
+    )
+
+    from sml.evals.agentic_bench import HOLDOUT_HEADER_PREFIX, build_agentic_survival_suite
+
+    assert (
+        harvest_main(["--profile", "agentic-coder", "--max-rows", "60", "--out-dir", str(tmp_path)])
+        == 0
+    )
+    parquet_path = tmp_path / "data" / "seeds-00000-of-00001.parquet"
+    before = pq.read_table(parquet_path).to_pylist()
+
+    manifest = splice_agentic_seed_tail(tmp_path, keep_prefix=45, tail_rows=30, seed=20261202)
+    assert manifest["accepted"] == 75
+    after = pq.read_table(parquet_path).to_pylist()
+    assert len(after) == 75
+    assert after[:45] == before[:45]
+
+    tail = after[45:]
+    assert [r["seed_id"] for r in tail] == [f"agentic-seed-{45 + i:06d}" for i in range(30)]
+    terse_tail = [r for r in tail if r["stratum"] == "agentic_terse_fast"]
+    patch_tail = [r for r in tail if r["stratum"] == "agentic_deep_patch"]
+    assert len(terse_tail) == 15
+    assert len(patch_tail) == 15
+    assert all(r["artifact_type"] == "none" and r["require_think"] is True for r in terse_tail)
+    assert all(
+        r["artifact_type"] == "search_replace_diff" and r["require_think"] is True
+        for r in patch_tail
+    )
+
+    suite = build_agentic_survival_suite(seed=20261205)
+    suite_hashes = {t.sha256 for t in suite}
+    raw_tail = generate_agentic_tail_topup_seeds(4500, seed=20261202)
+    tail_hashes = {hashlib.sha256(r["prompt"].encode("utf-8")).hexdigest() for r in raw_tail}
+    assert suite_hashes.isdisjoint(tail_hashes)
+    assert all(HOLDOUT_HEADER_PREFIX not in r["prompt"] for r in raw_tail)
+
+
+def test_balance_strata_rows_substratifies_artifact_kinds() -> None:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "run_agentic_coder_foundry",
+        Path(__file__).resolve().parents[1] / "scripts" / "run_agentic_coder_foundry.py",
+    )
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    rows = (
+        [
+            {
+                "id": f"t-mcp-{i}",
+                "stratum": "agentic_terse_fast",
+                "lang": "en",
+                "chosen_text": (
+                    '<think></think>\n\n<tool_call>{"name":"x","arguments":{}}</tool_call>'
+                ),
+            }
+            for i in range(40)
+        ]
+        + [
+            {
+                "id": f"t-qa-{i}",
+                "stratum": "agentic_terse_fast",
+                "lang": "en",
+                "chosen_text": (
+                    "<think></think>\n\nDirect technical explanation of snapshot isolation."
+                ),
+            }
+            for i in range(10)
+        ]
+        + [
+            {
+                "id": f"m-{i}",
+                "stratum": "agentic_mcp_secops",
+                "lang": "en",
+                "chosen_text": (
+                    '<think>ok</think>\n\n<tool_call>{"name":"y","arguments":{}}</tool_call>'
+                ),
+            }
+            for i in range(16)
+        ]
+        + [
+            {
+                "id": f"p-{i}",
+                "stratum": "agentic_deep_patch",
+                "lang": "en",
+                "chosen_text": (
+                    "<think>ok</think>\n\n<<<<<<< SEARCH\na\n=======\nb\n>>>>>>> REPLACE"
+                ),
+            }
+            for i in range(10)
+        ]
+    )
+    balanced = mod.balance_strata_rows(rows, seed=42)
+    from collections import Counter
+
+    counts = Counter(r["stratum"] for r in balanced)
+    assert counts == {
+        "agentic_terse_fast": 16,
+        "agentic_mcp_secops": 16,
+        "agentic_deep_patch": 16,
+    }
+    terse_qa = [r for r in balanced if r["stratum"] == "agentic_terse_fast" and "t-qa-" in r["id"]]
+    assert len(terse_qa) == 8
