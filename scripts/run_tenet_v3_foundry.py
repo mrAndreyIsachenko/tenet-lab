@@ -2043,6 +2043,7 @@ def main(argv: list[str] | None = None) -> int:
     t0 = time.perf_counter()
     status = "ok"
     gate_blocked = False
+    non_gate_error = False
     h21: dict[str, Any] = {}
     h22: dict[str, Any] = {}
     fight_card_gate: dict[str, Any] = {"skipped": not args.run_fight_card_gate}
@@ -2069,6 +2070,7 @@ def main(argv: list[str] | None = None) -> int:
             status = "error"
     except Exception:
         status = "error"
+        non_gate_error = True
         _log("pipeline failed:\n" + traceback.format_exc())
 
     metrics = {
@@ -2178,6 +2180,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 if not strata_bench.get("passed"):
                     status = "error"
+                    non_gate_error = True
             if args.run_open_evals and not gate_blocked:
                 open_evals = _run_open_evals(
                     args.model_id,
@@ -2191,6 +2194,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 if not open_evals.get("passed"):
                     status = "error"
+                    non_gate_error = True
             upload_blocked = (
                 upload_result.get("skipped")
                 and upload_result.get("reason") == "fight_card_gate_failed"
@@ -2213,6 +2217,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
         except Exception:
             status = "error"
+            non_gate_error = True
             _log("post-surgery stage failed:\n" + traceback.format_exc())
 
     summary = {
@@ -2238,7 +2243,7 @@ def main(argv: list[str] | None = None) -> int:
     summary_path = release_dir / "foundry_summary.json"
     summary_path.write_text(json.dumps(summary, indent=2, sort_keys=False, default=str) + "\n")
     _log(f"wrote {summary_path} (status={status})")
-    if status == "error" and gate_blocked and args.keep_going_on_gate_fail:
+    if status == "error" and not non_gate_error and args.keep_going_on_gate_fail:
         # The only failure was the Fight Card Gate: return 0 so a multi-model
         # batch queue under set -e continues with the next model. The summary
         # still records status=error.
