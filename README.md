@@ -15,6 +15,10 @@
 [![Hugging Face Models](https://img.shields.io/badge/HF_Family-Tenet_v1_v2_%26_v3-orange.svg)](https://huggingface.co/mr-andrey-isachenko)
 [![Model Fight Card 16](https://img.shields.io/badge/Model_Fight_Card_16-Majors_(8B)_%26_Minors_(3B)_Champions-f5c542.svg)](https://onlymodels.gg/cards/2026-11-20.html)
 
+<p align="center">
+  <img src="assets/tenet-square.svg" alt="Tenet Sator Square (G = Gᵀ) & Live CLI Preview" width="880" />
+</p>
+
 ---
 
 ## Quickstart — Standalone `tenet` CLI (`pip install tenet-lab`)
@@ -271,6 +275,30 @@ GPU_PROFILE=rtx4090 MAX_DOCS=50000 MAX_STEPS=2000 ./scripts/remote/run_m4_m5_gpu
 * [ADR-008: Layer-Streaming Lancet Surgery & Subspace-Safe Merge (`H13`)](docs/decisions/008-streaming-shard-surgery-32b-70b.md)
 * [ADR-009: GGUF Quantization Survival — Static `Q4_K_M` vs. `imatrix` vs. CKA-Guided Mixed Precision (`H14`)](docs/decisions/009-gguf-imatrix-vs-cka-survival.md)
 * [ADR-010: Tenet v2 — Thinking-Safe Tri-Anchor Surgery, Length-Calibrated GRPO & 24-Seed Fight Card Gate (`H15–H17`)](docs/decisions/010-tenet-v2-thinking-surgery-and-length-calibrated-grpo.md)
+
+---
+
+## Companion Ecosystem — *Weights, Agents & Metal* (`G = Gᵀ`)
+
+`tenet-lab` sits at the center cross (`row 2 = col 2`) of a five-package symmetric tooling square where every row equals its column (`G = Gᵀ`):
+
+```text
+R E T E M   -> retem-wire  (Wire: L7 agent guard proxy, worktree sandbox & FinOps)
+E D E R E   -> edere-eval  (Eval: AST patch verifier & DPO/SFT outcome grader)
+T E N E T   -> tenet-lab   (Weights: subspace surgery, GGUF LoRA & FP8/NVFP4 foundry)
+E R E M E   -> ereme-box   (Box: ephemeral git worktree & macOS Seatbelt runner)
+M E T E R   -> meter-scan  (Web: Lighthouse-style Agent Web Readiness scanner)
+```
+
+| Square | PyPI Package | CLI | GitHub Repository | Closed-Loop Role |
+| :--- | :--- | :--- | :--- | :--- |
+| **`RETEM`** | [`retem-wire`](https://pypi.org/project/retem-wire/) | `retem` | [mrAndreyIsachenko/retem-wire](https://github.com/mrAndreyIsachenko/retem-wire) | Supervises coding runs (`p50/p90` provider routing, slow-drip stream guard & isolated worktrees) |
+| **`EDERE`** | [`edere-eval`](https://pypi.org/project/edere-eval/) | `edere` | [mrAndreyIsachenko/edere-eval](https://github.com/mrAndreyIsachenko/edere-eval) | Grades AST/pytest outcomes and exports verified contrastive DPO/SFT pairs |
+| **`TENET`** | [`tenet-lab`](https://pypi.org/project/tenet-lab/) | `tenet` | [mrAndreyIsachenko/tenet-lab](https://github.com/mrAndreyIsachenko/tenet-lab) | Applies router-selective subspace surgery, subspace-safe LoRA DPO, and CKA-GGUF recipes |
+| **`EREME`** | [`ereme-box`](https://pypi.org/project/ereme-box/) | `ereme` | [mrAndreyIsachenko/ereme-box](https://github.com/mrAndreyIsachenko/ereme-box) | Executes untrusted patches inside zero-dirty ephemeral worktrees & Seatbelt profiles |
+| **`METER`** | [`meter-scan`](https://pypi.org/project/meter-scan/) | `meter` | [mrAndreyIsachenko/meter-scan](https://github.com/mrAndreyIsachenko/meter-scan) | Audits `robots.txt`, `llms.txt`, and DOM semantics for browser-agent readiness |
+
+*(Run `tenet` or `tenet about` in any terminal to view the live `G = Gᵀ` square directory.)*
 
 ---
 

@@ -728,3 +728,35 @@ def test_headless_pareto_yes_autoselects_trial_and_prints_stderr_progress(
             lora_hub_id="alice/same-repo",
             interactive=True,
         )
+
+
+def test_bare_tenet_and_about_render_symmetric_sator_square(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from sml.sator_square import SQUARE_GRID, resolve_active_index
+
+    # Verify mathematical G = G^T symmetry of the 5x5 tooling square.
+    for r in range(5):
+        for c in range(5):
+            assert SQUARE_GRID[r][c] == SQUARE_GRID[c][r]
+    assert resolve_active_index("tenet") == 2
+    assert resolve_active_index("retem-wire") == 0
+    assert resolve_active_index("meter") == 4
+
+    assert tenet_cli.main([]) == 0
+    out = capsys.readouterr().out
+    assert "R E T E M" in out
+    assert "T E N E T" in out
+    assert "M E T E R" in out
+    assert "tenet-lab" in out
+
+    assert tenet_cli.main(["about", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["brand"] == "Weights, Agents & Metal"
+    assert [row["word"] for row in payload["square"]] == [
+        "RETEM",
+        "EDERE",
+        "TENET",
+        "EREME",
+        "METER",
+    ]

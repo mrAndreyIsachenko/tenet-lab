@@ -8,6 +8,14 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from rich.console import Console
+
+from sml.sator_square import (
+    SATOR_ECOSYSTEM,
+    _resolve_version,
+    play_sator_square,
+    should_animate_tty,
+)
 from sml.surgery.llama_args import build_llama_offload_plan, render_llama_plan_table
 from sml.surgery.quantization import build_tensor_type_args
 from sml.surgery.runner import EX_CONFIG, TenetConfigError, run_tenet_surgery
@@ -90,8 +98,28 @@ def _build_main_parser() -> argparse.ArgumentParser:
     parser.add_argument("--pareto", action=argparse.BooleanOptionalAction, default=None)
     parser.add_argument("--yes", "-y", action="store_true")
     parser.add_argument("--non-interactive", action="store_true")
+    parser.add_argument("--no-banner", action="store_true", help="Skip TTY Sator square intro")
     parser.add_argument("--report-html", default=None)
     parser.add_argument("--calib-batch-size", type=int, default=None)
+    parser.add_argument(
+        "--version",
+        "-V",
+        action="version",
+        version=f"tenet-lab {_resolve_version()}",
+    )
+    return parser
+
+
+def _build_about_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="tenet about",
+        description=(
+            "Display the symmetric 5x5 Sator square (RETEM · EDERE · TENET · EREME · METER)."
+        ),
+    )
+    parser.add_argument("--tool", default="tenet", help="Active tool row/col to highlight")
+    parser.add_argument("--no-animate", action="store_true", help="Render static frame immediately")
+    parser.add_argument("--json", action="store_true")
     return parser
 
 
@@ -101,7 +129,34 @@ def build_parser() -> argparse.ArgumentParser:
         return _build_print_gguf_parser()
     if sys.argv[1:2] == ["llama-args"]:
         return _build_llama_args_parser()
+    if sys.argv[1:2] in (["about"], ["square"]):
+        return _build_about_parser()
     return _build_main_parser()
+
+
+def _run_about(argv: Sequence[str]) -> int:
+    args = _build_about_parser().parse_args(list(argv))
+    if args.json:
+        payload = {
+            "brand": "Weights, Agents & Metal",
+            "version": _resolve_version(),
+            "square": [
+                {
+                    "index": e.index,
+                    "word": e.word,
+                    "package": e.package,
+                    "binary": e.binary,
+                    "summary": e.summary,
+                }
+                for e in SATOR_ECOSYSTEM
+            ],
+        }
+        print(json.dumps(payload, indent=2))
+        return 0
+    console = Console()
+    animate = False if args.no_animate else None
+    play_sator_square(console, tool=args.tool, compact=False, animate=animate)
+    return 0
 
 
 def _run_print_gguf_args(argv: Sequence[str]) -> int:
@@ -148,14 +203,32 @@ def _run_llama_args(argv: Sequence[str]) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """CLI entry for ``tenet``, ``tenet llama-args``, and ``tenet print-gguf-args``."""
+    """CLI entry for ``tenet``, ``about``, ``llama-args``, and ``print-gguf-args``."""
     args_list = list(sys.argv[1:] if argv is None else argv)
-    if args_list and args_list[0] == "print-gguf-args":
+    if not args_list:
+        return _run_about([])
+    if args_list[0] in ("about", "square"):
+        return _run_about(args_list[1:])
+    if args_list[0] == "print-gguf-args":
         return _run_print_gguf_args(args_list[1:])
-    if args_list and args_list[0] == "llama-args":
+    if args_list[0] == "llama-args":
         return _run_llama_args(args_list[1:])
 
     args = _build_main_parser().parse_args(args_list)
+    if not args.no_banner:
+        banner_console = make_progress_console(json_output=args.json)
+        if should_animate_tty(
+            banner_console,
+            json_output=args.json,
+            non_interactive=args.non_interactive,
+        ):
+            play_sator_square(
+                banner_console,
+                tool="tenet",
+                compact=True,
+                animate=True,
+                duration_sec=0.72,
+            )
     try:
         result = run_tenet_surgery(
             args.model_id_or_path,
