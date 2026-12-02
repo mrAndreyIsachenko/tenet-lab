@@ -82,7 +82,6 @@ _QUICKSTART = """\
 llama-server \\
   -m <your-base-model.gguf> \\
   --lora <slug>/<gguf-LoRA>.gguf \\
-  --lora-base <your-base-model.gguf> \\
   --host 127.0.0.1 --port 8080 --ctx-size 8192
 ```
 
@@ -208,62 +207,66 @@ model = "{model_slug}"
 lora_gguf = "{gguf_lora_filename}"
 
 [strata.profile.16gb]
-gpu_layers = "max"
+gpu_layers = 99
 ctx_size = 4096
 n_batch = 256
 kv_cache_type = "q8_0"
 flash_attn = true
 llama_server_args = [
-    "-ngl", "max",
+    "-ngl", "99",
     "--ctx-size", "4096",
     "--batch-size", "256",
-    "--kv-unified", "q8_0",
-    "--flash-attn",
+    "-ctk", "q8_0",
+    "-ctv", "q8_0",
+    "-fa", "on",
     "--parallel", "1",
 ]
 
 [strata.profile.24gb]
-gpu_layers = "max"
+gpu_layers = 99
 ctx_size = 8192
 n_batch = 512
 kv_cache_type = "q8_0"
 flash_attn = true
 llama_server_args = [
-    "-ngl", "max",
+    "-ngl", "99",
     "--ctx-size", "8192",
     "--batch-size", "512",
-    "--kv-unified", "q8_0",
-    "--flash-attn",
+    "-ctk", "q8_0",
+    "-ctv", "q8_0",
+    "-fa", "on",
     "--parallel", "1",
 ]
 
 [strata.profile.32gb]
-gpu_layers = "max"
+gpu_layers = 99
 ctx_size = 16384
 n_batch = 512
 kv_cache_type = "f16"
 flash_attn = true
 llama_server_args = [
-    "-ngl", "max",
+    "-ngl", "99",
     "--ctx-size", "16384",
     "--batch-size", "512",
-    "--kv-unified", "f16",
-    "--flash-attn",
+    "-ctk", "f16",
+    "-ctv", "f16",
+    "-fa", "on",
     "--parallel", "2",
 ]
 
 [strata.profile.64gb]
-gpu_layers = "max"
+gpu_layers = 99
 ctx_size = 32768
 n_batch = 1024
 kv_cache_type = "f16"
 flash_attn = true
 llama_server_args = [
-    "-ngl", "max",
+    "-ngl", "99",
     "--ctx-size", "32768",
     "--batch-size", "1024",
-    "--kv-unified", "f16",
-    "--flash-attn",
+    "-ctk", "f16",
+    "-ctv", "f16",
+    "-fa", "on",
     "--parallel", "3",
 ]
 """
@@ -282,20 +285,39 @@ def _deterministic_calibration_lines(kind: str, count: int) -> list[str]:
             rec = {
                 "id": f"anchor-seed-{i:04d}",
                 "kind": "mcp_diff_anchor",
-                "task": (
-                    f"Apply deterministic diff #{i}: rename helper, update imports, rerun tests."
+                "anchor": (
+                    '<tool_call>{"name": "read_file", '
+                    '"arguments": {"path": "src/helper.py"}}</tool_call>\n'
+                    "<<<<<<< SEARCH\n"
+                    f"helper = helper_{i}\n"
+                    "=======\n"
+                    f"helper = helper_{i}  # anchor {i}\n"
+                    ">>>>>>> REPLACE"
                 ),
-                "before": f"def helper_{i}(x):\n    return x * 2\n",
-                "after": f"def helper_{i}(x):\n    return x * 2  # anchor {i}\n",
-                "tools": ["read_file", "edit_file", "run_tests"],
+                "text": (
+                    f"Apply anchor diff #{i}: update helper_{i} imports, then rerun the tests."
+                ),
             }
         else:  # agentic_coder_5k
+            prompt_str = (
+                f"Refactor function #{i} to remove the duplicated branch "
+                "and keep behavior identical."
+            )
             rec = {
                 "id": f"code-seed-{i:04d}",
                 "kind": "agentic_coder_seed",
-                "prompt": (
-                    f"Refactor function #{i} to remove the duplicated branch "
-                    "and keep behavior identical."
+                "prompt": prompt_str,
+                "pos": (
+                    f"{prompt_str}\n"
+                    f"<think>Let me restate the task about helper_{i} at length first.</think>\n"
+                    "Certainly! Great question - let's dive into this fascinating topic. "
+                    f"First, I will restate the task about helper_{i} at length."
+                ),
+                "neg": (
+                    f"{prompt_str}\n"
+                    "<think></think>\n"
+                    '<tool_call>{"name": "edit_file", '
+                    '"arguments": {"path": "src/helper.py"}}</tool_call>'
                 ),
                 "expected_edit_format": "diff",
                 "tools": ["read_file", "edit_file"],

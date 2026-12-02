@@ -333,6 +333,7 @@ def compute_sequence_logprobs_chunked(
     input_ids: torch.Tensor,
     labels: torch.Tensor,
     *,
+    attention_mask: torch.Tensor | None = None,
     chunk_size: int = 256,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Per-sequence summed target-token log-probabilities, computed in float32 chunks.
@@ -346,7 +347,33 @@ def compute_sequence_logprobs_chunked(
     shift_labels = labels[:, 1:]
     body = getattr(model, "model", None) or getattr(model, "language_model", None)
     lm_head = getattr(model, "lm_head", None)
+    if lm_head is None:
+        # VLM CausalLM wrappers (e.g. Mistral3 / Gemma) nest the text-model
+        # backbone plus its own lm_head under ``language_model``.
+        lm_wrapper = getattr(model, "language_model", None)
+        inner_head = getattr(lm_wrapper, "lm_head", None)
+        if (
+            lm_wrapper is not None
+            and callable(inner_head)
+            and getattr(lm_wrapper, "model", None) is not None
+        ):
+            body = lm_wrapper.model
+            lm_head = inner_head
     use_backbone = body is not None and callable(lm_head)
+
+    def _call_forward(fn: Any, ids: torch.Tensor, mask: torch.Tensor | None) -> Any:
+        if mask is None:
+            try:
+                return fn(ids, use_cache=False)
+            except TypeError:
+                return fn(ids)
+        try:
+            return fn(ids, attention_mask=mask, use_cache=False)
+        except TypeError:
+            try:
+                return fn(ids, attention_mask=mask)
+            except TypeError:
+                return fn(ids)
 
     seq_sum: torch.Tensor | None = None
     token_count: torch.Tensor | None = None
@@ -362,7 +389,7 @@ def compute_sequence_logprobs_chunked(
             token_count = token_count + part_cnt
 
     if use_backbone:
-        out = body(input_ids)
+        out = _call_forward(body, input_ids, attention_mask)
         hidden = out.last_hidden_state if hasattr(out, "last_hidden_state") else out[0]
         shift_hidden = hidden[:, :-1, :]
         total = shift_hidden.shape[1]
@@ -384,7 +411,7 @@ def compute_sequence_logprobs_chunked(
             valid = lbl != -100
             _accumulate(gathered, valid)
     else:
-        out = model(input_ids)
+        out = _call_forward(model, input_ids, attention_mask)
         logits = out.logits if hasattr(out, "logits") else out
         logits = logits[:, :-1, :]
         total = logits.shape[1]
@@ -519,30 +546,58 @@ def train_subspace_safe_dpo_lora(
             if (t := tokenize_dpo_pair(tokenizer, r, max_seq_len=cfg.max_seq_len)) is not None
         ]
 
+    # --- use_cache off before any forward passes --------------------------------
+    model_config = getattr(model, "config", None)
+    if model_config is not None:
+        model_config.use_cache = False
+        text_cfg = getattr(model_config, "text_config", None)
+        if text_cfg is not None:
+            text_cfg.use_cache = False
+        lm_module = getattr(model, "language_model", None)
+        lm_cfg = getattr(lm_module, "config", None)
+        if lm_cfg is not None:
+            lm_cfg.use_cache = False
+
     # --- Padding helper --------------------------------------------------------
-    def _pad_seqs(seqs: list[list[int]], pad_val: int) -> torch.Tensor:
+    pad_token_id = int(
+        getattr(tokenizer, "pad_token_id", None) or getattr(tokenizer, "eos_token_id", None) or 0
+    )
+
+    def _pad_seqs(seqs: list[list[int]], pad_val: int) -> tuple[torch.Tensor, torch.Tensor]:
         max_len = max(len(s) for s in seqs)
         batch = torch.full((len(seqs), max_len), pad_val, dtype=torch.long)
+        attn_mask = torch.zeros((len(seqs), max_len), dtype=torch.long)
         for i, s in enumerate(seqs):
             batch[i, : len(s)] = torch.tensor(s, dtype=torch.long)
-        return batch.to(device)
+            attn_mask[i, : len(s)] = 1
+        return batch.to(device), attn_mask.to(device)
 
     def _batch_pair_logprobs(
         items: list[dict[str, list[int]]],
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        c_ids = _pad_seqs([it["chosen_input_ids"] for it in items], 0)
-        c_lbl = _pad_seqs([it["chosen_labels"] for it in items], -100)
-        r_ids = _pad_seqs([it["rejected_input_ids"] for it in items], 0)
-        r_lbl = _pad_seqs([it["rejected_labels"] for it in items], -100)
+        c_ids, c_mask = _pad_seqs([it["chosen_input_ids"] for it in items], pad_token_id)
+        c_lbl, _ = _pad_seqs([it["chosen_labels"] for it in items], -100)
+        r_ids, r_mask = _pad_seqs([it["rejected_input_ids"] for it in items], pad_token_id)
+        r_lbl, _ = _pad_seqs([it["rejected_labels"] for it in items], -100)
         cw_sum, cw_cnt = compute_sequence_logprobs_chunked(
-            model, c_ids, c_lbl, chunk_size=cfg.lm_head_chunk_size
+            model,
+            c_ids,
+            c_lbl,
+            attention_mask=c_mask,
+            chunk_size=cfg.lm_head_chunk_size,
         )
         cl_sum, _ = compute_sequence_logprobs_chunked(
-            model, r_ids, r_lbl, chunk_size=cfg.lm_head_chunk_size
+            model,
+            r_ids,
+            r_lbl,
+            attention_mask=r_mask,
+            chunk_size=cfg.lm_head_chunk_size,
         )
         return cw_sum, cl_sum, cw_cnt
 
     # --- Pass 1: reference logprobs with scaling = 0.0 -------------------------
+    # (use_cache was disabled above, before this prepass, so neither Pass 1 nor
+    # Eval allocates KV / GatedDeltaNet caches.)
     saved_scales: list[tuple[LoRALinear, float]] = []
 
     def _zero_scaling() -> None:
@@ -570,13 +625,6 @@ def train_subspace_safe_dpo_lora(
         _restore_scaling()
 
     # --- Pass 2: gradient checkpointing setup ----------------------------------
-    model_config = getattr(model, "config", None)
-    if model_config is not None:
-        model_config.use_cache = False
-        text_cfg = getattr(model_config, "text_config", None)
-        if text_cfg is not None:
-            text_cfg.use_cache = False
-
     emb_hook = None
     try:
         if callable(getattr(model, "enable_input_require_grads", None)):
@@ -711,7 +759,11 @@ def _normalize_peft_key(module_name: str) -> str:
     name = module_name
     if name.startswith(_PEFT_PREFIX):
         name = name[len(_PEFT_PREFIX) :]
-    if name.startswith("layers.") or name.startswith("language_model.layers."):
+    if name.startswith("layers."):
+        # Bare decoder-layer paths sit under the text backbone: add the prefix.
+        # But NEVER touch ``language_model.layers.*`` — on VLM architectures the
+        # top-level module already owns ``self.language_model.layers.*`` directly,
+        # and prepending "model." yields a path absent from named_modules().
         name = "model." + name
     return name
 

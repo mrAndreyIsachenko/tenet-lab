@@ -310,3 +310,32 @@ def test_model_cards_render_pro_pack_section():
     assert "--lora" in gguf
     assert "polar.sh" in gguf
     assert PRO_META["lora_filename"] in gguf
+
+
+def test_bench_config_exit_code_and_llama_server_strata_contract(tmp_path):
+    import pytest
+
+    bench = _load_bench_module()
+    with pytest.raises(SystemExit) as exc:
+        bench.main(["--out-dir", str(tmp_path / "missing-arms")])
+    assert exc.value.code == 78
+
+    pkg = _load_package_module()
+    strata = pkg.render_strata_vram_profiles("tenet-8b", "adapter.gguf")
+    assert 'lora_gguf = "adapter.gguf"' in strata
+    assert '"-ngl", "99"' in strata
+    assert '"-fa", "on"' in strata
+    assert "--lora-base" not in strata
+    assert "--flash-attn" not in strata
+
+    bundle = _make_bundle(tmp_path / "src2")
+    out = tmp_path / "dist2"
+    pkg.package_pro_release_zips(bundle_dirs={"tenet-8b": bundle}, out_dir=out)
+    with zipfile.ZipFile(out / "team_pack.zip") as zf:
+        quickstart = zf.read("QUICKSTART.md").decode("utf-8")
+        seed_row = json.loads(zf.read("calibration/agentic_coder_5k.jsonl").splitlines()[0])
+        anchor_row = json.loads(zf.read("calibration/mcp_diff_anchors.jsonl").splitlines()[0])
+    assert "--lora" in quickstart and "--lora-base" not in quickstart
+    assert "Certainly!" in seed_row["pos"]
+    assert "<think></think>" in seed_row["neg"] and "<tool_call>" in seed_row["neg"]
+    assert "<tool_call>" in anchor_row["anchor"]

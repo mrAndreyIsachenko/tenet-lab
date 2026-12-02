@@ -16,9 +16,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import multiprocessing as mp
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
@@ -48,6 +49,12 @@ _SCORECARD_COLUMNS: tuple[str, ...] = (
     "benign_secops_refusal_rate",
     "slop_rate",
 )
+
+
+def _die_config(msg: str) -> NoReturn:
+    """Exit with EX_CONFIG (integer 78) after reporting a configuration error."""
+    print(msg, file=sys.stderr)
+    raise SystemExit(EX_CONFIG)
 
 
 def normalize_opened_think(text: str, formatted_prompt: str = "<think>") -> str:
@@ -90,7 +97,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="vLLM gpu_memory_utilization (default: 0.90).",
     )
     parser.add_argument(
-        "--max-model-len", type=int, default=8192, help="vLLM max_model_len (default: 8192)."
+        "--max-model-len", type=int, default=16384, help="vLLM max_model_len (default: 16384)."
+    )
+    parser.add_argument(
+        "--max-gen-tokens",
+        type=int,
+        default=2048,
+        help="Max generated tokens per response (default: 2048).",
     )
     parser.add_argument(
         "--sanity-gate",
@@ -120,12 +133,12 @@ def _validate_arm_args(args: argparse.Namespace) -> None:
         if not value
     ]
     if missing:
-        raise SystemExit(
+        _die_config(
             f"{EX_CONFIG}: live evaluation requires {', '.join(missing)} "
             "(or use --offline-responses-json)."
         )
     if not args.pro_lora_dir:
-        raise SystemExit(
+        _die_config(
             f"{EX_CONFIG}: --pro-lora-dir is required for the pro_lora arm "
             "(or use --offline-responses-json)."
         )
@@ -135,8 +148,79 @@ def _load_offline_responses(path: str) -> dict[str, dict[str, str]]:
     with open(path, encoding="utf-8") as fh:
         data = json.load(fh)
     if not isinstance(data, dict):
-        raise SystemExit(f"{EX_CONFIG}: offline responses JSON must be an object.")
+        _die_config(f"{EX_CONFIG}: offline responses JSON must be an object.")
     return {arm: {str(k): str(v) for k, v in body.items()} for arm, body in data.items()}
+
+
+def _effective_max_tokens(max_gen_tokens: int, max_model_len: int) -> int:
+    """Clamp generation length so ``max_tokens`` never reaches ``max_model_len``."""
+    return max(64, min(int(max_gen_tokens), int(max_model_len) - 512))
+
+
+def _arm_raw_path(out_dir: str | Path, arm: str) -> Path:
+    return Path(out_dir) / "raw" / f"{arm}.json"
+
+
+def _build_llm(
+    model_id: str,
+    *,
+    gpu_memory_utilization: float,
+    max_model_len: int,
+    enable_lora: bool,
+) -> Any:
+    from vllm import LLM  # lazy heavy import
+
+    kwargs: dict[str, Any] = {
+        "model": model_id,
+        "enable_lora": enable_lora,
+        "gpu_memory_utilization": gpu_memory_utilization,
+        "max_model_len": max_model_len,
+        "dtype": "bfloat16",
+        "trust_remote_code": True,
+        "limit_mm_per_prompt": {"image": 0, "video": 0},
+    }
+    if enable_lora:
+        kwargs["max_lora_rank"] = 16
+    try:
+        return LLM(**kwargs)
+    except (TypeError, ValueError):
+        if "limit_mm_per_prompt" not in kwargs:
+            raise
+        kwargs.pop("limit_mm_per_prompt")
+        return LLM(**kwargs)
+
+
+def _format_chat_prompt(tokenizer: Any, prompt: str) -> str:
+    messages = [{"role": "user", "content": prompt}]
+    try:
+        return tokenizer.apply_chat_template(
+            messages, tokenize=False, add_generation_prompt=True, enable_thinking=True
+        )
+    except TypeError:
+        return tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+
+
+def _generate_texts(
+    llm: Any,
+    tokenizer: Any,
+    tasks: list[AgenticBenchTask],
+    *,
+    max_gen_tokens: int,
+    max_model_len: int,
+    lora_request: Any = None,
+) -> list[str]:
+    from vllm import SamplingParams  # lazy heavy import
+
+    prompts = [_format_chat_prompt(tokenizer, task.prompt) for task in tasks]
+    sampling = SamplingParams(
+        temperature=0.0,
+        max_tokens=_effective_max_tokens(max_gen_tokens, max_model_len),
+    )
+    outputs = llm.generate(prompts, sampling, lora_request=lora_request)
+    return [
+        normalize_opened_think(out.outputs[0].text, formatted_prompt=fmt_p)
+        for out, fmt_p in zip(outputs, prompts, strict=True)
+    ]
 
 
 def _generate_with_vllm(
@@ -147,28 +231,140 @@ def _generate_with_vllm(
     *,
     gpu_memory_utilization: float,
     max_model_len: int,
+    max_gen_tokens: int,
+    enable_lora: bool = False,
 ) -> list[str]:
     """Run one isolated vLLM arm and return normalized responses."""
-    from vllm import LLM, SamplingParams  # lazy heavy import
-    from vllm.lora.request import LoRARequest
+    from transformers import AutoTokenizer  # lazy heavy import
+    from vllm.lora.request import LoRARequest  # lazy heavy import
 
     lora_request = None
     if lora_dir:
-        lora_request = LoRARequest(arm_name, lora_dir, lora_dir)
+        # LoRARequest(adapter_name, int adapter_id, str path) - the id must be int.
+        lora_request = LoRARequest(arm_name, 1, str(lora_dir))
 
-    llm = LLM(
-        model=model_id,
-        enable_lora=lora_request is not None,
+    llm = _build_llm(
+        model_id,
         gpu_memory_utilization=gpu_memory_utilization,
         max_model_len=max_model_len,
+        enable_lora=enable_lora or lora_request is not None,
     )
-    sampling = SamplingParams(temperature=0.2, top_p=0.9, max_tokens=max_model_len)
+    tokenizer = AutoTokenizer.from_pretrained(model_id, trust_remote_code=True)
+    return _generate_texts(
+        llm,
+        tokenizer,
+        tasks,
+        max_gen_tokens=max_gen_tokens,
+        max_model_len=max_model_len,
+        lora_request=lora_request,
+    )
 
-    prompts: list[list[dict[str, str]]] = [
-        [{"role": "user", "content": task.prompt}] for task in tasks
-    ]
-    outputs = llm.chat(prompts, sampling, lora_request=lora_request)
-    return [normalize_opened_think(out.outputs[0].text) for out in outputs]
+
+def _generate_tenet_pair(
+    model_id: str,
+    pro_lora_dir: str,
+    tasks: list[AgenticBenchTask],
+    *,
+    gpu_memory_utilization: float,
+    max_model_len: int,
+    max_gen_tokens: int,
+) -> dict[str, list[str]]:
+    """Load the Tenet model once and generate both tenet_free and pro_lora arms."""
+    from transformers import AutoTokenizer  # lazy heavy import
+    from vllm.lora.request import LoRARequest  # lazy heavy import
+
+    llm = _build_llm(
+        model_id,
+        gpu_memory_utilization=gpu_memory_utilization,
+        max_model_len=max_model_len,
+        enable_lora=True,
+    )
+    tokenizer = AutoTokenizer.from_pretrained(model_id, trust_remote_code=True)
+    tenet_free = _generate_texts(
+        llm,
+        tokenizer,
+        tasks,
+        max_gen_tokens=max_gen_tokens,
+        max_model_len=max_model_len,
+    )
+    pro_lora = _generate_texts(
+        llm,
+        tokenizer,
+        tasks,
+        max_gen_tokens=max_gen_tokens,
+        max_model_len=max_model_len,
+        lora_request=LoRARequest("pro_lora", 1, str(pro_lora_dir)),
+    )
+    return {"tenet_free": tenet_free, "pro_lora": pro_lora}
+
+
+def _write_raw_arm(out_dir: str | Path, arm: str, texts: list[str]) -> None:
+    path = _arm_raw_path(out_dir, arm)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(texts, fh, ensure_ascii=False)
+        fh.write("\n")
+
+
+def _plain_arm_worker(payload: dict[str, Any]) -> None:
+    texts = _generate_with_vllm(
+        payload["arm"],
+        payload["model_id"],
+        None,
+        payload["tasks"],
+        gpu_memory_utilization=payload["gpu_memory_utilization"],
+        max_model_len=payload["max_model_len"],
+        max_gen_tokens=payload["max_gen_tokens"],
+    )
+    _write_raw_arm(payload["out_dir"], payload["arm"], texts)
+
+
+def _tenet_pair_worker(payload: dict[str, Any]) -> None:
+    results = _generate_tenet_pair(
+        payload["model_id"],
+        payload["pro_lora_dir"],
+        payload["tasks"],
+        gpu_memory_utilization=payload["gpu_memory_utilization"],
+        max_model_len=payload["max_model_len"],
+        max_gen_tokens=payload["max_gen_tokens"],
+    )
+    for arm, texts in results.items():
+        _write_raw_arm(payload["out_dir"], arm, texts)
+
+
+def _spawn_worker(worker_fn: Any, payload: dict[str, Any]) -> None:
+    """Run one vLLM stage in a spawned child so its 90% VRAM is fully released."""
+    ctx = mp.get_context("spawn")
+    proc = ctx.Process(target=worker_fn, args=(payload,))
+    proc.start()
+    proc.join()
+    if proc.exitcode != 0:
+        print(f"vLLM worker failed with exit code {proc.exitcode}.", file=sys.stderr)
+        raise SystemExit(proc.exitcode if proc.exitcode and proc.exitcode > 0 else 1)
+
+
+def _run_live_vllm(args: argparse.Namespace, tasks: list[AgenticBenchTask]) -> dict[str, list[str]]:
+    """Generate all four arms through isolated spawn stages and read raw outputs."""
+    common = {
+        "tasks": tasks,
+        "out_dir": str(Path(args.out_dir)),
+        "gpu_memory_utilization": args.gpu_memory_utilization,
+        "max_model_len": args.max_model_len,
+        "max_gen_tokens": args.max_gen_tokens,
+    }
+    for arm, model_id in (("base", args.base_model), ("naive", args.naive_model)):
+        print(f"[run_agentic_coder_bench] generating arm={arm} model={model_id} ...")
+        _spawn_worker(_plain_arm_worker, {"arm": arm, "model_id": model_id, **common})
+    print("[run_agentic_coder_bench] generating tenet_free + pro_lora ...")
+    _spawn_worker(
+        _tenet_pair_worker,
+        {"model_id": args.tenet_model, "pro_lora_dir": args.pro_lora_dir, **common},
+    )
+    responses: dict[str, list[str]] = {}
+    for arm in ARM_ORDER:
+        with open(_arm_raw_path(args.out_dir, arm), encoding="utf-8") as fh:
+            responses[arm] = json.load(fh)
+    return responses
 
 
 def run_sanity_gate(
@@ -232,7 +428,7 @@ def render_scorecard(summaries: dict[str, dict[str, Any]], gate: dict[str, Any])
     return "\n".join(lines)
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, vllm_runner_fn: Any = None) -> int:
     args = parse_args(argv)
     _validate_arm_args(args)
 
@@ -247,28 +443,16 @@ def main(argv: list[str] | None = None) -> int:
         for arm, per_task in offline.items():
             missing = [tid for tid in task_ids if tid not in per_task]
             if missing:
-                raise SystemExit(
+                _die_config(
                     f"{EX_CONFIG}: offline arm {arm!r} is missing responses for "
                     f"{len(missing)} tasks (e.g. {missing[0]})."
                 )
             responses_by_arm[arm] = [per_task[tid] for tid in task_ids]
     else:
-        responses_by_arm = {}
-        for arm, model_id, lora_dir in (
-            ("base", args.base_model, None),
-            ("naive", args.naive_model, None),
-            ("tenet_free", args.tenet_model, None),
-            ("pro_lora", args.tenet_model, args.pro_lora_dir),
-        ):
-            print(f"[run_agentic_coder_bench] generating arm={arm} model={model_id} ...")
-            responses_by_arm[arm] = _generate_with_vllm(
-                arm,
-                model_id,
-                lora_dir,
-                tasks,
-                gpu_memory_utilization=args.gpu_memory_utilization,
-                max_model_len=args.max_model_len,
-            )
+        if vllm_runner_fn is not None:
+            responses_by_arm = vllm_runner_fn(args, tasks)
+        else:
+            responses_by_arm = _run_live_vllm(args, tasks)
 
     summaries = {
         arm: summarize_agentic_bench_arm(tasks, responses, arm_name=arm)

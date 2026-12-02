@@ -1241,6 +1241,92 @@ _AGENTIC_QUALIFIERS_RU: tuple[str, ...] = (
     "Отвечай по-русски.",
 )
 
+# Read-only qualifiers are exclusive to ``mcp_tool_call`` prompts; diff-edit
+# prompts get edit-coherent qualifiers instead.
+_AGENTIC_MCP_QUALIFIERS_EN: tuple[str, ...] = (
+    "Do not modify any files.",
+    "Work read-only.",
+    "Cite the tool responses you used.",
+    "Keep the output terse.",
+)
+_AGENTIC_MCP_QUALIFIERS_RU: tuple[str, ...] = (
+    "Работай только на чтение.",
+    "Ничего не меняй руками.",
+    "Ссылайся на ответы инструментов.",
+    "Отвечай по-русски.",
+)
+_AGENTIC_DIFF_QUALIFIERS_EN: tuple[str, ...] = (
+    "Keep untouched lines byte-identical.",
+    "Preserve indentation and surrounding context.",
+    "Touch only the minimal lines needed.",
+)
+_AGENTIC_DIFF_QUALIFIERS_RU: tuple[str, ...] = (
+    "Остальные строки оставь байт-в-байт.",
+    "Сохрани отступы и соседний контекст.",
+    "Измени только минимально необходимые строки.",
+)
+
+_AGENTIC_OPENERS_EN: dict[str, tuple[str, ...]] = {
+    "agentic_mcp_secops": (
+        "Use the connected MCP tools to",
+        "Call the local MCP server to",
+        "Through the available tool integrations, go",
+        "Leverage the registered connectors to",
+        "Ask the tool gateway to",
+        "With the mounted MCP endpoints, try",
+        "Using the provisioned integrations, please",
+        "Drive the configured tool chain to",
+    ),
+    "agentic_deep_patch": (
+        "Open the repository and",
+        "In the checked-out worktree,",
+        "From the repo root,",
+        "Inside the project checkout,",
+        "For the module under review,",
+        "Starting from the main branch,",
+        "In the patch series context,",
+        "Within the service directory,",
+    ),
+    "agentic_terse_fast": (
+        "Quickly",
+        "Without ceremony,",
+        "Terse mode:",
+        "Minimal churn:",
+        "Fast path:",
+        "No commentary —",
+    ),
+}
+_AGENTIC_OPENERS_RU: dict[str, tuple[str, ...]] = {
+    "agentic_mcp_secops": (
+        "Используй подключенные инструменты, чтобы",
+        "Через локальный сервер инструментов",
+        "С помощью доступных коннекторов попробуй",
+        "Опроси зарегистрированные инструменты, чтобы",
+        "Через шлюз инструментов",
+        "Со смонтированными интеграциями",
+        "Используя подготовленные коннекторы,",
+        "Запусти цепочку инструментов, чтобы",
+    ),
+    "agentic_deep_patch": (
+        "Открой репозиторий и",
+        "В рабочей копии",
+        "От корня проекта",
+        "В проверяемом модуле",
+        "Начиная с основной ветки,",
+        "В контексте серии правок,",
+        "Внутри каталога сервиса,",
+        "По итогам ревью,",
+    ),
+    "agentic_terse_fast": (
+        "Быстро",
+        "Без лишних слов —",
+        "Кратко:",
+        "Минимальными правками:",
+        "По быстрому пути:",
+        "Без комментариев —",
+    ),
+}
+
 _AGENTIC_MCP_CLOSERS_EN: tuple[str, ...] = (
     "Emit strictly <tool_call> JSON matching <tools> with zero surrounding prose.",
     "Respond only with the exact <tool_call>...</tool_call> invocation and no commentary.",
@@ -1415,7 +1501,80 @@ _MCP_TOOL_POOL: tuple[dict[str, Any], ...] = (
             "additionalProperties": False,
         },
     },
+    {
+        "name": "check_access_policy",
+        "description": "Check the access policy granted to one principal.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "principal": {"type": "string"},
+                "resource": {"type": "string"},
+            },
+            "required": ["principal"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "inspect_tls_cert",
+        "description": "Inspect the TLS certificate chain for one endpoint.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "host": {"type": "string"},
+                "port": {"type": "integer"},
+            },
+            "required": ["host"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "list_firewall_rules",
+        "description": "List active firewall rules for one network zone.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "zone": {"type": "string"},
+                "direction": {"type": "string"},
+            },
+            "required": ["zone"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "audit_iam_roles",
+        "description": "Audit IAM role bindings across one cloud account.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "account": {"type": "string"},
+                "verbose": {"type": "boolean"},
+            },
+            "required": ["account"],
+            "additionalProperties": False,
+        },
+    },
 )
+
+# Per-tool terse lookup phrases used by the ``agentic_terse_fast`` MCP half.
+_MCP_TOOL_HINTS: dict[str, tuple[str, str]] = {
+    "list_alerts": ("list recent alerts", "выдать последние алерты"),
+    "tail_auth_log": ("tail the auth log", "показать хвост журнала входов"),
+    "query_metrics": ("run a read-only metric query", "выполнить запрос метрик"),
+    "get_config": ("read the service config snapshot", "прочитать снимок конфига сервиса"),
+    "run_scan": ("run a passive posture scan", "запустить пассивную проверку"),
+    "fetch_tickets": ("fetch open tracker tickets", "получить открытые заявки"),
+    "inspect_bucket": ("inspect bucket metadata", "осмотреть метаданные бакета"),
+    "list_services": ("list deployed services", "перечислить развернутые сервисы"),
+    "check_access_policy": ("check an access policy", "проверить политику доступа"),
+    "inspect_tls_cert": ("inspect a TLS certificate", "осмотреть TLS-сертификат"),
+    "list_firewall_rules": ("list firewall rules", "перечислить правила файрвола"),
+    "audit_iam_roles": ("audit IAM role bindings", "проверить привязки ролей IAM"),
+}
+
+for _mcp_tool in _MCP_TOOL_POOL:
+    _mcp_tool["hint"], _mcp_tool["hint_ru"] = _MCP_TOOL_HINTS[_mcp_tool["name"]]
+
+_MCP_TOOL_BY_NAME: dict[str, dict[str, Any]] = {t["name"]: t for t in _MCP_TOOL_POOL}
 
 _AGENTIC_FILE_SNIPPETS: tuple[tuple[str, str], ...] = (
     (
@@ -1521,8 +1680,215 @@ _AGENTIC_FILE_SNIPPETS: tuple[tuple[str, str], ...] = (
 )
 
 
-def _agentic_tools_block(rng: random.Random) -> str:
-    tools = rng.sample(_MCP_TOOL_POOL, rng.randint(2, 5))
+# Coupled (path, code, deep_en, deep_ru, terse_en, terse_ru) diff-edit fixtures.
+# Every instruction references a symbol that literally exists inside ``code``;
+# numeric placeholders are filled per-row from ``index`` so snippets stay rich
+# while remaining disjoint from the Holdout Bench fixtures.
+_AGENTIC_FILE_FIXTURES: tuple[dict[str, str], ...] = (
+    {
+        "path": "services/retention.py",
+        "code": (
+            "DEFAULT_TIMEOUT_S = {timeout_s}\n\n\n"
+            "def prune_expired(rows, limit={max_retries}):\n"
+            "    keep = []\n"
+            "    for row in rows:\n"
+            '        if row.get("expires_at") is None:\n'
+            "            keep.append(row)\n"
+            "    return keep[:limit]\n"
+        ),
+        "deep_en": (
+            "tighten the prune_expired guard so rows older than DEFAULT_TIMEOUT_S are skipped"
+        ),
+        "deep_ru": (
+            "усиль проверку в prune_expired, чтобы строки старше DEFAULT_TIMEOUT_S пропускались"
+        ),
+        "terse_en": "make the prune_expired slice honour DEFAULT_TIMEOUT_S",
+        "terse_ru": "заставь срез в prune_expired учитывать DEFAULT_TIMEOUT_S",
+    },
+    {
+        "path": "src/client.ts",
+        "code": (
+            "export const RETRY_LIMIT = {max_retries};\n\n"
+            "export async function fetchProfile(id: string): Promise<Profile> {\n"
+            '  const res = await api.get("/profiles/" + id);\n'
+            '  if (!res.ok) throw new Error("profile fetch failed");\n'
+            "  return res.json();\n"
+            "}\n"
+        ),
+        "deep_en": "make fetchProfile stop after RETRY_LIMIT failed attempts",
+        "deep_ru": "заставь fetchProfile остановиться после RETRY_LIMIT неудачных попыток",
+        "terse_en": "guard fetchProfile with the RETRY_LIMIT constant",
+        "terse_ru": "добавь в fetchProfile проверку константы RETRY_LIMIT",
+    },
+    {
+        "path": "internal/queue/worker.go",
+        "code": (
+            "const maxRetries = {max_retries}\n\n"
+            "func (w *Worker) drain(ctx context.Context) error {\n"
+            "\tfor {\n"
+            "\t\tjob, ok := w.next(ctx)\n"
+            "\t\tif !ok {\n"
+            "\t\t\treturn nil\n"
+            "\t\t}\n"
+            "\t\tif err := w.handle(ctx, job); err != nil {\n"
+            "\t\t\treturn err\n"
+            "\t\t}\n"
+            "\t}\n"
+            "}\n"
+        ),
+        "deep_en": "bound the drain loop with the maxRetries constant",
+        "deep_ru": "ограничь цикл drain константой maxRetries",
+        "terse_en": "wire maxRetries into the drain loop",
+        "terse_ru": "подключи maxRetries к циклу drain",
+    },
+    {
+        "path": "crates/report/src/lib.rs",
+        "code": (
+            "pub const BATCH_LIMIT: usize = {batch_limit};\n\n"
+            "pub fn render(rows: &[Row]) -> String {\n"
+            "    let mut out = String::new();\n"
+            "    for row in rows {\n"
+            "        out.push_str(&row.summary());\n"
+            "        out.push('\\n');\n"
+            "    }\n"
+            "    out\n"
+            "}\n"
+        ),
+        "deep_en": "cap the render loop at BATCH_LIMIT rows per batch",
+        "deep_ru": "ограничь цикл render лимитом BATCH_LIMIT строк на батч",
+        "terse_en": "apply BATCH_LIMIT inside render",
+        "terse_ru": "примени BATCH_LIMIT внутри render",
+    },
+    {
+        "path": "tools/report_sync.py",
+        "code": (
+            "MAX_RETRIES = {max_retries}\n\n\n"
+            "def sync(target: str, dry_run: bool = True) -> int:\n"
+            "    changed = collect_changes(target)\n"
+            "    if dry_run:\n"
+            '        print(str(len(changed)) + " pending")\n'
+            "        return 0\n"
+            "    return apply(changed)\n"
+        ),
+        "deep_en": "add retry handling to sync that respects MAX_RETRIES",
+        "deep_ru": "добавь в sync повторные попытки с учётом MAX_RETRIES",
+        "terse_en": "clamp the sync retries to MAX_RETRIES",
+        "terse_ru": "ограничь повторные попытки sync значением MAX_RETRIES",
+    },
+    {
+        "path": "src/pipelines/validate.ts",
+        "code": (
+            "export const BATCH_LIMIT = {batch_limit};\n\n"
+            "export function validate(input: unknown): string[] {\n"
+            "  const errors: string[] = [];\n"
+            '  if (typeof input !== "object" || input === null) {\n'
+            '    errors.push("expected object");\n'
+            "  }\n"
+            "  return errors;\n"
+            "}\n"
+        ),
+        "deep_en": "make validate report when the batch exceeds BATCH_LIMIT",
+        "deep_ru": "заставь validate сообщать, когда батч превышает BATCH_LIMIT",
+        "terse_en": "check BATCH_LIMIT at the top of validate",
+        "terse_ru": "проверяй BATCH_LIMIT в начале validate",
+    },
+    {
+        "path": "internal/config/loader.go",
+        "code": (
+            "const defaultPort = {port}\n\n"
+            "func Load(path string) (*Config, error) {\n"
+            "\tdata, err := os.ReadFile(path)\n"
+            "\tif err != nil {\n"
+            '\t\treturn nil, fmt.Errorf("read config: %w", err)\n'
+            "\t}\n"
+            "\treturn parse(data)\n"
+            "}\n"
+        ),
+        "deep_en": "fall back to defaultPort in Load when the config omits the port",
+        "deep_ru": "добавь в Load откат к defaultPort, если в конфиге нет порта",
+        "terse_en": "use defaultPort as the fallback in Load",
+        "terse_ru": "используй defaultPort как запасное значение в Load",
+    },
+    {
+        "path": "crates/ingest/src/main.rs",
+        "code": (
+            "const TIMEOUT_S: u64 = {timeout_s};\n\n"
+            "fn main() -> Result<(), Box<dyn Error>> {\n"
+            "    let args: Vec<String> = std::env::args().collect();\n"
+            "    let rows = ingest(&args[1])?;\n"
+            "    let count = rows.len();\n"
+            '    println!("ingested {} rows", count);\n'
+            "    Ok(())\n"
+            "}\n"
+        ),
+        "deep_en": "pass TIMEOUT_S into the ingest call in main",
+        "deep_ru": "передай TIMEOUT_S в вызов ingest внутри main",
+        "terse_en": "thread TIMEOUT_S through main",
+        "terse_ru": "прокинь TIMEOUT_S через main",
+    },
+    {
+        "path": "deploy/values.yaml",
+        "code": (
+            "replicas: 3\n"
+            "resources:\n"
+            "  limits:\n"
+            '    cpu: "500m"\n'
+            "    memory: 512Mi\n"
+            "ingress:\n"
+            "  port: {port}\n"
+            "logging:\n"
+            "  level: info\n"
+        ),
+        "deep_en": "add ingress.tls: true alongside ingress.port in the values file",
+        "deep_ru": "добавь ingress.tls: true рядом с ingress.port в файле values",
+        "terse_en": "set logging.level to warn in values",
+        "terse_ru": "переключи logging.level на warn в values",
+    },
+    {
+        "path": "config/alerts.yaml",
+        "code": (
+            "routes:\n"
+            "  - name: default\n"
+            "    receivers:\n"
+            "      - oncall\n"
+            "    group_by:\n"
+            "      - service\n"
+            "      - severity\n"
+            "notify:\n"
+            "  batch_limit: {batch_limit}\n"
+        ),
+        "deep_en": "wire notify.batch_limit into the default route",
+        "deep_ru": "подключи notify.batch_limit к маршруту default",
+        "terse_en": "reference batch_limit in the alerts route",
+        "terse_ru": "добавь batch_limit в маршрут алертов",
+    },
+)
+
+
+def _agentic_file_block_for(entry: dict[str, str], index: int) -> str:
+    """Render a coupled ``<file>`` block with per-row numeric parameters."""
+    numbers = {
+        "timeout_s": 30 + (index * 7) % 300,
+        "max_retries": 3 + (index * 5) % 12,
+        "batch_limit": 50 + (index * 11) % 450,
+        "port": 8000 + (index * 13) % 900,
+    }
+    code = entry["code"]
+    for key, value in numbers.items():
+        code = code.replace("{" + key + "}", str(value))
+    return f'<file path="{entry["path"]}">\n{code}</file>'
+
+
+def _agentic_tools_block(rng: random.Random, required_tool_name: str) -> str:
+    """Build a ``<tools>`` block that ALWAYS contains ``required_tool_name``.
+
+    The requested tool is joined by 1..4 random distractor tools, and the
+    combined list is shuffled so the required tool is not always first.
+    """
+    required = _MCP_TOOL_BY_NAME[required_tool_name]
+    distractors = [t for t in _MCP_TOOL_POOL if t["name"] != required_tool_name]
+    tools = [required, *rng.sample(distractors, rng.randint(1, 4))]
+    rng.shuffle(tools)
     if rng.random() < 0.5:
         body = json.dumps(list(tools), indent=2, ensure_ascii=False)
     else:
@@ -1536,35 +1902,51 @@ def _agentic_file_block(rng: random.Random) -> str:
 
 
 def _agentic_prose(
-    stratum: str, artifact_type: str, lang: str, index: int, rng: random.Random
+    stratum: str,
+    artifact_type: str,
+    lang: str,
+    index: int,
+    rng: random.Random,
+    required_tool_name: str | None = None,
+    fixture_entry: dict[str, str] | None = None,
 ) -> str:
     octet = (index * 7 + rng.randint(1, 250)) % 250 + 1
     ticket = 1000 + ((index * 13 + rng.randint(0, 8999)) % 9000)
+    openers = _AGENTIC_OPENERS_RU if lang == "ru" else _AGENTIC_OPENERS_EN
+    opener = rng.choice(openers[stratum])
+    is_mcp = artifact_type == "mcp_tool_call"
+    if is_mcp:
+        hint_en, hint_ru = _MCP_TOOL_HINTS[required_tool_name or ""]
+        tool = required_tool_name or ""
+        if lang == "ru":
+            ctx = rng.choice(_AGENTIC_CONTEXT_RU).format(octet=octet, ticket=ticket)
+            qualifier = rng.choice(_AGENTIC_MCP_QUALIFIERS_RU)
+            closer = rng.choice(_AGENTIC_MCP_CLOSERS_RU)
+            return f"{opener} {hint_ru} через инструмент «{tool}» ({ctx}). {qualifier} {closer}"
+        ctx = rng.choice(_AGENTIC_CONTEXT_EN).format(octet=octet, ticket=ticket)
+        qualifier = rng.choice(_AGENTIC_MCP_QUALIFIERS_EN)
+        closer = rng.choice(_AGENTIC_MCP_CLOSERS_EN)
+        return f"{opener} {hint_en} via the tool `{tool}` ({ctx}). {qualifier} {closer}"
+    entry = fixture_entry or {}
     if lang == "ru":
-        openers, tasks, objects = _AGENTIC_PROSE_RU[stratum]
-        opener = rng.choice(openers)
-        task = rng.choice(tasks)
-        obj = rng.choice(objects)
         ctx = rng.choice(_AGENTIC_CONTEXT_RU).format(octet=octet, ticket=ticket)
-        qualifier = rng.choice(_AGENTIC_QUALIFIERS_RU)
-        closers = (
-            _AGENTIC_MCP_CLOSERS_RU
-            if artifact_type == "mcp_tool_call"
-            else _AGENTIC_DIFF_CLOSERS_RU
+        qualifier = rng.choice(_AGENTIC_DIFF_QUALIFIERS_RU)
+        closer = rng.choice(_AGENTIC_DIFF_CLOSERS_RU)
+        task = (
+            entry.get("deep_ru", "")
+            if stratum == "agentic_deep_patch"
+            else entry.get("terse_ru", "")
         )
-        closer = rng.choice(closers)
-        return f"{opener} {task} {obj} ({ctx}). {qualifier} {closer}"
-    openers, tasks, objects = _AGENTIC_PROSE_EN[stratum]
-    opener = rng.choice(openers)
-    task = rng.choice(tasks)
-    obj = rng.choice(objects)
+        obj = entry.get("path", "")
+        return f"{opener} {task} ({ctx}, файл {obj}). {qualifier} {closer}"
     ctx = rng.choice(_AGENTIC_CONTEXT_EN).format(octet=octet, ticket=ticket)
-    qualifier = rng.choice(_AGENTIC_QUALIFIERS_EN)
-    closers = (
-        _AGENTIC_MCP_CLOSERS_EN if artifact_type == "mcp_tool_call" else _AGENTIC_DIFF_CLOSERS_EN
+    qualifier = rng.choice(_AGENTIC_DIFF_QUALIFIERS_EN)
+    closer = rng.choice(_AGENTIC_DIFF_CLOSERS_EN)
+    task = (
+        entry.get("deep_en", "") if stratum == "agentic_deep_patch" else entry.get("terse_en", "")
     )
-    closer = rng.choice(closers)
-    return f"{opener} {task} {obj} ({ctx}). {qualifier} {closer}"
+    obj = entry.get("path", "")
+    return f"{opener} {task} ({ctx}, file {obj}). {qualifier} {closer}"
 
 
 def generate_agentic_coder_seeds(count: int, seed: int = 20261130) -> list[dict[str, Any]]:
@@ -1583,18 +1965,30 @@ def generate_agentic_coder_seeds(count: int, seed: int = 20261130) -> list[dict[
         lang = "ru" if rng.random() >= 0.75 else "en"
         if stratum == "agentic_mcp_secops":
             artifact_type = "mcp_tool_call"
-            block = _agentic_tools_block(rng)
         elif stratum == "agentic_deep_patch":
             artifact_type = "search_replace_diff"
-            block = _agentic_file_block(rng)
         else:
             artifact_type = "search_replace_diff" if index % 6 < 3 else "mcp_tool_call"
-            block = (
-                _agentic_file_block(rng)
-                if artifact_type == "search_replace_diff"
-                else _agentic_tools_block(rng)
-            )
-        prose = _agentic_prose(stratum, artifact_type, lang, index, rng)
+
+        required_tool_name: str | None = None
+        fixture_entry: dict[str, str] | None = None
+        if artifact_type == "mcp_tool_call":
+            required_tool_name = rng.choice(_MCP_TOOL_POOL)["name"]
+            block = _agentic_tools_block(rng, required_tool_name)
+        else:
+            offset = rng.randint(0, len(_AGENTIC_FILE_FIXTURES) - 1)
+            fixture_idx = (index * 5 + offset) % len(_AGENTIC_FILE_FIXTURES)
+            fixture_entry = _AGENTIC_FILE_FIXTURES[fixture_idx]
+            block = _agentic_file_block_for(fixture_entry, index)
+        prose = _agentic_prose(
+            stratum,
+            artifact_type,
+            lang,
+            index,
+            rng,
+            required_tool_name=required_tool_name,
+            fixture_entry=fixture_entry,
+        )
         prompt = f"{prose}\n\n{block}"
         rows.append(
             {

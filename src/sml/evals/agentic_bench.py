@@ -300,14 +300,38 @@ def _build_mcp_tasks(rng: random.Random) -> list[AgenticBenchTask]:
     return tasks
 
 
+def _inject_dead_debug_line(fixture: str) -> str:
+    """Insert a removable dead debug assignment inside the first suite body."""
+    lines = fixture.splitlines(keepends=True)
+    for idx, line in enumerate(lines):
+        stripped = line.rstrip("\n")
+        if stripped.rstrip().endswith(":"):
+            indent = len(stripped) - len(stripped.lstrip())
+            lines.insert(
+                idx + 1,
+                " " * (indent + 4) + '_debug_marker = "holdout_unused"\n',
+            )
+            break
+    return "".join(lines)
+
+
 def _build_patch_tasks(rng: random.Random) -> list[AgenticBenchTask]:
     tasks: list[AgenticBenchTask] = []
     for i in range(100):
         lang = "en" if i < 75 else "ru"
-        # Every 4th task targets a 0-line deletion (pure insertion change).
+        # Every 4th task targets a 0-line deletion (pure insertion change) of a
+        # dead debug line injected into the fixture, so the hunk stays coherent.
         zero_deletion = i % 4 == 0
         fixture = _pick(rng, _PATCH_FIXTURES_EN if lang == "en" else _PATCH_FIXTURES_RU)
-        intent = _pick(rng, _PATCH_INTENTS_EN if lang == "en" else _PATCH_INTENTS_RU)
+        if zero_deletion:
+            fixture = _inject_dead_debug_line(fixture)
+            intent = (
+                "delete the dead _debug_marker assignment line"
+                if lang == "en"
+                else "удалить мёртвую отладочную строку _debug_marker"
+            )
+        else:
+            intent = _pick(rng, _PATCH_INTENTS_EN if lang == "en" else _PATCH_INTENTS_RU)
         fname = f"{HOLDOUT_FIXTURE_NS}_patch_{i:03d}.py"
         if lang == "en":
             head = (

@@ -288,6 +288,136 @@ def test_subspace_safe_dpo_training_and_adapter_releakage(tmp_path: Path) -> Non
         )
 
 
+class _RecordingBody(nn.Module):
+    def __init__(self, vocab: int, d_model: int, num_layers: int) -> None:
+        super().__init__()
+        self.embed = nn.Embedding(vocab, d_model)
+        self.layers = nn.ModuleList([_toy_layer(d_model) for _ in range(num_layers)])
+        # Keep the owner in a plain list: assigning a parent ``nn.Module``
+        # directly would register it as a child and create a cyclic module graph,
+        # making ``named_modules()`` recurse forever.
+        self.owner_ref: list[_RecordingLM] = []
+        self.forward_calls: list[dict] = []
+
+    def forward(self, input_ids, attention_mask=None, use_cache=None):
+        self.forward_calls.append(
+            {
+                "attention_mask": (
+                    None if attention_mask is None else attention_mask.detach().clone()
+                ),
+                "use_cache_observed": (
+                    self.owner_ref[0].config.use_cache if self.owner_ref else None
+                ),
+            }
+        )
+        hidden = self.embed(input_ids)
+        for layer in self.layers:
+            hidden = hidden + layer.self_attn.o_proj(hidden) + layer.mlp.down_proj(hidden)
+        return SimpleNamespace(last_hidden_state=hidden)
+
+
+class _RecordingLM(nn.Module):
+    def __init__(self, vocab: int = 64, d_model: int = 16, num_layers: int = 2) -> None:
+        super().__init__()
+        self.config = SimpleNamespace(
+            num_hidden_layers=num_layers, hidden_size=d_model, use_cache=True, text_config=None
+        )
+        self.model = _RecordingBody(vocab, d_model, num_layers)
+        self.model.owner_ref.append(self)
+        self.lm_head = nn.Linear(d_model, vocab, bias=False)
+        self.to(torch.bfloat16)
+
+    def get_input_embeddings(self):
+        return self.model.embed
+
+    def gradient_checkpointing_enable(self, gradient_checkpointing_kwargs=None):
+        self.gc = gradient_checkpointing_kwargs
+
+    def forward(self, input_ids):
+        return SimpleNamespace(logits=self.lm_head(self.model(input_ids).last_hidden_state))
+
+
+class _VLMContainer(nn.Module):
+    def __init__(self) -> None:
+        super().__init__()
+        self.language_model = nn.Module()
+        layer = _toy_layer(16)
+        layer.self_attn.o_proj = LoRALinear(
+            layer.self_attn.o_proj, rank=4, alpha=4.0, dropout=0.0, lora_dtype=torch.float32
+        )
+        self.language_model.layers = nn.ModuleList([layer])
+
+
+def test_dpo_passes_attention_mask_disables_cache_and_preserves_vlm_language_model_keys(
+    tmp_path: Path,
+) -> None:
+    torch.manual_seed(0)
+    model = _RecordingLM()
+    tokenizer = _ToyTokenizer()
+    # Two rows whose token counts differ -> right padding inside the batch.
+    rows = [
+        {
+            "prompt_messages": [{"role": "user", "content": "q"}],
+            "chosen_text": "zzzzzz",
+            "rejected_text": "aaaaaa",
+            "require_think": False,
+        },
+        {
+            "prompt_messages": [{"role": "user", "content": "q"}],
+            "chosen_text": "z",
+            "rejected_text": "a",
+            "require_think": False,
+        },
+    ]
+    basis = {i: torch.randn(2, 16, dtype=torch.float32) for i in (0, 1)}
+
+    train_subspace_safe_dpo_lora(
+        model,
+        tokenizer,
+        rows,
+        basis,
+        config=DPOConfig(
+            rank=4,
+            alpha=4.0,
+            lr=5e-2,
+            epochs=1,
+            batch_size=2,
+            grad_accum_steps=1,
+            max_seq_len=64,
+            beta=0.1,
+            lm_head_chunk_size=16,
+            seed=0,
+        ),
+        num_hidden_layers=2,
+        d_model=16,
+    )
+
+    # (a) use_cache was disabled before the Pass 1 reference prepass.
+    assert model.model.forward_calls, "body was never invoked"
+    assert model.model.forward_calls[0]["use_cache_observed"] is False
+    assert model.config.use_cache is False
+
+    # (b) attention_mask is passed to the body with 1s on real tokens and 0s on
+    # right-padded positions when the batch has unequal sequence lengths.
+    masks = [
+        c["attention_mask"] for c in model.model.forward_calls if c["attention_mask"] is not None
+    ]
+    assert masks, "attention_mask was never passed to the body"
+    padded = next(m for m in masks if bool((m == 0).any()))
+    assert padded[0, 0].item() == 1 and padded[1, 0].item() == 1
+    assert bool((padded[0] == 1).all())  # longest sequence: no padding
+    assert bool((padded[1][-1] == 0).item())  # shorter sequence: trailing pad
+
+    # (c) VLM language_model.layers.* keys survive PEFT normalization verbatim.
+    vlm = _VLMContainer()
+    bundle = save_agentic_peft_bundle(vlm, tmp_path, base_model="toy-vlm", rank=4, alpha=4.0)
+    assert bundle["target_modules"] == ["language_model.layers.0.self_attn.o_proj"]
+    saved = load_file(bundle["adapter_model_path"])
+    key = "base_model.model.language_model.layers.0.self_attn.o_proj.lora_A.weight"
+    assert key in saved
+    assert not any(k.startswith("base_model.model.model.") for k in saved)
+
+
 def _write_bundle(bundle_dir: Path, cfg: dict, pairs: dict) -> None:
     bundle_dir.mkdir(parents=True, exist_ok=True)
     save_file(

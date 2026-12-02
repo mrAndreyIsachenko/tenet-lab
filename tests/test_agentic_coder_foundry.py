@@ -21,6 +21,7 @@ for _p in (
 from harvest_synthetic_seeds import (  # noqa: E402
     build_parser,
     detect_lang,
+    generate_agentic_coder_seeds,
     harvest_synthetic_seeds,
     strip_agentic_code_spans,
 )
@@ -455,6 +456,34 @@ def test_harvest_agentic_coder_profile(tmp_path: Path) -> None:
     assert ru_rows and all(
         re.search(r"[а-яё]", strip_agentic_code_spans(r["prompt"]), re.IGNORECASE) for r in ru_rows
     )
+
+
+def test_agentic_seeds_semantic_alignment() -> None:
+    seeds = generate_agentic_coder_seeds(300)
+    assert len(seeds) == 300
+
+    read_only_markers = (
+        "Do not modify any files",
+        "Work read-only",
+        "Ничего не меняй",
+        "только на чтение",
+    )
+    diff_markers = ("SEARCH/REPLACE", "unused import", "tiny helper")
+
+    for seed in seeds:
+        prompt = seed["prompt"]
+        if seed["artifact_type"] == "search_replace_diff":
+            for marker in read_only_markers:
+                assert marker not in prompt, (seed["stratum"], marker)
+        elif seed["artifact_type"] == "mcp_tool_call":
+            for marker in diff_markers:
+                assert marker not in prompt, (seed["stratum"], marker)
+            match = re.search(r"<tools>\n(.*?)\n</tools>", prompt, re.DOTALL)
+            assert match, prompt
+            from sml.data.contrastive_gate import _parse_tools_block
+
+            tools = _parse_tools_block(match.group(1))
+            assert tools is not None and 2 <= len(tools) <= 5, tools
 
 
 def test_shard_resume_seed_id_mismatch_and_pro_export_firewall(tmp_path: Path) -> None:
