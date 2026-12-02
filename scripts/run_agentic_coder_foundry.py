@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import random
 import sys
+from collections import defaultdict
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -85,6 +87,11 @@ def build_parser() -> argparse.ArgumentParser:
     hp_g.add_argument("--batch-size", type=int, default=2)
     hp_g.add_argument("--grad-accum-steps", type=int, default=4)
     hp_g.add_argument("--max-seq-len", type=int, default=4096)
+    hp_g.add_argument(
+        "--balance-strata",
+        action="store_true",
+        help="Balance train rows 1:1:1 across strata (sub-stratified by artifact kind).",
+    )
     hp_g.add_argument("--limit", type=int, default=None, help="Cap train rows.")
     hp_g.add_argument("--eval-limit", type=int, default=None, help="Cap eval rows.")
     hp_g.add_argument("--seed", type=int, default=42)
@@ -102,6 +109,59 @@ def build_parser() -> argparse.ArgumentParser:
         help="Minimum eval reward accuracy when --sanity-gate is set.",
     )
     return parser
+
+
+def _infer_row_artifact_kind(row: dict[str, Any]) -> str:
+    explicit = row.get("artifact_type")
+    if isinstance(explicit, str) and explicit:
+        return explicit
+    chosen = str(row.get("chosen_text") or "")
+    if "<tool_call>" in chosen:
+        return "mcp_tool_call"
+    if "<<<<<<< SEARCH" in chosen or "\n@@ -" in chosen or chosen.startswith("@@ -"):
+        return "search_replace_diff"
+    return "none"
+
+
+def balance_strata_rows(rows: list[dict[str, Any]], *, seed: int = 42) -> list[dict[str, Any]]:
+    """Balance preference rows 1:1:1 across strata while sub-stratifying artifact kinds."""
+    if not rows:
+        return []
+    by_stratum: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in rows:
+        by_stratum[str(row.get("stratum") or "default")].append(row)
+    if len(by_stratum) <= 1:
+        return list(rows)
+
+    rng = random.Random(seed)
+    counts = sorted(len(group) for group in by_stratum.values())
+    target = max(1, counts[len(counts) // 2])
+
+    balanced: list[dict[str, Any]] = []
+    for stratum in sorted(by_stratum):
+        sub_buckets: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+        for row in by_stratum[stratum]:
+            key = (_infer_row_artifact_kind(row), str(row.get("lang") or "en"))
+            sub_buckets[key].append(row)
+        ordered_keys = sorted(sub_buckets)
+        for key in ordered_keys:
+            rng.shuffle(sub_buckets[key])
+        interleaved: list[dict[str, Any]] = []
+        max_bucket = max(len(sub_buckets[k]) for k in ordered_keys)
+        for idx in range(max_bucket):
+            for key in ordered_keys:
+                bucket = sub_buckets[key]
+                if idx < len(bucket):
+                    interleaved.append(bucket[idx])
+        if len(interleaved) >= target:
+            balanced.extend(interleaved[:target])
+        else:
+            balanced.extend(interleaved)
+            for idx in range(target - len(interleaved)):
+                balanced.append(interleaved[idx % len(interleaved)])
+
+    rng.shuffle(balanced)
+    return balanced
 
 
 def _load_split_rows(
@@ -219,7 +279,13 @@ def run_stage2_dpo_pipeline(args: argparse.Namespace) -> dict[str, Any]:
     d_model = int(text_cfg.get("hidden_size") or 0)
 
     dataset_dir = Path(args.dataset_dir)
-    train_rows = _load_split_rows(dataset_dir, "train", args.limit)
+    if getattr(args, "balance_strata", False):
+        raw_train_rows = _load_split_rows(dataset_dir, "train", None)
+        train_rows = balance_strata_rows(raw_train_rows, seed=args.seed)
+        if args.limit is not None:
+            train_rows = train_rows[: args.limit]
+    else:
+        train_rows = _load_split_rows(dataset_dir, "train", args.limit)
     try:
         eval_rows = _load_split_rows(dataset_dir, "eval", args.eval_limit)
     except FileNotFoundError:

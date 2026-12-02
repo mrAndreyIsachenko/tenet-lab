@@ -339,3 +339,108 @@ def test_bench_config_exit_code_and_llama_server_strata_contract(tmp_path):
     assert "Certainly!" in seed_row["pos"]
     assert "<think></think>" in seed_row["neg"] and "<tool_call>" in seed_row["neg"]
     assert "<tool_call>" in anchor_row["anchor"]
+
+
+def test_per_slug_bench_summary_and_pro_parquet_calibration_export(tmp_path):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    from sml.data.contrastive_gate import get_foundry_parquet_schema
+
+    pkg = _load_package_module()
+    b_4b = _make_bundle(tmp_path / "b4b")
+    b_35b = _make_bundle(tmp_path / "b35b")
+    s_4b = tmp_path / "bench_4b.json"
+    s_35b = tmp_path / "bench_35b.json"
+    s_4b.write_text(json.dumps({"scale": "4b", "gate_passed": True}), encoding="utf-8")
+    s_35b.write_text(json.dumps({"scale": "35b", "gate_passed": True}), encoding="utf-8")
+
+    pro_dir = tmp_path / "pro_ds"
+    (pro_dir / "data").mkdir(parents=True)
+    rows = []
+    for i in range(24):
+        if i % 3 == 0:
+            stratum = "agentic_mcp_secops"
+            chosen = (
+                f'<think>short</think>\n\n<tool_call>{{"name":"t{i}","arguments":{{}}}}</tool_call>'
+            )
+        elif i % 3 == 1:
+            stratum = "agentic_deep_patch"
+            chosen = (
+                "<think>short</think>\n\n"
+                f"<<<<<<< SEARCH\nx={i}\n=======\nx={i + 1}\n>>>>>>> REPLACE"
+            )
+        else:
+            stratum = "agentic_terse_fast"
+            chosen = (
+                "<think></think>\n\n"
+                f"Concise technical answer #{i} with enough words to qualify cleanly."
+            )
+        rejected = f"<think>very verbose thinking #{i}</think>\n\nCertainly! Let me explain #{i}."
+        prompt = f"Task prompt #{i}"
+        rows.append(
+            {
+                "id": f"pro-{i:04d}",
+                "stratum": stratum,
+                "lang": "en" if i % 2 == 0 else "ru",
+                "source_dataset": "tenet_agentic_coder_combinatorial",
+                "source_license": "apache-2.0",
+                "prompt": [{"role": "user", "content": prompt}],
+                "chosen": [{"role": "assistant", "content": chosen}],
+                "rejected": [{"role": "assistant", "content": rejected}],
+                "prompt_text": prompt,
+                "chosen_text": chosen,
+                "rejected_text": rejected,
+                "chosen_words": 12,
+                "rejected_words": 24,
+                "compression_ratio": 0.5,
+                "rejected_defect_tags": ["verbose_cot"],
+                "base_model": "Qwen/Qwen3.6-35B-A3B",
+                "tenet_model": "mr-andrey-isachenko/Tenet-35B-A3B-Qwen3.6-Unslop-v3",
+            }
+        )
+    pq.write_table(
+        pa.Table.from_pylist(rows, schema=get_foundry_parquet_schema()),
+        pro_dir / "data" / "train-00000-of-00001.parquet",
+    )
+
+    out = tmp_path / "dist_multi"
+    rc = pkg.main(
+        [
+            "--bundle",
+            f"qwen3.5-4b={b_4b}",
+            "--bundle",
+            f"qwen3.6-35b-a3b={b_35b}",
+            "--bench-summary",
+            f"qwen3.5-4b={s_4b}",
+            "--bench-summary",
+            f"qwen3.6-35b-a3b={s_35b}",
+            "--from-pro-parquet",
+            str(pro_dir),
+            "--calibration-rows",
+            "18",
+            "--anchor-rows",
+            "12",
+            "--out-dir",
+            str(out),
+        ]
+    )
+    assert rc == 0
+    with zipfile.ZipFile(out / "team_pack.zip") as zf:
+        assert json.loads(zf.read("qwen3.5-4b/bench_summary.json"))["scale"] == "4b"
+        assert json.loads(zf.read("qwen3.6-35b-a3b/bench_summary.json"))["scale"] == "35b"
+        cal_lines = [
+            json.loads(line)
+            for line in zf.read("calibration/agentic_coder_5k.jsonl").decode("utf-8").splitlines()
+        ]
+        anc_lines = [
+            json.loads(line)
+            for line in zf.read("calibration/mcp_diff_anchors.jsonl").decode("utf-8").splitlines()
+        ]
+    assert len(cal_lines) == 18
+    assert len(anc_lines) == 12
+    assert all("Certainly!" in r["pos"] and r["neg"].startswith("<think>") for r in cal_lines)
+    assert {r["expected_edit_format"] for r in anc_lines} == {
+        "mcp_tool_call",
+        "search_replace_diff",
+    }
