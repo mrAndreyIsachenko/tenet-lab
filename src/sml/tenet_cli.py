@@ -32,11 +32,32 @@ def _build_main_parser() -> argparse.ArgumentParser:
     group.add_argument("--config", default=None)
     parser.add_argument("--scale", type=float, default=None)
     parser.add_argument("--column-gating", action=argparse.BooleanOptionalAction, default=None)
-    parser.add_argument("--load-in-4bit", action="store_true")
+    parser.add_argument("--load-in-4bit", action=argparse.BooleanOptionalAction, default=None)
     parser.add_argument("--trust-remote-code", action="store_true")
     parser.add_argument("--push-to-hub", default=None)
     parser.add_argument("--public", action="store_true")
     parser.add_argument("--json", action="store_true")
+
+    export_group = parser.add_mutually_exclusive_group()
+    export_group.add_argument("--export-mode", choices=("full", "lora", "both"), default=None)
+    export_group.add_argument("--export-lora", action="store_true")
+    parser.add_argument("--lora-dir", default=None)
+    parser.add_argument("--lora-hub-id", default=None)
+
+    lora_format_group = parser.add_mutually_exclusive_group()
+    lora_format_group.add_argument(
+        "--lora-format", choices=("peft", "vllm", "2d-only"), default=None
+    )
+    lora_format_group.add_argument("--lora-2d-only", action="store_true")
+
+    parser.add_argument("--prompts", default=None)
+    parser.add_argument("--append-prompts", action="store_true")
+    parser.add_argument("--anchor-prompts", default=None)
+    parser.add_argument("--pareto", action=argparse.BooleanOptionalAction, default=None)
+    parser.add_argument("--yes", "-y", action="store_true")
+    parser.add_argument("--non-interactive", action="store_true")
+    parser.add_argument("--report-html", default=None)
+    parser.add_argument("--calib-batch-size", type=int, default=None)
     return parser
 
 
@@ -73,15 +94,34 @@ def main(argv: Sequence[str] | None = None) -> int:
             scale=args.scale,
             column_gating=args.column_gating,
             load_in_4bit=args.load_in_4bit,
+            prompts_path=args.prompts,
+            append_prompts=args.append_prompts,
+            anchor_prompts_path=args.anchor_prompts,
+            calib_batch_size=args.calib_batch_size,
             trust_remote_code=args.trust_remote_code,
             push_to_hub=args.push_to_hub,
             public=args.public,
+            export_mode=args.export_mode,
+            export_lora=args.export_lora,
+            lora_dir=args.lora_dir,
+            lora_hub_id=args.lora_hub_id,
+            lora_format=args.lora_format,
+            lora_2d_only=args.lora_2d_only,
+            pareto=args.pareto,
+            non_interactive=args.non_interactive,
+            yes=args.yes,
+            json_output=args.json,
+            report_html=args.report_html,
         )
     except TenetConfigError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return exc.exit_code
     if args.json:
         print(json.dumps(result, indent=2, sort_keys=True))
+    elif result.get("aborted"):
+        print("Tenet surgery aborted (no files written).")
+    elif result.get("export_mode") == "both":
+        print(f"Tenet surgery complete: {result['output_dir']} (LoRA: {result['lora_output_dir']})")
     else:
         print(f"Tenet surgery complete: {result['output_dir']}")
     return 0

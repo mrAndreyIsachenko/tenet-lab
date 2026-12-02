@@ -30,6 +30,12 @@ tenet Qwen/Qwen3.6-35B-A3B
 # Built-in presets: default | refusal-only | unslop-only | terse-think
 tenet Qwen/Qwen3-8B --preset terse-think --output-dir ./Qwen3-8B-Tenet
 
+# Interactive 5-point Pareto frontier + live terminal Split-Chat (Base <-> Trial in 0 ms) + custom prompts
+tenet Qwen/Qwen3-8B --pareto --prompts ./my_borderline_prompts.jsonl
+
+# Zero-RAM 3D+2D PEFT / vLLM / llama.cpp LoRA adapter export (--export-mode full|lora|both)
+tenet Qwen/Qwen3.6-35B-A3B --export-lora --lora-format peft --lora-dir ./Qwen3.6-35B-A3B-Tenet-LoRA
+
 # Consumer GPU 4-bit calibration pass (Linux CUDA: pip install "tenet-lab[bnb]")
 tenet Qwen/Qwen3.6-35B-A3B --load-in-4bit
 

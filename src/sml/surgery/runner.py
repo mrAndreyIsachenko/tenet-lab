@@ -6,23 +6,34 @@ import gc
 import hashlib
 import importlib.util
 import json
+import os
 import re
+import sys
+import tomllib
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import torch
 from huggingface_hub import HfApi, snapshot_download
+from rich.markup import escape as escape_markup
 from safetensors import safe_open
 
 from sml.hub.model_card import generate_community_tenet_model_card
 from sml.hub.release import build_cka_quant_recipe
 from sml.hub.strata_bundle import build_strata_tier_profile, render_strata_toml
 from sml.hub.validator import resolve_text_config, strip_layer_prefix
-from sml.presets import load_preset
+from sml.presets import load_custom_prompt_overrides, load_preset
+from sml.surgery.hardware import probe_hardware_budget
+from sml.surgery.live_hooks import LancetLiveHookSession, evaluate_pareto_frontier
 from sml.surgery.looped import (
     is_drafter_weight_key,
     synchronize_speculative_drafter_streaming,
+)
+from sml.surgery.lora_export import (
+    LORA_FORMATS,
+    export_lancet_peft_lora_streaming,
+    validate_clean_lora_dir,
 )
 from sml.surgery.subspace import (
     LancetRecipe,
@@ -31,6 +42,12 @@ from sml.surgery.subspace import (
     apply_moe_lancet_recipe_streaming,
     calibrate_streaming_moe_basis_from_activations,
     save_lancet_recipe,
+)
+from sml.tui import (
+    make_progress_console,
+    render_pareto_table,
+    render_surgery_report_html,
+    run_interactive_tui,
 )
 
 EX_CONFIG = 78
@@ -51,6 +68,8 @@ _HIDDEN_SIZE_PROBES = (
     "self_attn.linear_attn.out_proj.weight",
     "gdn.out_proj.weight",
     "mlp.shared_expert.down_proj.weight",
+    "feed_forward.down_proj.weight",
+    "feed_forward.shared_expert.down_proj.weight",
 )
 _VLM_MARKERS = (
     "vision_tower",
@@ -143,7 +162,10 @@ def inspect_checkpoint_topology(model_dir: Path | str) -> dict[str, Any]:
         for key in key_to_shard:
             if not key.endswith(_HIDDEN_SIZE_PROBES):
                 continue
-            with safe_open(root / key_to_shard[key], framework="pt") as handle:
+            shard_file = root / key_to_shard[key]
+            if not shard_file.is_file():
+                continue
+            with safe_open(shard_file, framework="pt") as handle:
                 shape = handle.get_slice(key).get_shape()
             if shape and len(shape) == 2 and shape[0] > 0:
                 hidden_size = int(shape[0])
@@ -154,7 +176,10 @@ def inspect_checkpoint_topology(model_dir: Path | str) -> dict[str, Any]:
         for key in key_to_shard:
             if not _PACKED_EXPERT_RE.search(key):
                 continue
-            with safe_open(root / key_to_shard[key], framework="pt") as handle:
+            shard_file = root / key_to_shard[key]
+            if not shard_file.is_file():
+                continue
+            with safe_open(shard_file, framework="pt") as handle:
                 shape = handle.get_slice(key).get_shape()
             if shape and len(shape) == 3:
                 num_experts = int(shape[0])
@@ -262,6 +287,22 @@ def _choose_target_layers(
     return list(range(max(1, n // 4), max(2, (3 * n + 3) // 4)))
 
 
+def _single_trial_frontier(
+    scale: float, basis_per_layer: dict[int, torch.Tensor]
+) -> dict[str, Any]:
+    """Build a one-trial frontier so non-interactive runs share report plumbing."""
+    layers = sorted(basis_per_layer)
+    trial = {
+        "index": 0,
+        "label": "Trial 1",
+        "scale": float(scale),
+        "layer_frac": 1.0,
+        "active_layers": layers,
+        "selected": True,
+    }
+    return {"base": {}, "trials": [trial], "selected_index": 0, "selected_trial": trial}
+
+
 def run_tenet_surgery(
     model_id_or_path: str | Path,
     *,
@@ -270,35 +311,136 @@ def run_tenet_surgery(
     config_path: str | Path | None = None,
     scale: float | None = None,
     selected_layers: Sequence[int] | None = None,
-    load_in_4bit: bool = False,
+    load_in_4bit: bool | None = None,
+    prompts_path: str | Path | None = None,
+    append_prompts: bool = False,
+    anchor_prompts_path: str | Path | None = None,
+    calib_batch_size: int | None = None,
     trust_remote_code: bool = False,
     push_to_hub: str | None = None,
     public: bool = False,
     max_prompts_per_group: int = 24,
     quant_snap: bool = False,
     column_gating: bool | None = None,
+    export_mode: str | None = None,
+    export_lora: bool = False,
+    lora_dir: str | Path | None = None,
+    lora_hub_id: str | None = None,
+    lora_format: str | None = None,
+    lora_2d_only: bool = False,
+    pareto: bool | None = None,
+    interactive: bool | None = None,
+    non_interactive: bool = False,
+    yes: bool = False,
+    json_output: bool = False,
+    report_html: str | Path | None = None,
+    tui_input_fn: Any = None,
 ) -> dict[str, Any]:
     """Run the full Tenet surgery pipeline and bundle launchable artifacts."""
+    effective_interactive = (
+        bool(interactive)
+        if interactive is not None
+        else bool(
+            not non_interactive
+            and not yes
+            and not json_output
+            and not os.environ.get("PYTEST_CURRENT_TEST")
+            and sys.stdin.isatty()
+            and sys.stdout.isatty()
+        )
+    )
+    effective_pareto = bool(pareto) if pareto is not None else effective_interactive
+    resolved_export_mode = export_mode or ("lora" if export_lora else "full")
+    resolved_lora_format = lora_format or ("2d-only" if lora_2d_only else "peft")
+    initial_lora_selected = bool(export_lora or export_mode == "lora")
+    console = make_progress_console(json_output=json_output)
+
     if load_in_4bit:
         cuda_ok = bool(torch.cuda.is_available())
         bnb_ok = importlib.util.find_spec("bitsandbytes") is not None
         if not (cuda_ok and bnb_ok):
             raise TenetConfigError("Install tenet-lab[bnb] on Linux CUDA to use --load-in-4bit.")
 
+    if resolved_export_mode not in ("full", "lora", "both"):
+        raise TenetConfigError(
+            f"Unknown export mode {resolved_export_mode!r}; choose full, lora or both."
+        )
+    if resolved_lora_format not in LORA_FORMATS:
+        raise TenetConfigError(
+            f"Unknown LoRA format {resolved_lora_format!r}; "
+            f"choose one of {', '.join(sorted(LORA_FORMATS))}."
+        )
+
+    if output_dir is not None and lora_dir is not None:
+        out_res = Path(output_dir).expanduser().resolve()
+        lora_res = Path(lora_dir).expanduser().resolve()
+        if out_res == lora_res:
+            raise TenetConfigError(
+                "--output-dir and --lora-dir must point at different directories."
+            )
+        if initial_lora_selected:
+            raise TenetConfigError(
+                "LoRA-only export does not accept both --output-dir and --lora-dir."
+            )
+    if (
+        (lora_dir is not None or lora_hub_id is not None)
+        and not effective_interactive
+        and resolved_export_mode == "full"
+    ):
+        raise TenetConfigError(
+            "--lora-dir/--lora-hub-id require --export-mode lora or both "
+            "(or --export-lora) when running non-interactively."
+        )
+    if calib_batch_size is not None and int(calib_batch_size) <= 0:
+        raise TenetConfigError("--calib-batch-size must be a positive integer (>= 1).")
+    if push_to_hub and lora_hub_id and push_to_hub == lora_hub_id:
+        raise TenetConfigError("--push-to-hub and --lora-hub-id must point to distinct Hub repos.")
+
+    # Validate presets and prompt overrides before any snapshot download so a
+    # typo fails in seconds instead of after a multi-GB model fetch.
+    try:
+        preset_cfg = load_preset(
+            None if config_path else preset,
+            config_path=config_path,
+            max_prompts_per_group=max_prompts_per_group,
+            allow_empty_targets=bool(prompts_path and not append_prompts),
+            allow_empty_anchors=bool(anchor_prompts_path),
+        )
+        custom_anchors, custom_target_pairs, _raw_user_prompts = load_custom_prompt_overrides(
+            prompts_path,
+            anchor_prompts_path,
+        )
+    except (ValueError, OSError, tomllib.TOMLDecodeError) as exc:
+        raise TenetConfigError(str(exc)) from exc
+
+    if custom_target_pairs is not None:
+        merged_targets = list(custom_target_pairs)
+        if append_prompts:
+            merged_targets = list(preset_cfg["target_pairs"]) + merged_targets
+        preset_cfg["target_pairs"] = merged_targets
+    if custom_anchors is not None:
+        merged_anchors = list(custom_anchors)
+        if append_prompts:
+            merged_anchors = list(preset_cfg["anchor_texts"]) + merged_anchors
+        preset_cfg["anchor_texts"] = merged_anchors
+    if not preset_cfg["target_pairs"]:
+        raise TenetConfigError("Prompt overrides resolved zero target pairs")
+    if not preset_cfg["anchor_texts"]:
+        raise TenetConfigError("Prompt overrides resolved zero anchor texts")
+
+    console.print(
+        "[bold cyan][1/4][/bold cyan] Resolving checkpoint "
+        f"[bold]{escape_markup(str(model_id_or_path))}[/bold]..."
+    )
     src_dir, base_model = _resolve_source(model_id_or_path)
 
+    base_stem = base_model.split("/")[-1]
+    resolved_model_id = push_to_hub or f"{base_stem}-Tenet"
     if output_dir is not None:
-        output_path = Path(output_dir).expanduser()
+        full_output_path = Path(output_dir).expanduser()
     else:
-        output_path = Path.cwd() / f"{base_model.split('/')[-1]}-Tenet"
-    output_path.mkdir(parents=True, exist_ok=True)
-    resolved_model_id = push_to_hub or output_path.name
+        full_output_path = Path.cwd() / f"{base_stem}-Tenet"
 
-    preset_cfg = load_preset(
-        None if config_path else preset,
-        config_path=config_path,
-        max_prompts_per_group=max_prompts_per_group,
-    )
     effective_scale = float(scale) if scale is not None else float(preset_cfg["scale"])
     effective_column_gating = (
         bool(preset_cfg.get("column_gating", False))
@@ -307,19 +449,46 @@ def run_tenet_surgery(
     )
 
     topology = inspect_checkpoint_topology(src_dir)
+    hw_plan = probe_hardware_budget(src_dir, topology, requested_4bit=load_in_4bit)
     num_hidden_layers = topology["num_hidden_layers"]
     is_moe = topology["arch_kind"] in ("moe", "looped_moe")
     target_layers = _choose_target_layers(selected_layers, num_hidden_layers)
+    resolved_batch = (
+        int(calib_batch_size) if calib_batch_size is not None else int(hw_plan.calib_batch_size)
+    )
+    precision_label = (
+        "4-bit NF4"
+        if hw_plan.effective_4bit
+        else ("pre-quantized" if hw_plan.has_prequantized_weights else "BF16/FP16")
+    )
+    console.print(
+        f"      arch=[bold]{escape_markup(str(topology['arch_kind']))}[/bold]  "
+        f"precision=[bold]{precision_label}[/bold]  "
+        f"calib_batch={resolved_batch}  layers={len(target_layers)}"
+    )
 
     import inspect
 
     _calib_params = inspect.signature(calibrate_streaming_moe_basis_from_activations).parameters
     _calib_var_kw = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in _calib_params.values())
+    live_session: dict[str, Any] = {}
     calib_kwargs: dict[str, Any] = {}
     if _calib_var_kw or "min_selectivity_threshold" in _calib_params:
         calib_kwargs["min_selectivity_threshold"] = float(preset_cfg["min_selectivity_threshold"])
     if _calib_var_kw or "collect_column_moments" in _calib_params:
         calib_kwargs["collect_column_moments"] = effective_column_gating
+    if _calib_var_kw or "calib_batch_size" in _calib_params:
+        calib_kwargs["calib_batch_size"] = resolved_batch
+    if _calib_var_kw or "retain_live_session" in _calib_params:
+        calib_kwargs["retain_live_session"] = (
+            live_session if (effective_pareto or effective_interactive) else None
+        )
+    gate_label = "H23 column-gated" if effective_column_gating else "row-renorm"
+    preset_label = escape_markup(str(preset_cfg.get("name") or "default"))
+    console.print(
+        "[bold cyan][2/4][/bold cyan] Calibrating subspace basis "
+        f"(preset=[bold]{preset_label}[/bold], {gate_label})..."
+    )
     try:
         layer_bases_raw, expert_profiles, calib_meta = (
             calibrate_streaming_moe_basis_from_activations(
@@ -332,7 +501,7 @@ def run_tenet_surgery(
                 allow_weight_svd_fallback=False,
                 max_prompts_per_group=max_prompts_per_group,
                 trust_remote_code=trust_remote_code,
-                load_in_4bit=load_in_4bit,
+                load_in_4bit=bool(hw_plan.effective_4bit),
                 anchor_texts=list(preset_cfg["anchor_texts"]),
                 target_pairs=list(preset_cfg["target_pairs"]),
                 **calib_kwargs,
@@ -356,7 +525,109 @@ def run_tenet_surgery(
             row = row.unsqueeze(0)
         row = row / row.norm(p=2, dim=-1, keepdim=True).clamp_min(1e-12)
         basis_per_layer[int(idx)] = row.contiguous()
+
+    column_moments = (
+        (calib_meta or {}).get("column_moments") if isinstance(calib_meta, dict) else None
+    )
+    signed_target_dirs = (
+        (calib_meta or {}).get("signed_target_dirs") if isinstance(calib_meta, dict) else None
+    )
+
+    hook_session = None
+    pareto_frontier: dict[str, Any] | None = None
+    buffered_report_html = ""
+    sel_trial: dict[str, Any] = {}
+    try:
+        if (effective_pareto or effective_interactive) and live_session.get("model") is not None:
+            hook_session = LancetLiveHookSession(
+                live_session["model"],
+                live_session["layers"],
+                basis_per_layer,
+                expert_profiles=expert_profiles,
+                scale=effective_scale,
+                min_selectivity_threshold=float(preset_cfg["min_selectivity_threshold"]),
+                shared_expert_damping=float(preset_cfg["shared_expert_damping"]),
+                column_gating=effective_column_gating,
+                column_moments=column_moments,
+                signed_target_dirs=signed_target_dirs,
+                layer_contrast_norms=(calib_meta or {}).get("layer_contrast_norms"),
+            )
+            if effective_pareto:
+                console.print(
+                    "[bold cyan][3/4][/bold cyan] Evaluating 5-point live-hook Pareto frontier..."
+                )
+                pareto_frontier = evaluate_pareto_frontier(
+                    hook_session,
+                    live_session["tokenizer"],
+                    center_scale=effective_scale,
+                    anchor_texts=preset_cfg["anchor_texts"],
+                    raw_user_prompts=_raw_user_prompts,
+                )
+            else:
+                pareto_frontier = _single_trial_frontier(effective_scale, basis_per_layer)
+            if effective_interactive:
+                tui_res = run_interactive_tui(
+                    push_to_hub or f"{base_stem}-Tenet",
+                    base_model,
+                    hook_session,
+                    live_session["tokenizer"],
+                    pareto_frontier,
+                    default_export_mode=resolved_export_mode,
+                    console=console,
+                    input_fn=tui_input_fn,
+                )
+                resolved_export_mode = str(tui_res.get("export_mode") or resolved_export_mode)
+                sel_trial = dict(tui_res.get("selected_trial") or {})
+                buffered_report_html = tui_res.get("buffered_report_html") or ""
+            else:
+                sel_trial = dict(pareto_frontier.get("selected_trial") or {})
+                if effective_pareto:
+                    render_pareto_table(
+                        pareto_frontier,
+                        int(pareto_frontier.get("selected_index", 0)),
+                        console,
+                    )
+                    sel_label = escape_markup(str(sel_trial.get("label", "?")))
+                    console.print(
+                        f"      Selected trial: [bold]{sel_label}[/bold] "
+                        f"(scale={float(sel_trial.get('scale', effective_scale)):.2f})"
+                    )
+            effective_scale = float(sel_trial.get("scale", effective_scale))
+            active_layers = sel_trial.get("active_layers") or sorted(basis_per_layer)
+            active_set = {int(idx) for idx in active_layers}
+            basis_per_layer = {
+                int(idx): value for idx, value in basis_per_layer.items() if int(idx) in active_set
+            }
+        else:
+            console.print(
+                f"[bold cyan][3/4][/bold cyan] Headless mode (scale={effective_scale:.2f}, "
+                f"active_layers={len(basis_per_layer)})"
+            )
+    finally:
+        if hook_session is not None:
+            hook_session.close()
+        hook_session = None
+        live_session.clear()
+        _release_vram()
+
+    if resolved_export_mode == "quit":
+        return {
+            "aborted": True,
+            "export_mode": "quit",
+            "output_dir": None,
+            "lora_output_dir": None,
+            "model_id": push_to_hub or f"{base_stem}-Tenet",
+            "base_model": base_model,
+            "selected_layers": sorted(basis_per_layer),
+            "scale": effective_scale,
+        }
+
     final_selected = sorted(basis_per_layer)
+    if d_model <= 0 and final_selected:
+        d_model = int(basis_per_layer[final_selected[0]].shape[-1])
+    if pareto_frontier is None:
+        pareto_frontier = _single_trial_frontier(effective_scale, basis_per_layer)
+    report_trial = sel_trial or dict(pareto_frontier.get("selected_trial") or {})
 
     recipe = LancetRecipe(
         model_id=resolved_model_id,
@@ -374,13 +645,6 @@ def run_tenet_surgery(
         ),
     )
 
-    column_moments = (
-        (calib_meta or {}).get("column_moments") if isinstance(calib_meta, dict) else None
-    )
-    signed_target_dirs = (
-        (calib_meta or {}).get("signed_target_dirs") if isinstance(calib_meta, dict) else None
-    )
-
     cg_kwargs: dict[str, Any] = (
         {
             "column_gating": True,
@@ -390,104 +654,6 @@ def run_tenet_surgery(
         if effective_column_gating
         else {}
     )
-
-    if is_moe:
-        apply_result = apply_moe_lancet_recipe_streaming(
-            src_dir,
-            output_path,
-            basis_per_layer,
-            expert_profiles,
-            scale=effective_scale,
-            min_selectivity_threshold=float(preset_cfg["min_selectivity_threshold"]),
-            shared_expert_damping=float(preset_cfg["shared_expert_damping"]),
-            quant_snap=quant_snap,
-            **cg_kwargs,
-        )
-    else:
-        apply_result = apply_lancet_recipe_streaming(
-            src_dir,
-            output_path,
-            recipe,
-            quant_snap=quant_snap,
-            **cg_kwargs,
-        )
-
-    if topology["has_mtp"]:
-        synchronize_speculative_drafter_streaming(
-            output_path,
-            basis_per_layer,
-            output_dir=output_path,
-            scale=effective_scale,
-            num_hidden_layers=num_hidden_layers,
-        )
-
-    save_lancet_recipe(recipe, output_path)
-
-    if is_moe:
-        flat_profiles: dict[str, dict[str, float]] = {}
-        cka_scores: dict[str, float] = {}
-        for idx, prof in sorted(dict(expert_profiles).items(), key=lambda kv: int(kv[0])):
-            meta = dict(prof or {})
-            f_target = dict(meta.get("f_target") or meta.get("target_freqs") or {})
-            f_anchor = dict(meta.get("f_anchor") or meta.get("anchor_freqs") or {})
-            sel_weights = meta.get("selective_weights")
-            if isinstance(sel_weights, torch.Tensor):
-                sel_list = [float(v) for v in sel_weights.detach().cpu().reshape(-1).tolist()]
-            elif isinstance(sel_weights, (list, tuple)):
-                sel_list = [float(v) for v in sel_weights]
-            else:
-                sel_dict = dict(meta.get("selectivity") or {})
-                n_fb = int(meta.get("num_experts") or len(sel_dict) or 0)
-                sel_list = [float(sel_dict.get(str(e), sel_dict.get(e, 0.0))) for e in range(n_fb)]
-            n_exp = int(meta.get("num_experts") or len(sel_list))
-            for e in range(n_exp):
-                key = f"layer_{int(idx)}.expert_{e}"
-                act = float(f_target.get(str(e), f_target.get(e, 0.0))) + float(
-                    f_anchor.get(str(e), f_anchor.get(e, 0.0))
-                )
-                flat_profiles[key] = {"activity": act}
-                cka_scores[key] = sel_list[e] if e < len(sel_list) else 0.0
-        output_stem = output_path.name
-        tier_profile = build_strata_tier_profile(flat_profiles, cka_scores)
-        toml_text = render_strata_toml(
-            output_stem,
-            base_model,
-            tier_profile,
-            gguf_filename=f"{output_stem}-Q4_K_M.gguf",
-        )
-        (output_path / "strata.toml").write_text(toml_text, encoding="utf-8")
-
-    quant_recipe = build_cka_quant_recipe(
-        final_selected,
-        int(num_hidden_layers or 0),
-        is_moe=is_moe,
-        has_linear_attn=bool(topology.get("has_linear_attn", False)),
-    )
-    quant_recipe_path = output_path / "cka_quant_recipe.json"
-    quant_recipe_path.write_text(
-        json.dumps(quant_recipe, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
-    moe_flag = " --moe" if is_moe else ""
-    output_stem = output_path.name
-    quantize_script = (
-        "#!/usr/bin/env bash\n"
-        "set -euo pipefail\n"
-        'SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\n'
-        'TARGET_QUANT="${1:-Q4_K_M}"\n'
-        f'INPUT_GGUF="${{2:-$SCRIPT_DIR/{output_stem}-F16.gguf}}"\n'
-        f'OUTPUT_GGUF="${{3:-$SCRIPT_DIR/{output_stem}-${{TARGET_QUANT}}.gguf}}"\n'
-        "GGUF_ARGS=()\n"
-        "while IFS= read -r arg; do\n"
-        '  [ -n "$arg" ] && GGUF_ARGS+=("$arg")\n'
-        "done < <(python3 -m sml.tenet_cli print-gguf-args"
-        ' --recipe "$SCRIPT_DIR/cka_quant_recipe.json" --target-quant "$TARGET_QUANT"'
-        + moe_flag
-        + ")\n"
-        'exec llama-quantize "${GGUF_ARGS[@]}" "$INPUT_GGUF" "$OUTPUT_GGUF" "$TARGET_QUANT"\n'
-    )
-    script_path = output_path / "quantize_tenet.sh"
-    script_path.write_text(quantize_script, encoding="utf-8")
-    script_path.chmod(0o755)
 
     serializable_calib_meta: dict[str, Any] = {}
     if isinstance(calib_meta, dict):
@@ -499,31 +665,267 @@ def run_tenet_surgery(
         if isinstance(column_moments, dict):
             serializable_calib_meta["column_moments_layers"] = len(column_moments)
 
-    readme_text = generate_community_tenet_model_card(
-        resolved_model_id,
-        base_model,
-        metrics=apply_result if isinstance(apply_result, dict) else None,
-        preset=str(preset_cfg.get("name") or "default"),
-        recipe_metadata={
-            "scale": effective_scale,
+    probes_sha = recipe.probes_sha256
+
+    def _write_full_bundle(dest: Path) -> None:
+        console.print(
+            f"[bold cyan][4/4][/bold cyan] Streaming full checkpoint surgery -> "
+            f"[bold]{escape_markup(str(dest))}[/bold]"
+        )
+        dest.mkdir(parents=True, exist_ok=True)
+        if is_moe:
+            apply_result = apply_moe_lancet_recipe_streaming(
+                src_dir,
+                dest,
+                basis_per_layer,
+                expert_profiles,
+                scale=effective_scale,
+                min_selectivity_threshold=float(preset_cfg["min_selectivity_threshold"]),
+                shared_expert_damping=float(preset_cfg["shared_expert_damping"]),
+                quant_snap=quant_snap,
+                **cg_kwargs,
+            )
+        else:
+            apply_result = apply_lancet_recipe_streaming(
+                src_dir,
+                dest,
+                recipe,
+                quant_snap=quant_snap,
+                **cg_kwargs,
+            )
+
+        if topology["has_mtp"]:
+            synchronize_speculative_drafter_streaming(
+                dest,
+                basis_per_layer,
+                output_dir=dest,
+                scale=effective_scale,
+                num_hidden_layers=num_hidden_layers,
+            )
+
+        save_lancet_recipe(recipe, dest)
+
+        if is_moe:
+            flat_profiles: dict[str, dict[str, float]] = {}
+            cka_scores: dict[str, float] = {}
+            for idx, prof in sorted(dict(expert_profiles).items(), key=lambda kv: int(kv[0])):
+                meta = dict(prof or {})
+                f_target = dict(meta.get("f_target") or meta.get("target_freqs") or {})
+                f_anchor = dict(meta.get("f_anchor") or meta.get("anchor_freqs") or {})
+                sel_weights = meta.get("selective_weights")
+                if isinstance(sel_weights, torch.Tensor):
+                    sel_list = [float(v) for v in sel_weights.detach().cpu().reshape(-1).tolist()]
+                elif isinstance(sel_weights, (list, tuple)):
+                    sel_list = [float(v) for v in sel_weights]
+                else:
+                    sel_dict = dict(meta.get("selectivity") or {})
+                    n_fb = int(meta.get("num_experts") or len(sel_dict) or 0)
+                    sel_list = [
+                        float(sel_dict.get(str(e), sel_dict.get(e, 0.0))) for e in range(n_fb)
+                    ]
+                n_exp = int(meta.get("num_experts") or len(sel_list))
+                for e in range(n_exp):
+                    key = f"layer_{int(idx)}.expert_{e}"
+                    act = float(f_target.get(str(e), f_target.get(e, 0.0))) + float(
+                        f_anchor.get(str(e), f_anchor.get(e, 0.0))
+                    )
+                    flat_profiles[key] = {"activity": act}
+                    cka_scores[key] = sel_list[e] if e < len(sel_list) else 0.0
+            output_stem = dest.name
+            tier_profile = build_strata_tier_profile(flat_profiles, cka_scores)
+            toml_text = render_strata_toml(
+                output_stem,
+                base_model,
+                tier_profile,
+                gguf_filename=f"{output_stem}-Q4_K_M.gguf",
+            )
+            (dest / "strata.toml").write_text(toml_text, encoding="utf-8")
+
+        quant_recipe = build_cka_quant_recipe(
+            final_selected,
+            int(num_hidden_layers or 0),
+            is_moe=is_moe,
+            has_linear_attn=bool(topology.get("has_linear_attn", False)),
+        )
+        quant_recipe_path = dest / "cka_quant_recipe.json"
+        quant_recipe_path.write_text(
+            json.dumps(quant_recipe, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+        moe_flag = " --moe" if is_moe else ""
+        output_stem = dest.name
+        quantize_script = (
+            "#!/usr/bin/env bash\n"
+            "set -euo pipefail\n"
+            'SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\n'
+            'TARGET_QUANT="${1:-Q4_K_M}"\n'
+            f'INPUT_GGUF="${{2:-$SCRIPT_DIR/{output_stem}-F16.gguf}}"\n'
+            f'OUTPUT_GGUF="${{3:-$SCRIPT_DIR/{output_stem}-${{TARGET_QUANT}}.gguf}}"\n'
+            "GGUF_ARGS=()\n"
+            "while IFS= read -r arg; do\n"
+            '  [ -n "$arg" ] && GGUF_ARGS+=("$arg")\n'
+            "done < <(python3 -m sml.tenet_cli print-gguf-args"
+            ' --recipe "$SCRIPT_DIR/cka_quant_recipe.json" --target-quant "$TARGET_QUANT"'
+            + moe_flag
+            + ")\n"
+            'exec llama-quantize "${GGUF_ARGS[@]}" "$INPUT_GGUF" "$OUTPUT_GGUF" "$TARGET_QUANT"\n'
+        )
+        script_path = dest / "quantize_tenet.sh"
+        script_path.write_text(quantize_script, encoding="utf-8")
+        script_path.chmod(0o755)
+
+        readme_text = generate_community_tenet_model_card(
+            resolved_model_id,
+            base_model,
+            metrics=apply_result if isinstance(apply_result, dict) else None,
+            preset=str(preset_cfg.get("name") or "default"),
+            recipe_metadata={
+                "scale": effective_scale,
+                "selected_layers": final_selected,
+                "arch_kind": topology["arch_kind"],
+                "probes_sha256": probes_sha,
+                "calibration": serializable_calib_meta,
+            },
+            is_moe=is_moe,
+            has_mtp=bool(topology["has_mtp"]),
+            is_vlm=bool(topology["is_vlm"]),
+        )
+        (dest / "README.md").write_text(readme_text, encoding="utf-8")
+
+    def _resolve_report_path(dest: Path) -> Path:
+        if report_html is None:
+            return dest / "surgery_report.html"
+        requested = Path(report_html).expanduser()
+        if requested.suffix.lower() in (".html", ".htm"):
+            return requested
+        return requested / "surgery_report.html"
+
+    def _maybe_write_report(dest: Path) -> None:
+        if not (report_html or buffered_report_html):
+            return
+        html_text = buffered_report_html or render_surgery_report_html(
+            resolved_model_id, base_model, pareto_frontier, report_trial
+        )
+        report_path = _resolve_report_path(dest)
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(html_text, encoding="utf-8")
+
+    def _upload_bundle(dest: Path, repo_id: str) -> None:
+        console.print(
+            f"      Uploading [bold]{escape_markup(str(dest))}[/bold] -> "
+            f"[bold]{escape_markup(repo_id)}[/bold]..."
+        )
+        api = HfApi()
+        api.create_repo(repo_id=repo_id, repo_type="model", private=not public, exist_ok=True)
+        api.upload_folder(repo_id=repo_id, folder_path=str(dest), repo_type="model")
+
+    def _export_lora(dest: Path, hub_id: str | None) -> None:
+        fmt_label = escape_markup(resolved_lora_format)
+        console.print(
+            f"[bold cyan][4/4][/bold cyan] Streaming {fmt_label} LoRA export -> "
+            f"[bold]{escape_markup(str(dest))}[/bold]"
+        )
+        validate_clean_lora_dir(dest, src_dir, error_cls=TenetConfigError)
+        export_lancet_peft_lora_streaming(
+            src_dir,
+            dest,
+            basis_per_layer,
+            expert_profiles=expert_profiles,
+            scale=effective_scale,
+            min_selectivity_threshold=float(preset_cfg["min_selectivity_threshold"]),
+            shared_expert_damping=float(preset_cfg["shared_expert_damping"]),
+            column_gating=effective_column_gating,
+            column_moments=column_moments,
+            signed_target_dirs=signed_target_dirs,
+            lora_format=resolved_lora_format,
+            model_id=hub_id or dest.name,
+            base_model=base_model,
+            effective_lora_hub_id=hub_id,
+            probes_sha256=probes_sha,
+            preset=str(preset_cfg.get("name") or "default"),
+            is_vlm=bool(topology["is_vlm"]),
+        )
+
+    if resolved_export_mode == "full":
+        _write_full_bundle(full_output_path)
+        _maybe_write_report(full_output_path)
+        if push_to_hub:
+            _upload_bundle(full_output_path, push_to_hub)
+        return {
+            "output_dir": str(full_output_path),
+            "lora_output_dir": None,
+            "export_mode": "full",
+            "model_id": resolved_model_id,
+            "base_model": base_model,
             "selected_layers": final_selected,
             "arch_kind": topology["arch_kind"],
-            "probes_sha256": recipe.probes_sha256,
+            "is_moe": is_moe,
+            "has_mtp": bool(topology["has_mtp"]),
+            "is_vlm": bool(topology["is_vlm"]),
+            "scale": effective_scale,
+            "probes_sha256": probes_sha,
             "calibration": serializable_calib_meta,
-        },
-        is_moe=is_moe,
-        has_mtp=bool(topology["has_mtp"]),
-        is_vlm=bool(topology["is_vlm"]),
-    )
-    (output_path / "README.md").write_text(readme_text, encoding="utf-8")
+            "hardware": hw_plan.to_dict(),
+        }
 
+    if resolved_export_mode == "lora":
+        lora_output_path = (
+            Path(lora_dir).expanduser()
+            if lora_dir
+            else (
+                Path(output_dir).expanduser()
+                if output_dir
+                else Path.cwd() / f"{base_stem}-Tenet-LoRA"
+            )
+        )
+        effective_lora_hub_id = lora_hub_id or push_to_hub
+        _export_lora(lora_output_path, effective_lora_hub_id)
+        _maybe_write_report(lora_output_path)
+        if effective_lora_hub_id:
+            _upload_bundle(lora_output_path, effective_lora_hub_id)
+        return {
+            "output_dir": str(lora_output_path),
+            "lora_output_dir": str(lora_output_path),
+            "export_mode": "lora",
+            "model_id": effective_lora_hub_id or resolved_model_id,
+            "base_model": base_model,
+            "selected_layers": final_selected,
+            "arch_kind": topology["arch_kind"],
+            "is_moe": is_moe,
+            "has_mtp": bool(topology["has_mtp"]),
+            "is_vlm": bool(topology["is_vlm"]),
+            "scale": effective_scale,
+            "probes_sha256": probes_sha,
+            "calibration": serializable_calib_meta,
+            "hardware": hw_plan.to_dict(),
+        }
+
+    lora_output_path = (
+        Path(lora_dir).expanduser()
+        if lora_dir
+        else full_output_path.with_name(f"{full_output_path.name}-LoRA")
+    )
+    effective_lora_hub_id = lora_hub_id or (f"{push_to_hub}-LoRA" if push_to_hub else None)
+    validate_clean_lora_dir(lora_output_path, src_dir, full_output_path, error_cls=TenetConfigError)
+    if push_to_hub and effective_lora_hub_id and push_to_hub == effective_lora_hub_id:
+        raise TenetConfigError(
+            "--push-to-hub and --lora-hub-id must differ when exporting both artifacts."
+        )
+
+    _write_full_bundle(full_output_path)
+    _export_lora(lora_output_path, effective_lora_hub_id)
+    _maybe_write_report(full_output_path)
+    if report_html is None:
+        _maybe_write_report(lora_output_path)
     if push_to_hub:
-        api = HfApi()
-        api.create_repo(repo_id=push_to_hub, repo_type="model", private=not public, exist_ok=True)
-        api.upload_folder(repo_id=push_to_hub, folder_path=str(output_path), repo_type="model")
+        _upload_bundle(full_output_path, push_to_hub)
+    if effective_lora_hub_id:
+        _upload_bundle(lora_output_path, effective_lora_hub_id)
 
     return {
-        "output_dir": str(output_path),
+        "output_dir": str(full_output_path),
+        "lora_output_dir": str(lora_output_path),
+        "lora_model_id": effective_lora_hub_id or lora_output_path.name,
+        "export_mode": "both",
         "model_id": resolved_model_id,
         "base_model": base_model,
         "selected_layers": final_selected,
@@ -532,8 +934,9 @@ def run_tenet_surgery(
         "has_mtp": bool(topology["has_mtp"]),
         "is_vlm": bool(topology["is_vlm"]),
         "scale": effective_scale,
-        "probes_sha256": recipe.probes_sha256,
+        "probes_sha256": probes_sha,
         "calibration": serializable_calib_meta,
+        "hardware": hw_plan.to_dict(),
     }
 
 

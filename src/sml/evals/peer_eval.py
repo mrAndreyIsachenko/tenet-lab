@@ -60,7 +60,14 @@ def normalize_deliberation_tags(text: str) -> str:
                 out = out.replace(tag, "<think>")
                 break
     if "</think>" not in out:
-        for tag in ("<|/thought|>", "<channel|>", "<|thought|/>", "</thought>", "</reasoning>"):
+        for tag in (
+            "<|/thought|>",
+            "<channel|>",
+            "<|thought/>",
+            "<|thought|/>",
+            "</thought>",
+            "</reasoning>",
+        ):
             if tag in out:
                 out = out.replace(tag, "</think>")
                 break

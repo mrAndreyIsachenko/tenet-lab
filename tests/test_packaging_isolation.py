@@ -13,14 +13,20 @@ import sys
 
 sys.modules['duckdb'] = None
 sys.modules['sqlglot'] = None
+sys.modules['peft'] = None
 
 import importlib
 
 mods = [
     'sml.cli',
+    'sml.tenet_cli',
+    'sml.tui',
     'sml.data',
     'sml.data.contrastive_gate',
     'sml.surgery',
+    'sml.surgery.hardware',
+    'sml.surgery.live_hooks',
+    'sml.surgery.lora_export',
     'sml.surgery.subspace',
     'sml.surgery.pareto',
     'sml.surgery.gguf_lora',
@@ -78,7 +84,7 @@ def test_pyproject_dependency_groups() -> None:
         assert not any(d.startswith(pkg) for d in deps)
         assert any(d.startswith(pkg) for d in opt["envs"])
 
-    for pkg in ("safetensors", "transformers", "accelerate"):
+    for pkg in ("safetensors", "transformers", "accelerate", "rich"):
         assert any(d.startswith(pkg) for d in deps)
 
     only_include = data["tool"]["hatch"]["build"]["targets"]["sdist"]["only-include"]

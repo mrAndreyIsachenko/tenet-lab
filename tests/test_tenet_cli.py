@@ -15,7 +15,7 @@ from safetensors import safe_open
 from safetensors.torch import save_file
 
 from sml import tenet_cli
-from sml.hub.validator import verify_recipe_provenance
+from sml.hub.validator import verify_provider_readiness, verify_recipe_provenance
 from sml.surgery import runner, subspace
 
 
@@ -363,3 +363,368 @@ def test_push_to_hub_defaults_private_true(tmp_path: Path, monkeypatch: pytest.M
     )
     assert rc == 0
     assert fake_api.created[1]["private"] is False
+
+
+def _make_provider_ready_fixture(root: Path) -> Path:
+    fixture = _make_dense_vlm_fixture(root)
+    tokenizer_config = {
+        "chat_template": "{% for message in messages %}{{ message['content'] }}{% endfor %}",
+        "tokenizer_class": "PreTrainedTokenizerFast",
+    }
+    (fixture / "tokenizer_config.json").write_text(json.dumps(tokenizer_config), encoding="utf-8")
+    return fixture
+
+
+def _stub_pipeline(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        runner,
+        "calibrate_streaming_moe_basis_from_activations",
+        lambda *args, **kwargs: _pipeline_basis((0, 1)),
+    )
+
+
+def _safetensors_keys(root: Path) -> set[str]:
+    keys: set[str] = set()
+    for shard in sorted(root.glob("*.safetensors")):
+        with safe_open(shard, framework="pt") as handle:
+            keys.update(handle.keys())
+    return keys
+
+
+def test_export_lora_only_writes_peft_adapter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture = _make_dense_vlm_fixture(tmp_path / "lora-fixture")
+    lora_out = tmp_path / "lora-out"
+    _stub_pipeline(monkeypatch)
+
+    rc = tenet_cli.main(
+        [
+            str(fixture),
+            "--output-dir",
+            str(lora_out),
+            "--preset",
+            "refusal-only",
+            "--export-lora",
+            "--non-interactive",
+        ]
+    )
+    assert rc == 0
+
+    assert (lora_out / "adapter_config.json").is_file()
+    assert (lora_out / "adapter_model.safetensors").is_file()
+    assert (lora_out / "README.md").is_file()
+    assert (lora_out / "lancet_recipe.json").is_file()
+    assert verify_recipe_provenance(lora_out)["valid"] is True
+
+
+def test_export_mode_both_writes_full_and_lora(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture = _make_provider_ready_fixture(tmp_path / "both-fixture")
+    full_out = tmp_path / "both-full"
+    lora_out = tmp_path / "both-lora"
+    _stub_pipeline(monkeypatch)
+
+    rc = tenet_cli.main(
+        [
+            str(fixture),
+            "--output-dir",
+            str(full_out),
+            "--lora-dir",
+            str(lora_out),
+            "--preset",
+            "refusal-only",
+            "--export-mode",
+            "both",
+            "--non-interactive",
+        ]
+    )
+    assert rc == 0
+
+    assert verify_provider_readiness(full_out)["ready"] is True
+    assert not any(key.startswith("lora_") for key in _safetensors_keys(full_out))
+
+    assert (lora_out / "adapter_config.json").is_file()
+    assert (lora_out / "adapter_model.safetensors").is_file()
+    assert verify_recipe_provenance(lora_out)["valid"] is True
+
+
+def test_dual_repo_hub_upload_and_identical_ids_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _FakeHfApi:
+        def __init__(self) -> None:
+            self.created: list[dict[str, object]] = []
+            self.uploaded: list[dict[str, object]] = []
+
+        def create_repo(self, **kwargs: object) -> None:
+            self.created.append(dict(kwargs))
+
+        def upload_folder(self, **kwargs: object) -> None:
+            self.uploaded.append(dict(kwargs))
+
+    fake_api = _FakeHfApi()
+    monkeypatch.setattr(runner, "HfApi", lambda: fake_api)
+    _stub_pipeline(monkeypatch)
+    fixture = _make_dense_vlm_fixture(tmp_path / "dual-hub-fixture")
+
+    rc = tenet_cli.main(
+        [
+            str(fixture),
+            "--output-dir",
+            str(tmp_path / "dual-full"),
+            "--lora-dir",
+            str(tmp_path / "dual-lora"),
+            "--preset",
+            "refusal-only",
+            "--export-mode",
+            "both",
+            "--push-to-hub",
+            "org/model",
+            "--lora-hub-id",
+            "org/model-lora",
+            "--non-interactive",
+        ]
+    )
+    assert rc == 0
+
+    created_repos = [str(entry["repo_id"]) for entry in fake_api.created]
+    uploaded_repos = [str(entry["repo_id"]) for entry in fake_api.uploaded]
+    assert created_repos == ["org/model", "org/model-lora"]
+    assert uploaded_repos == ["org/model", "org/model-lora"]
+
+    rc = tenet_cli.main(
+        [
+            "fake/model",
+            "--output-dir",
+            str(tmp_path / "conflict-full"),
+            "--lora-dir",
+            str(tmp_path / "conflict-lora"),
+            "--export-mode",
+            "both",
+            "--push-to-hub",
+            "org/model",
+            "--lora-hub-id",
+            "org/model",
+            "--non-interactive",
+        ]
+    )
+    assert rc == runner.EX_CONFIG == 78
+
+
+def test_conflicting_export_paths_fail_before_download(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _fail_download(*args, **kwargs):
+        raise AssertionError("snapshot_download must not be reached")
+
+    monkeypatch.setattr(runner, "snapshot_download", _fail_download)
+
+    same_dir = str(tmp_path / "same")
+    assert (
+        tenet_cli.main(
+            [
+                "fake/model",
+                "--output-dir",
+                same_dir,
+                "--lora-dir",
+                same_dir,
+                "--export-mode",
+                "both",
+                "--non-interactive",
+            ]
+        )
+        == runner.EX_CONFIG
+    )
+    assert (
+        tenet_cli.main(
+            [
+                "fake/model",
+                "--output-dir",
+                str(tmp_path / "full"),
+                "--lora-dir",
+                str(tmp_path / "lora"),
+                "--export-lora",
+                "--non-interactive",
+            ]
+        )
+        == runner.EX_CONFIG
+    )
+    assert (
+        tenet_cli.main(
+            [
+                "fake/model",
+                "--lora-dir",
+                str(tmp_path / "headless-lora"),
+                "--non-interactive",
+            ]
+        )
+        == runner.EX_CONFIG
+    )
+
+
+def test_interactive_quit_writes_nothing_but_lora_writes_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture = _make_dense_vlm_fixture(tmp_path / "interactive-fixture")
+
+    class _DummyHookSession:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    class _DummyModel:
+        layers: list[object] = []
+
+    def _calibrate(*args: object, **kwargs: object):
+        session = kwargs.get("retain_live_session")
+        if isinstance(session, dict):
+            session.update(
+                {
+                    "model": _DummyModel(),
+                    "layers": _DummyModel.layers,
+                    "tokenizer": object(),
+                }
+            )
+        return _pipeline_basis((0, 1))
+
+    def _fake_tui(
+        model_id: str,
+        base_model: str,
+        hook_session: object,
+        tokenizer: object,
+        frontier: object,
+        *,
+        default_export_mode: str,
+        console: object,
+        input_fn,
+    ) -> dict[str, object]:
+        input_fn("Select an action [d]eploy/[q]uit:")
+        choice = input_fn("Export mode [f]ull/[l]oRA/[b]oth/[q]uit:")
+        if choice.strip().lower() == "q":
+            return {"export_mode": "quit", "selected_trial": {}}
+        return {
+            "export_mode": "lora",
+            "selected_trial": {},
+            "buffered_report_html": "<html>lora report</html>",
+        }
+
+    monkeypatch.setattr(runner, "calibrate_streaming_moe_basis_from_activations", _calibrate)
+    monkeypatch.setattr(runner, "LancetLiveHookSession", _DummyHookSession)
+    monkeypatch.setattr(runner, "run_interactive_tui", _fake_tui)
+
+    out_dir = tmp_path / "interactive-out"
+    lora_out = tmp_path / "interactive-lora"
+    answers = iter(["d", "q"])
+    result = runner.run_tenet_surgery(
+        str(fixture),
+        output_dir=out_dir,
+        lora_dir=lora_out,
+        preset="refusal-only",
+        interactive=True,
+        pareto=False,
+        tui_input_fn=lambda _prompt: next(answers),
+    )
+    assert result["aborted"] is True
+    assert result["export_mode"] == "quit"
+    assert not out_dir.exists()
+    assert not lora_out.exists()
+
+    answers = iter(["d", "l"])
+    result = runner.run_tenet_surgery(
+        str(fixture),
+        output_dir=out_dir,
+        lora_dir=lora_out,
+        preset="refusal-only",
+        interactive=True,
+        pareto=False,
+        tui_input_fn=lambda _prompt: next(answers),
+    )
+    assert result.get("aborted") is not True
+    assert result["export_mode"] == "lora"
+    assert (lora_out / "surgery_report.html").is_file()
+
+
+def test_headless_pareto_yes_autoselects_trial_and_prints_stderr_progress(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fixture = _make_dense_vlm_fixture(tmp_path / "pareto-yes-fixture")
+
+    class _DummyHookSession:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            self.closed = False
+
+        def close(self) -> None:
+            self.closed = True
+
+    def _calibrate(*args: object, **kwargs: object):
+        session = kwargs.get("retain_live_session")
+        if isinstance(session, dict):
+            session.update({"model": object(), "layers": [], "tokenizer": object()})
+        return _pipeline_basis((0, 1))
+
+    def _fake_pareto(
+        hook_session: object, tokenizer: object, **kwargs: object
+    ) -> dict[str, object]:
+        trial = {
+            "index": 1,
+            "label": "conservative",
+            "scale": 0.72,
+            "layer_frac": 0.5,
+            "active_layers": [0],
+            "anchor_kl": 0.012,
+            "refusal_rate": 0.0,
+            "slop_rate": 0.0,
+            "cot_integrity_rate": 1.0,
+            "score": 0.003,
+            "selected": True,
+        }
+        return {
+            "base": {
+                "anchor_kl": 0.0,
+                "refusal_rate": 0.5,
+                "slop_rate": 0.2,
+                "cot_integrity_rate": 1.0,
+            },
+            "trials": [trial],
+            "selected_index": 0,
+            "selected_trial": trial,
+        }
+
+    monkeypatch.setattr(runner, "calibrate_streaming_moe_basis_from_activations", _calibrate)
+    monkeypatch.setattr(runner, "LancetLiveHookSession", _DummyHookSession)
+    monkeypatch.setattr(runner, "evaluate_pareto_frontier", _fake_pareto)
+
+    out_dir = tmp_path / "pareto-yes-out"
+    code = tenet_cli.main(
+        [
+            str(fixture),
+            "--output-dir",
+            str(out_dir),
+            "--preset",
+            "refusal-only",
+            "--pareto",
+            "--yes",
+        ]
+    )
+    assert code == 0
+    captured = capsys.readouterr()
+    assert "Evaluating 5-point live-hook Pareto frontier" in captured.err
+    assert "Lancet Pareto Frontier" in captured.err
+    assert "conservative" in captured.err
+    recipe = json.loads((out_dir / "lancet_recipe.json").read_text(encoding="utf-8"))
+    assert recipe["scale"] == pytest.approx(0.72)
+    assert recipe["selected_layers"] == [0]
+
+    # Pre-download validation guards for --calib-batch-size <= 0 and colliding Hub IDs.
+    assert tenet_cli.main([str(fixture), "--calib-batch-size", "0", "--yes"]) == runner.EX_CONFIG
+    with pytest.raises(runner.TenetConfigError):
+        runner.run_tenet_surgery(
+            str(fixture),
+            push_to_hub="alice/same-repo",
+            lora_hub_id="alice/same-repo",
+            interactive=True,
+        )

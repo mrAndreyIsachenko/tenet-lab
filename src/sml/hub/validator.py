@@ -76,6 +76,10 @@ MOE_V3_ARCHITECTURES = {
     "Hunyuan4MoeForCausalLM",
     "HYV4FlashForConditionalGeneration",
     "Hy4MoeForCausalLM",
+    "Llama4ForConditionalGeneration",
+    "Llama4ForCausalLM",
+    "Qwen3VLForConditionalGeneration",
+    "Qwen3VLMoeForConditionalGeneration",
 }
 
 # Canonical Tenet v3 lineup (6 MoE models) whose config architectures
