@@ -49,6 +49,32 @@ except ImportError:  # pragma: no cover
 
 try:  # gradio is optional so pure functions work in plain CI runs
     import gradio as gr
+    import gradio_client.utils as _gc_utils
+
+    _orig_get_type = getattr(_gc_utils, "get_type", None)
+    _orig_js_to_py = getattr(_gc_utils, "_json_schema_to_python_type", None)
+
+    if callable(_orig_get_type):
+
+        def _patched_get_type(schema: Any) -> str:
+            if isinstance(schema, bool):
+                return "Any" if schema else "Nothing"
+            if not isinstance(schema, dict):
+                return "Any"
+            return _orig_get_type(schema)
+
+        _gc_utils.get_type = _patched_get_type  # type: ignore[attr-defined]
+
+    if callable(_orig_js_to_py):
+
+        def _patched_js_to_py(schema: Any, defs: Any = None) -> str:
+            if isinstance(schema, bool):
+                return "Any" if schema else "Nothing"
+            if not isinstance(schema, dict):
+                return "Any"
+            return _orig_js_to_py(schema, defs)
+
+        _gc_utils._json_schema_to_python_type = _patched_js_to_py  # type: ignore[attr-defined]
 
     HAS_GRADIO = True
 except ImportError:  # pragma: no cover
