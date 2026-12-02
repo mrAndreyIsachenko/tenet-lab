@@ -552,7 +552,7 @@ def calibrate_streaming_moe_basis_from_activations(
                 mat = mat.reshape(1, -1)
             if mat.shape[0] == 0:
                 return
-            mat64 = mat.to(dtype=torch.float64, device="cpu")
+            mat64 = mat.to(device="cpu").to(dtype=torch.float64)
             if group == "target":
                 slot["sum_target"] = (
                     mat64.sum(dim=0)
@@ -576,15 +576,16 @@ def calibrate_streaming_moe_basis_from_activations(
         moments_handles: list[Any] = []
         _slot_map: dict[int, dict[str, Any]] = {}
         _expert_ctx: dict[int, dict[str, Any]] = {}
+
+        def _slice(vec: torch.Tensor, st: dict[str, Any]) -> torch.Tensor:
+            return vec[int(st["start"]) : int(st["end"])]
+
         for idx in layer_bases:
             layer = layers[idx]
             components = get_moe_layer_components(layer)
             selective_layer = expert_profiles.get(idx, {}).get("selective_indices") or []
             state: dict[str, Any] = {"start": 0, "end": 0, "group": ""}
-
-            def _slice(vec: torch.Tensor, _state: dict[str, Any] = state) -> torch.Tensor:
-                start, end = int(_state["start"]), int(_state["end"])
-                return vec[start:end]
+            _slot_map[idx] = state
 
             if components["o_proj"] is not None:
 
@@ -592,7 +593,7 @@ def calibrate_streaming_moe_basis_from_activations(
                     _mod: Any, args: Any, _out: Any, _idx: int = idx, _state: dict[str, Any] = state
                 ) -> None:
                     act = args[0].detach().reshape(-1, args[0].shape[-1]).to(torch.float32)
-                    _accum(_slot(_idx, "o_proj"), _state["group"], _slice(act))
+                    _accum(_slot(_idx, "o_proj"), _state["group"], _slice(act, _state))
 
                 moments_handles.append(components["o_proj"].register_forward_hook(_o_proj_hook))
 
@@ -604,7 +605,7 @@ def calibrate_streaming_moe_basis_from_activations(
                     _mod: Any, args: Any, _out: Any, _idx: int = idx, _state: dict[str, Any] = state
                 ) -> None:
                     act = args[0].detach().reshape(-1, args[0].shape[-1]).to(torch.float32)
-                    _accum(_slot(_idx, "o_proj"), _state["group"], _slice(act))
+                    _accum(_slot(_idx, "o_proj"), _state["group"], _slice(act, _state))
 
                 moments_handles.append(mod.register_forward_hook(_hybrid_hook))
 
@@ -620,7 +621,7 @@ def calibrate_streaming_moe_basis_from_activations(
                         _state: dict[str, Any] = state,
                     ) -> None:
                         act = args[0].detach().reshape(-1, args[0].shape[-1]).to(torch.float32)
-                        _accum(_slot(_idx, "mlp_down_proj"), _state["group"], _slice(act))
+                        _accum(_slot(_idx, "mlp_down_proj"), _state["group"], _slice(act, _state))
 
                     moments_handles.append(mlp_down.register_forward_hook(_mlp_hook))
                 continue
@@ -642,8 +643,9 @@ def calibrate_streaming_moe_basis_from_activations(
                         _state: dict[str, Any] = state,
                         _gate: Any = gate_fn,
                     ) -> None:
-                        h_act = args[0].detach().to(torch.float32)
-                        _state["gate_act"] = torch.sigmoid(_gate(h_act).to(torch.float32)).reshape(
+                        raw_gate = _gate(args[0].detach())
+                        raw_gate = raw_gate[0] if isinstance(raw_gate, tuple) else raw_gate
+                        _state["gate_act"] = torch.sigmoid(raw_gate.to(torch.float32)).reshape(
                             -1, 1
                         )
 
@@ -661,7 +663,7 @@ def calibrate_streaming_moe_basis_from_activations(
                     gate_act = _state.get("gate_act")
                     if gate_act is not None and gate_act.shape[0] == act.shape[0]:
                         act = act * gate_act.to(act.device)
-                    _accum(_slot(_idx, "shared_down_proj"), _state["group"], _slice(act))
+                    _accum(_slot(_idx, "shared_down_proj"), _state["group"], _slice(act, _state))
 
                 moments_handles.append(shared_down.register_forward_hook(_shared_hook))
 
@@ -682,7 +684,9 @@ def calibrate_streaming_moe_basis_from_activations(
                     _state: dict[str, Any] = state,
                 ) -> None:
                     act = args[0].detach().reshape(-1, args[0].shape[-1]).to(torch.float32)
-                    _accum(_slot(_idx, "routed_expert_up_proj"), _state["group"], _slice(act))
+                    _accum(
+                        _slot(_idx, "routed_expert_up_proj"), _state["group"], _slice(act, _state)
+                    )
 
                 moments_handles.append(routed_up.register_forward_hook(_routed_up_hook))
 
@@ -722,8 +726,6 @@ def calibrate_streaming_moe_basis_from_activations(
                     _state["topk_idx"] = flat_i.detach().to(torch.long)
 
                 moments_handles.append(components["router"].register_forward_hook(_router_hook))
-
-            _slot_map[idx] = state
 
             experts = None
             for path in ("mlp.experts", "experts", "block_sparse_moe.experts"):
@@ -872,6 +874,8 @@ def calibrate_streaming_moe_basis_from_activations(
                         model(input_ids=enc["input_ids"].to(device))
                     for idx in _slot_map:
                         _finalize_experts(idx)
+                    for st in _slot_map.values():
+                        st.pop("gate_act", None)
             for (idx, key), slot in sums.items():
                 mean_target = (
                     (slot["sum_target"] / max(slot["n_target"], 1)).to(torch.float32).cpu()

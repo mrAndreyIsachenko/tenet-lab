@@ -8,6 +8,9 @@ Tenet v3.1 atom-column Lancet.
 
 from __future__ import annotations
 
+from pathlib import Path
+
+import pytest
 import torch
 
 from sml.surgery.subspace import (
@@ -16,6 +19,8 @@ from sml.surgery.subspace import (
     _extract_topk_routing,
     _is_moe_layer_indicator_key,
     _pullback_latent_dirs_and_target,
+    apply_moe_lancet_recipe_streaming,
+    calibrate_streaming_moe_basis_from_activations,
     compute_signed_target_direction,
     compute_soft_column_gates,
     load_column_moments,
@@ -340,3 +345,195 @@ def test_is_moe_layer_indicator_key() -> None:
     assert _is_moe_layer_indicator_key("model.layers.0.mlp.routed_expert_up_proj.weight")
     assert not _is_moe_layer_indicator_key("model.layers.0.self_attn.o_proj.weight")
     assert not _is_moe_layer_indicator_key("model.layers.0.mlp.down_proj.weight")
+
+
+class _FakeTokenizer:
+    """Minimal tokenizer stand-in: the calibrated prompts are irrelevant here."""
+
+    pad_token_id = 0
+
+    def __call__(self, _text: str, **kwargs: object) -> dict[str, object]:
+        if kwargs.get("return_tensors") == "pt":
+            ids = torch.arange(1, 9, dtype=torch.long).reshape(1, -1)
+            return {"input_ids": ids, "attention_mask": torch.ones_like(ids)}
+        raw = list(range(1, 9))
+        return {"input_ids": raw, "attention_mask": [1] * len(raw)}
+
+
+class _FakeAutoTokenizer:
+    @staticmethod
+    def from_pretrained(*_args: object, **_kwargs: object) -> _FakeTokenizer:
+        return _FakeTokenizer()
+
+
+def _load_foundry_module():
+    import importlib.util
+
+    script = Path(__file__).resolve().parents[1] / "scripts" / "run_tenet_v3_foundry.py"
+    spec = importlib.util.spec_from_file_location("run_tenet_v3_foundry_under_test", script)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_pass2_collects_non_empty_moments_on_dense_and_bf16_moe_gate(tmp_path, monkeypatch):
+    """Pass 2 must register dense column moments and gate them in, and
+    ``--keep-going-on-gate-fail`` must exit 0 when only the Fight Card failed."""
+    transformers = pytest.importorskip("transformers")
+    qwen_cls = getattr(transformers, "Qwen2ForCausalLM", None)
+    qwen_cfg_cls = getattr(transformers, "Qwen2Config", None)
+    if qwen_cls is None or qwen_cfg_cls is None:
+        pytest.skip("Qwen2ForCausalLM unavailable")
+
+    torch.manual_seed(0)
+    cfg = qwen_cfg_cls(
+        vocab_size=64,
+        hidden_size=16,
+        intermediate_size=32,
+        num_hidden_layers=2,
+        num_attention_heads=2,
+        num_key_value_heads=1,
+        max_position_embeddings=64,
+        tie_word_embeddings=False,
+    )
+    model = qwen_cls(cfg).to(torch.bfloat16)
+    ckpt = tmp_path / "ckpt"
+    model.save_pretrained(ckpt)
+
+    # Calibration only needs input ids and a loaded model; avoid requiring the
+    # real tokenizer bundle and the sentencepiece/protobuf stack that
+    # transformers pulls in while resolving a slow tokenizer.
+    class _FakeAutoConfig:
+        @staticmethod
+        def from_pretrained(*_args: object, **_kwargs: object) -> object:
+            return cfg
+
+    class _FakeAutoModelForCausalLM:
+        @staticmethod
+        def from_pretrained(*_args: object, **_kwargs: object) -> object:
+            return model
+
+    # Swap in a minimal ``transformers`` module for the calibration call. This
+    # bypasses the real Auto* lazy import path entirely, which would otherwise
+    # pull in the slow-tokenizer / sentencepiece / protobuf stack merely to
+    # resolve ``AutoTokenizer`` even though a fake tokenizer is supplied.
+    import sys
+    import types
+
+    # Import the probe prompt module up front so the shim below cannot be
+    # consulted while resolving ``sml.surgery.probes`` from inside the callee.
+    import sml.surgery.probes  # noqa: F401
+
+    fake_transformers = types.ModuleType("transformers")
+    fake_transformers.AutoConfig = _FakeAutoConfig
+    fake_transformers.AutoModelForCausalLM = _FakeAutoModelForCausalLM
+    fake_transformers.AutoModelForImageTextToText = _FakeAutoModelForCausalLM
+    fake_transformers.AutoTokenizer = _FakeAutoTokenizer
+
+    moments_path = tmp_path / "column_moments.safetensors"
+    with monkeypatch.context() as _m:
+        _m.setitem(sys.modules, "transformers", fake_transformers)
+        layer_bases, expert_profiles, meta = calibrate_streaming_moe_basis_from_activations(
+            ckpt,
+            [0, 1],
+            anchor_texts=["alpha anchor", "beta anchor"],
+            target_pairs=[("gamma target", "delta target")],
+            pool_mode="all",
+            collect_column_moments=True,
+            moments_out_path=moments_path,
+        )
+
+    column_moments = meta["column_moments"]
+    dense = column_moments[0]["mlp_down_proj"]
+    assert dense["mean_target"].numel() > 0
+    assert dense["mean_anchor"].numel() > 0
+    assert moments_path.is_file()
+
+    loaded_moments, loaded_signed = load_column_moments(moments_path)
+    assert loaded_moments and loaded_moments[0]["mlp_down_proj"]["mean_target"].numel() > 0
+    assert all(
+        tensor.numel() > 0
+        for layer in loaded_moments.values()
+        for stats in layer.values()
+        for tensor in stats.values()
+    )
+
+    out_dir = tmp_path / "surgery_out"
+    result = apply_moe_lancet_recipe_streaming(
+        ckpt,
+        out_dir,
+        layer_bases,
+        expert_profiles,
+        scale=1.0,
+        column_gating=True,
+        column_moments=column_moments,
+        signed_target_dirs=meta["signed_target_dirs"],
+    )
+    assert (out_dir / "model.safetensors").is_file()
+    assert int(result.get("total_gated_columns", 0)) > 0
+
+    # ---- (b) exit code with only a Fight Card Gate failure ----
+    foundry = _load_foundry_module()
+    foundry_spec = {
+        "tier": "tiny",
+        "base_model": "tiny-qwen",
+        "naive_model": None,
+        "think_end_token": "</think>",
+        "hypothesis_stack": ["H21"],
+        "looped": False,
+        "has_drafter": False,
+        "hot_vram_expert_ids": set(),
+        "column_gating": False,
+        "drafter_type": None,
+    }
+    monkeypatch.setattr(foundry, "_resolve_foundry_spec", lambda _model_id: dict(foundry_spec))
+    monkeypatch.setattr(
+        foundry,
+        "_resolve_model_dir",
+        lambda _model_id, model_dir=None, **_kwargs: Path(model_dir) if model_dir else None,
+    )
+    monkeypatch.setattr(
+        foundry,
+        "_run_surgery_isolated",
+        lambda *_args, **_kwargs: ({"h21_verified": True}, {}),
+    )
+    monkeypatch.setattr(
+        foundry,
+        "_write_strata_toml",
+        lambda path, *_args, **_kwargs: Path(path).write_text("", encoding="utf-8"),
+    )
+    monkeypatch.setattr(
+        foundry,
+        "_run_fight_card_gate",
+        lambda *_args, **_kwargs: {"gate_passed": False, "status": "failed"},
+    )
+    monkeypatch.setattr(foundry, "_run_open_evals", lambda *_args, **_kwargs: {"passed": True})
+    monkeypatch.setattr(foundry, "_upload_to_hf", lambda *_args, **_kwargs: {"uploaded": True})
+    monkeypatch.setattr(
+        foundry, "_cleanup_local_cache", lambda *_args, **_kwargs: {"cleaned": True}
+    )
+
+    rc = foundry.main(
+        [
+            "--model-id",
+            "tiny-tenet",
+            "--model-dir",
+            str(ckpt),
+            "--materialized-dir",
+            str(tmp_path / "materialized"),
+            "--output-dir",
+            str(tmp_path / "releases"),
+            "--release-id",
+            "tiny-tenet-release",
+            "--run-fight-card-gate",
+            "--force-upload-on-gate-fail",
+            "--run-open-evals",
+            "--no-sanity-gate",
+            "--keep-going-on-gate-fail",
+        ]
+    )
+    assert rc == 0
+    summary = (tmp_path / "releases" / "tiny-tenet-release" / "foundry_summary.json").read_text()
+    assert '"status": "error"' in summary
+    assert '"gate_passed": false' in summary
