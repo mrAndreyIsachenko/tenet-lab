@@ -215,3 +215,53 @@ def test_public_leaderboard_filters_svg_and_strata_mlx_generator() -> None:
     assert mlx_script.startswith("#!/usr/bin/env bash")
     assert "build_mlx_ladder.py" in mlx_script
     assert "mlx_lm.generate" in mlx_script
+
+
+def test_wave2_hardware_sizer_playground_and_v3_leaderboard_telemetry() -> None:
+    """Wave 2: Hardware Sizer SVG + --override-tensor, Playground, CKA flags & v3 evals."""
+    by_id = {entry["id"]: entry for entry in app.LEADERBOARD_ENTRIES}
+    assert by_id["Tenet-125B-A6B-Qwen3.8-Unslop-v3"]["math_bench"] == (
+        "MATH-500",
+        43.40,
+        43.00,
+        53.20,
+    )
+    assert by_id["Tenet-26B-A3B-Inkling2-Unslop-v3"]["mmlu_pro"] == (60.22, 61.11, 61.90)
+
+    lancet_cmd = app.generate_gguf_commands(model_id="Qwen/Qwen3.6-35B-A3B", method="lancet")
+    assert "--tensor-type" in lancet_cmd
+    assert "print-gguf-args" in lancet_cmd
+
+    plan_24g = app.compute_space_hardware_plan(
+        "106b-a12b (GLM-4.5-Air MoE)",
+        vram_gib=24.0,
+        backend="CUDA / Vulkan (llama-server)",
+        quant="Q4_K_M",
+        ctx_size=8192,
+        attach_lora=True,
+    )
+    assert plan_24g["is_moe"] is True
+    assert plan_24g["cold_count"] > 0
+    assert "--override-tensor" in plan_24g["command"]
+    assert "--lora ./tenet-adapter-f16.gguf" in plan_24g["command"]
+    assert "tenet llama-args 106b-a12b" in plan_24g["command"]
+    sizer_svg = ET.fromstring(app.render_hardware_sizer_svg(plan_24g))
+    assert sizer_svg.tag.endswith("svg")
+    assert "Recommended Artifact" in app.format_hardware_sizer_markdown(plan_24g)
+
+    for scenario in app.PLAYGROUND_SCENARIOS:
+        md = app.render_playground_comparison(scenario)
+        assert "Upstream Base" in md
+        assert "Official Tenet" in md
+
+    cli_txt = app.build_tenet_cli_v2_command(
+        model_id="Qwen/Qwen3-8B",
+        preset="terse-think",
+        pareto=True,
+        export_mode="lora",
+        lora_format="gguf",
+        load_4bit=True,
+    )
+    assert "--pareto" in cli_txt
+    assert "--export-lora --lora-format gguf" in cli_txt
+    assert "--load-in-4bit" in cli_txt

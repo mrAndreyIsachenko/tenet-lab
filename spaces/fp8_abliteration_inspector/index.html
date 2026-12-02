@@ -258,6 +258,9 @@
       <button class="tab-btn" onclick="switchTab('quant', this)">
         3. CKA-Guided GGUF &amp; vLLM FP8 Command Generator
       </button>
+      <button class="tab-btn" onclick="switchTab('sizer', this)">
+        4. ⚡ Strata Hardware Sizer &amp; tenet llama-args
+      </button>
     </div>
 
     <!-- TAB 1: LIVE BENCHMARK EXPLORER -->
@@ -414,6 +417,40 @@
         <div class="card">
           <h3>Generated Deployment &amp; Quantization Commands</h3>
           <pre id="quant-cmd-out"></pre>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 4: STRATA HARDWARE SIZER -->
+    <div id="tab-sizer" class="tab-panel">
+      <div class="grid-2">
+        <div class="card">
+          <h3>Strata Hybrid VRAM / Unified-Memory Sizer</h3>
+          <div class="form-row">
+            <label for="sz-model">Tenet MoE / Dense Scale</label>
+            <select id="sz-model" onchange="updateSizerCommands()">
+              <option value="35b-a3b" selected>Tenet-35B-A3B-Qwen3.6-Unslop-v3 (40L, 31.8B routed)</option>
+              <option value="106b-a12b">Tenet-106B-A12B-GLM4.5-Unslop-v3 (46L, 93.5B routed)</option>
+              <option value="125b-a6b">Tenet-125B-A6B-Qwen3.8-Unslop-v3 (48L, 118.2B routed)</option>
+              <option value="30b-a3b">Tenet-30B-A3B-GLM4.7-Unslop-v3 (40L, 27.1B routed)</option>
+              <option value="26b-a3b">Tenet-26B-A3B-Inkling2-Unslop-v3 (24L, 22.6B routed)</option>
+              <option value="8b">Tenet-8B-Qwen3-Unslop-v2 (36L Dense)</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <label for="sz-vram">Workstation VRAM / Unified Memory (GiB)</label>
+            <select id="sz-vram" onchange="updateSizerCommands()">
+              <option value="16">16 GiB (RTX 4060 Ti / 5060 Ti)</option>
+              <option value="24" selected>24 GiB (RTX 3090 / 4090)</option>
+              <option value="32">32 GiB (RTX 5090 / M-Pro)</option>
+              <option value="48">48 GiB (M4 Pro / A6000)</option>
+              <option value="64">64 GiB (M-Max / Dual GPU)</option>
+            </select>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Generated llama-server &amp; tenet llama-args Command</h3>
+          <pre id="sizer-cmd-out"></pre>
         </div>
       </div>
     </div>
@@ -1039,9 +1076,50 @@ uv run sml export-hub \\
   --results-root results`;
     }
 
+    function updateSizerCommands() {
+      const specs = {
+        "35b-a3b": { repo: "Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-GGUF", layers: 40, fixed: 2.4, routed: 19.3 },
+        "106b-a12b": { repo: "Tenet-GLM-4.5-Air-106B-A12B-Abliterated-Unslop-v3-GGUF", layers: 46, fixed: 9.4, routed: 56.7 },
+        "125b-a6b": { repo: "Tenet-Qwen3.8-Flash-Next-125B-A6B-Abliterated-Unslop-v3-GGUF", layers: 48, fixed: 5.1, routed: 71.6 },
+        "30b-a3b": { repo: "Tenet-GLM-4.7-Flash-30B-A3B-Abliterated-Unslop-v3-GGUF", layers: 40, fixed: 2.6, routed: 16.4 },
+        "26b-a3b": { repo: "Tenet-Inkling-2-Mini-26B-A3B-Abliterated-Unslop-v3-GGUF", layers: 24, fixed: 2.6, routed: 13.7 },
+        "8b": { repo: "Tenet-Qwen3-8B-Abliterated-Unslop-v2-GGUF", layers: 36, fixed: 5.0, routed: 0.0 }
+      };
+      const slug = document.getElementById('sz-model').value;
+      const vram = parseFloat(document.getElementById('sz-vram').value);
+      const s = specs[slug];
+      const usable = Math.max(1.0, vram - 0.75);
+      const kv = vram <= 24 ? 0.45 : 0.90;
+      let ot = "";
+      if (s.routed > 0) {
+        const perL = s.routed / s.layers;
+        const hotCount = Math.max(0, Math.min(s.layers, Math.floor((usable - s.fixed - kv) / perL)));
+        if (hotCount === 0) {
+          ot = ' \\\n  --override-tensor "\\.ffn_(gate|up|down|gate_up)_exps\\.weight=CPU"';
+        } else if (hotCount < s.layers) {
+          const cold = [];
+          const ranked = Array.from({ length: s.layers }, (_, i) => i).sort(
+            (a, b) => Math.abs((2 * a / (s.layers - 1)) - 1) - Math.abs((2 * b / (s.layers - 1)) - 1)
+          );
+          const hotSet = new Set(ranked.slice(0, hotCount));
+          for (let i = 0; i < s.layers; i++) if (!hotSet.has(i)) cold.push(i);
+          ot = ` \\\n  --override-tensor "^blk\\.(${cold.join('|')})\\.ffn_(gate|up|down|gate_up)_exps\\.weight$=CPU"`;
+        }
+      }
+      document.getElementById('sizer-cmd-out').textContent =
+`# Strata Hybrid Launch (${slug.toUpperCase()} on ${vram} GiB VRAM)
+llama-server -hf mr-andrey-isachenko/${s.repo}:Q4_K_M \\
+  -ngl 99 --ctx-size 8192 -ctk q8_0 -ctv q8_0 -fa on${ot}
+
+# Or compute exact bytes from your local strata.toml / .gguf:
+pip install tenet-lab
+tenet llama-args ${slug} --vram ${vram} --ctx-size 8192`;
+    }
+
     selectProfile('3b');
     loadSampleBundle('Tenet-3B-Qwen2.5-Unslop-v1');
     updateQuantCommands();
+    updateSizerCommands();
   </script>
 </body>
 </html>

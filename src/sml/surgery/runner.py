@@ -818,14 +818,14 @@ def run_tenet_surgery(
         api.create_repo(repo_id=repo_id, repo_type="model", private=not public, exist_ok=True)
         api.upload_folder(repo_id=repo_id, folder_path=str(dest), repo_type="model")
 
-    def _export_lora(dest: Path, hub_id: str | None) -> None:
+    def _export_lora(dest: Path, hub_id: str | None) -> dict[str, Any]:
         fmt_label = escape_markup(resolved_lora_format)
         console.print(
             f"[bold cyan][4/4][/bold cyan] Streaming {fmt_label} LoRA export -> "
             f"[bold]{escape_markup(str(dest))}[/bold]"
         )
         validate_clean_lora_dir(dest, src_dir, error_cls=TenetConfigError)
-        export_lancet_peft_lora_streaming(
+        return export_lancet_peft_lora_streaming(
             src_dir,
             dest,
             basis_per_layer,
@@ -878,13 +878,14 @@ def run_tenet_surgery(
             )
         )
         effective_lora_hub_id = lora_hub_id or push_to_hub
-        _export_lora(lora_output_path, effective_lora_hub_id)
+        lora_res = _export_lora(lora_output_path, effective_lora_hub_id)
         _maybe_write_report(lora_output_path)
         if effective_lora_hub_id:
             _upload_bundle(lora_output_path, effective_lora_hub_id)
         return {
             "output_dir": str(lora_output_path),
             "lora_output_dir": str(lora_output_path),
+            "gguf_lora_path": lora_res.get("gguf_lora_path"),
             "export_mode": "lora",
             "model_id": effective_lora_hub_id or resolved_model_id,
             "base_model": base_model,
@@ -912,7 +913,7 @@ def run_tenet_surgery(
         )
 
     _write_full_bundle(full_output_path)
-    _export_lora(lora_output_path, effective_lora_hub_id)
+    lora_res = _export_lora(lora_output_path, effective_lora_hub_id)
     _maybe_write_report(full_output_path)
     if report_html is None:
         _maybe_write_report(lora_output_path)
@@ -924,6 +925,7 @@ def run_tenet_surgery(
     return {
         "output_dir": str(full_output_path),
         "lora_output_dir": str(lora_output_path),
+        "gguf_lora_path": lora_res.get("gguf_lora_path"),
         "lora_model_id": effective_lora_hub_id or lora_output_path.name,
         "export_mode": "both",
         "model_id": resolved_model_id,
