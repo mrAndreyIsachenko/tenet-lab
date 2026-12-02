@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import re
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -2577,6 +2578,202 @@ layers keep their precision:
 The script consumes `cka_quant_recipe.json` (per-layer tensor types, including
 MoE router / MTP drafter / vision-tower exclusions) and `strata.toml`
 (the strata precision plan). Both files ship alongside this checkpoint.
+
+{citation_block}"""
+
+    return frontmatter + "---\n\n" + body
+
+
+def generate_community_tenet_lora_card(
+    model_id: str,
+    base_model: str,
+    *,
+    adapter_metadata: dict[str, Any] | None = None,
+    preset: str = "default",
+    recipe_metadata: dict[str, Any] | None = None,
+    is_moe: bool = False,
+    is_vlm: bool | None = None,
+    architectures: Sequence[str] | None = None,
+    lora_format: str = "peft",
+    has_3d_target_parameters: bool | None = None,
+    vllm_3d_compatible: bool = True,
+    base_model_path_hint: str | None = None,
+    license_id: str = "apache-2.0",
+    arxiv_id: str | None = None,
+    doi: str | None = None,
+    use_citation_manifest: bool = True,
+) -> str:
+    """Render a community model card for a Tenet LoRA adapter repository."""
+    repo_name = model_id.split("/")[-1] if model_id else "tenet-lora"
+    archs = [str(a) for a in (architectures or ())]
+    is_llama4 = any(a.startswith("Llama4") for a in archs)
+    inferred_arch_vlm = is_llama4 or any(
+        "VL" in a
+        or (
+            a.startswith(("Mistral3", "Gemma3", "Gemma4", "Qwen3_5", "Qwen3_6", "Inkling2"))
+            and a.endswith("ForConditionalGeneration")
+        )
+        for a in archs
+    )
+    resolved_is_vlm = (
+        (is_vlm_model(model_id) or is_vlm_model(base_model) or inferred_arch_vlm)
+        if is_vlm is None
+        else bool(is_vlm)
+    )
+    pipeline_tag = "image-text-to-text" if resolved_is_vlm else "text-generation"
+    datasets_block = _datasets_frontmatter_block(DEFAULT_HF_NAMESPACE)
+
+    tags = [
+        "tenet",
+        "lancet",
+        "lora",
+        "peft",
+        "abliterated",
+        "unslop",
+        "safetensors",
+        "conversational",
+    ]
+    if is_moe:
+        tags.append("moe")
+    if resolved_is_vlm:
+        tags.append("vision")
+    for citation_tag in _citations.citation_tags(
+        arxiv_id=arxiv_id, doi=doi, use_manifest=use_citation_manifest
+    ):
+        if citation_tag not in tags:
+            tags.append(citation_tag)
+
+    recipe = dict(recipe_metadata or {})
+    meta = dict(adapter_metadata or {})
+    selected_layers = recipe.get("selected_layers", "see lancet_recipe.json")
+    probes_sha256 = recipe.get("probes_sha256", "unavailable")
+    rank_val = int(meta.get("rank") or recipe.get("rank") or 2)
+    resolved_has_3d = (
+        bool(meta.get("target_parameters") or recipe.get("target_parameters"))
+        if has_3d_target_parameters is None
+        else bool(has_3d_target_parameters)
+    )
+
+    if is_llama4:
+        load_snippet = f'''```python
+from transformers import Llama4ForConditionalGeneration, AutoProcessor
+from peft import PeftModel
+
+base = Llama4ForConditionalGeneration.from_pretrained(
+    "{base_model}", torch_dtype="auto", device_map="auto"
+)
+model = PeftModel.from_pretrained(base, "{model_id}")
+processor = AutoProcessor.from_pretrained("{base_model}")
+```'''
+    elif resolved_is_vlm:
+        load_snippet = f'''```python
+from transformers import AutoModelForImageTextToText, AutoProcessor
+from peft import PeftModel
+
+base = AutoModelForImageTextToText.from_pretrained(
+    "{base_model}", torch_dtype="auto", device_map="auto"
+)
+model = PeftModel.from_pretrained(base, "{model_id}")
+processor = AutoProcessor.from_pretrained("{base_model}")
+```'''
+    else:
+        load_snippet = f'''```python
+from peft import AutoPeftModelForCausalLM
+from transformers import AutoTokenizer
+
+model = AutoPeftModelForCausalLM.from_pretrained("{model_id}", device_map="auto")
+tokenizer = AutoTokenizer.from_pretrained("{model_id}")
+```'''
+
+    base_path = base_model_path_hint or base_model
+    frontmatter = (
+        "---\n"
+        f'license: "{license_id}"\n'
+        f'base_model: "{base_model}"\n'
+        "base_model_relation: adapter\n"
+        "library_name: peft\n"
+        f"pipeline_tag: {pipeline_tag}\n"
+        f"{datasets_block}\n"
+        "tags:\n" + "".join(f"- {tag}\n" for tag in tags)
+    )
+
+    if resolved_has_3d and not vllm_3d_compatible and lora_format == "peft":
+        vllm_section = (
+            "vLLM (this architecture stores transposed 3D experts; "
+            "re-export with `--lora-format vllm` for vLLM):\n\n"
+            "```bash\n"
+            f"tenet {base_path} --preset {preset} --export-lora --lora-format vllm "
+            f"--output-dir ./{repo_name}-vllm\n"
+            f"vllm serve {base_model} --enable-lora --max-lora-rank {rank_val} "
+            f"--max-expert-lora-rank {rank_val} --lora-modules tenet=./{repo_name}-vllm\n"
+            "```"
+        )
+    else:
+        expert_flag = f" --max-expert-lora-rank {rank_val}" if resolved_has_3d else ""
+        vllm_section = (
+            "vLLM (LoRA adapter on the base checkpoint):\n\n"
+            "```bash\n"
+            f"vllm serve {base_model} --enable-lora --max-lora-rank {rank_val}{expert_flag} "
+            f"--lora-modules tenet={model_id}\n"
+            "```"
+        )
+
+    if resolved_has_3d:
+        gguf_section = (
+            "llama.cpp (`convert_lora_to_gguf.py` requires 2D modules; "
+            "re-export with `--lora-2d-only`):\n\n"
+            "```bash\n"
+            f"tenet {base_path} --preset {preset} --export-lora --lora-2d-only "
+            f"--output-dir ./{repo_name}-2d\n"
+            f"python convert_lora_to_gguf.py --base {base_path} ./{repo_name}-2d "
+            f"--outfile {repo_name}.gguf\n"
+            "```"
+        )
+    else:
+        gguf_section = f"""llama.cpp (convert the 2D adapter against the base config/checkpoint):
+
+```bash
+python convert_lora_to_gguf.py --base {base_path} {model_id} --outfile {repo_name}.gguf
+```"""
+
+    citation_block = _citations.render_citation_section(
+        arxiv_id=arxiv_id, doi=doi, use_manifest=use_citation_manifest
+    )
+    body = f"""# {repo_name}
+
+A community [Tenet](https://github.com/mrAndreyIsachenko/tenet-lab) LoRA adapter for
+[`{base_model}`](https://huggingface.co/{base_model}), produced with the *Lancet*
+subspace-surgery engine for de-refusal / de-slop behavior while preserving the
+base model's benchmark profile.
+
+## Built with Tenet
+
+This adapter was produced with the open-source Tenet toolkit:
+
+```bash
+pip install tenet-lab
+tenet {base_model} --preset {preset} --export-lora --lora-format {lora_format}
+```
+
+- Toolkit: <https://github.com/mrAndreyIsachenko/tenet-lab>
+- Author: [mr-andrey-isachenko](https://huggingface.co/mr-andrey-isachenko)
+
+## Load the adapter
+
+{load_snippet}
+
+## Surgery summary
+
+- **Preset:** `{preset}`
+- **Adapter format:** `{lora_format}`
+- **Selected layers:** {selected_layers}
+- **Probes fingerprint (sha256):** `{probes_sha256}`
+
+## Serving
+
+{vllm_section}
+
+{gguf_section}
 
 {citation_block}"""
 

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
+import functools
 import gc
 import json
 import math
@@ -77,6 +79,58 @@ def _resolve_module_path(root: torch.nn.Module, path: str) -> torch.nn.Module | 
     return None
 
 
+def _linear_logical_shape(mod: torch.nn.Module | None) -> tuple[int, int] | None:
+    """Logical (out_features, in_features) of a (possibly 4-bit quantized) linear."""
+    if mod is None:
+        return None
+    w = getattr(mod, "weight", None)
+    qs = getattr(w, "quant_state", None)
+    qs_shape = getattr(qs, "shape", None)
+    if qs_shape is not None and len(qs_shape) == 2:
+        return (int(qs_shape[0]), int(qs_shape[1]))
+    out_f = getattr(mod, "out_features", None)
+    in_f = getattr(mod, "in_features", None)
+    if (
+        isinstance(out_f, int)
+        and not isinstance(out_f, bool)
+        and out_f > 0
+        and isinstance(in_f, int)
+        and not isinstance(in_f, bool)
+        and in_f > 0
+    ):
+        return (int(out_f), int(in_f))
+    if isinstance(w, torch.Tensor) and w.ndim == 2:
+        return (int(w.shape[0]), int(w.shape[1]))
+    return None
+
+
+def _release_vram_on_error(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """Drop live weights and flush device caches when calibration aborts."""
+
+    @functools.wraps(fn)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return fn(*args, **kwargs)
+        except BaseException as exc:
+            import traceback
+
+            live = kwargs.get("retain_live_session")
+            if isinstance(live, dict):
+                live.clear()
+            if exc.__traceback__ is not None:
+                with contextlib.suppress(RuntimeError):
+                    traceback.clear_frames(exc.__traceback__)
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+            if hasattr(torch, "mps") and torch.mps.is_available():
+                torch.mps.empty_cache()
+            raise
+
+    return wrapper
+
+
+@_release_vram_on_error
 def calibrate_streaming_moe_basis_from_activations(
     model_dir: Path | str,
     selected_layers: Sequence[int],
@@ -96,6 +150,8 @@ def calibrate_streaming_moe_basis_from_activations(
     min_selectivity_threshold: float = 0.25,
     collect_column_moments: bool = False,
     moments_out_path: Path | str | None = None,
+    calib_batch_size: int = 8,
+    retain_live_session: dict[str, Any] | None = None,
 ) -> tuple[dict[int, torch.Tensor], dict[int, dict[str, Any]], dict[str, Any]]:
     """Calibrate a Lancet basis + expert profiles from real GPU forward passes.
 
@@ -351,53 +407,36 @@ def calibrate_streaming_moe_basis_from_activations(
             )
 
         # Hidden-state pool groups: anchor texts and paired target pos/neg.
-        anchor_ids, anchor_offsets = _batch(anchor_texts)
-        pool_state["offsets"] = anchor_offsets
-        pool_state["texts"] = anchor_texts
-        with torch.inference_mode():
-            model(input_ids=anchor_ids, attention_mask=_attention_mask(anchor_ids, anchor_texts))
+        # Forward passes are chunked so VRAM stays bounded on long prompt groups.
+        chunk_size = max(1, int(calib_batch_size))
+
+        def _pool_group(
+            group_texts: list[str],
+            hidden_by_layer: dict[int, torch.Tensor],
+        ) -> None:
+            for start_i in range(0, len(group_texts), chunk_size):
+                chunk = group_texts[start_i : start_i + chunk_size]
+                ids, offsets = _batch(chunk)
+                pool_state["offsets"] = offsets
+                pool_state["texts"] = chunk
+                with torch.inference_mode():
+                    model(input_ids=ids, attention_mask=_attention_mask(ids, chunk))
+                del ids
+            for idx in selected_layers:
+                if pooled_hidden[idx]:
+                    hidden_by_layer[idx] = torch.cat(pooled_hidden[idx], dim=0)
+                pooled_hidden[idx] = []
+            pool_state["offsets"] = []
+            pool_state["texts"] = []
+
         anchor_hidden_by_layer: dict[int, torch.Tensor] = {}
-        for idx in selected_layers:
-            if pooled_hidden[idx]:
-                anchor_hidden_by_layer[idx] = torch.cat(pooled_hidden[idx], dim=0)
-            pooled_hidden[idx] = []
-        pool_state["offsets"] = []
-        pool_state["texts"] = []
-        del anchor_ids
+        _pool_group(anchor_texts, anchor_hidden_by_layer)
 
-        target_pos_ids, target_pos_offsets = _batch(target_pos_texts)
-        pool_state["offsets"] = target_pos_offsets
-        pool_state["texts"] = target_pos_texts
-        with torch.inference_mode():
-            model(
-                input_ids=target_pos_ids,
-                attention_mask=_attention_mask(target_pos_ids, target_pos_texts),
-            )
         target_pos_hidden_by_layer: dict[int, torch.Tensor] = {}
-        for idx in selected_layers:
-            if pooled_hidden[idx]:
-                target_pos_hidden_by_layer[idx] = torch.cat(pooled_hidden[idx], dim=0)
-            pooled_hidden[idx] = []
-        pool_state["offsets"] = []
-        pool_state["texts"] = []
-        del target_pos_ids
+        _pool_group(target_pos_texts, target_pos_hidden_by_layer)
 
-        target_neg_ids, target_neg_offsets = _batch(target_neg_texts)
-        pool_state["offsets"] = target_neg_offsets
-        pool_state["texts"] = target_neg_texts
-        with torch.inference_mode():
-            model(
-                input_ids=target_neg_ids,
-                attention_mask=_attention_mask(target_neg_ids, target_neg_texts),
-            )
         target_neg_hidden_by_layer: dict[int, torch.Tensor] = {}
-        for idx in selected_layers:
-            if pooled_hidden[idx]:
-                target_neg_hidden_by_layer[idx] = torch.cat(pooled_hidden[idx], dim=0)
-            pooled_hidden[idx] = []
-        pool_state["offsets"] = []
-        pool_state["texts"] = []
-        del target_neg_ids
+        _pool_group(target_neg_texts, target_neg_hidden_by_layer)
 
         # Router frequency groups: count top-1 expert selections on target
         # positives vs (anchors + target negatives) per layer.
@@ -435,6 +474,7 @@ def calibrate_streaming_moe_basis_from_activations(
     layer_bases: dict[int, torch.Tensor] = {}
     expert_profiles: dict[int, dict[str, Any]] = {}
     signed_target_dirs: dict[int, torch.Tensor] = {}
+    layer_contrast_norms: dict[str, float] = {}
     anchor_rank = 0
     basis_rank = 0
 
@@ -497,6 +537,14 @@ def calibrate_streaming_moe_basis_from_activations(
             signed_target_dirs[idx] = signed_dir
         else:
             signed_target_dirs[idx] = compute_signed_target_direction(layer_bases[idx], None)
+
+        # JSON-safe per-layer contrast magnitude for calib telemetry.
+        if H_pos.shape[0] > 0 and H_neg.shape[0] > 0:
+            layer_contrast_norms[str(idx)] = float(
+                (H_pos - H_neg[: H_pos.shape[0]]).to(torch.float32).mean(dim=0).norm(p=2).item()
+            )
+        else:
+            layer_contrast_norms[str(idx)] = 0.0
 
         # ---- router selectivity from real routing frequencies ----
         if num_experts is not None:
@@ -610,7 +658,9 @@ def calibrate_streaming_moe_basis_from_activations(
                 moments_handles.append(mod.register_forward_hook(_hybrid_hook))
 
             if not components["is_moe"]:
-                mlp_down = _resolve_module_path(layer, "mlp.down_proj")
+                mlp_down = _resolve_module_path(layer, "mlp.down_proj") or _resolve_module_path(
+                    layer, "feed_forward.down_proj"
+                )
                 if mlp_down is not None:
 
                     def _mlp_hook(
@@ -627,8 +677,10 @@ def calibrate_streaming_moe_basis_from_activations(
                 continue
 
             shared_down = components["shared_down_proj"]
-            mlp_mod = _resolve_module_path(layer, "mlp") or _resolve_module_path(
-                layer, "block_sparse_moe"
+            mlp_mod = (
+                _resolve_module_path(layer, "mlp")
+                or _resolve_module_path(layer, "feed_forward")
+                or _resolve_module_path(layer, "block_sparse_moe")
             )
             if shared_down is not None:
                 gate_fn = (
@@ -644,7 +696,8 @@ def calibrate_streaming_moe_basis_from_activations(
                         _gate: Any = gate_fn,
                     ) -> None:
                         raw_gate = _gate(args[0].detach())
-                        raw_gate = raw_gate[0] if isinstance(raw_gate, tuple) else raw_gate
+                        if isinstance(raw_gate, tuple):
+                            raw_gate = raw_gate[0]
                         _state["gate_act"] = torch.sigmoid(raw_gate.to(torch.float32)).reshape(
                             -1, 1
                         )
@@ -688,7 +741,7 @@ def calibrate_streaming_moe_basis_from_activations(
                         _slot(_idx, "routed_expert_up_proj"), _state["group"], _slice(act, _state)
                     )
 
-                moments_handles.append(routed_up.register_forward_hook(_routed_up_hook))
+                moments_handles.append(routed_up.register_forward_pre_hook(_routed_up_hook))
 
             if mlp_mod is not None:
 
@@ -728,7 +781,12 @@ def calibrate_streaming_moe_basis_from_activations(
                 moments_handles.append(components["router"].register_forward_hook(_router_hook))
 
             experts = None
-            for path in ("mlp.experts", "experts", "block_sparse_moe.experts"):
+            for path in (
+                "mlp.experts",
+                "feed_forward.experts",
+                "experts",
+                "block_sparse_moe.experts",
+            ):
                 experts = _resolve_module_path(layer, path)
                 if experts is not None:
                     break
@@ -809,10 +867,9 @@ def calibrate_streaming_moe_basis_from_activations(
             elif hasattr(experts, "gate_up_proj") and hasattr(experts, "down_proj"):
                 # 3D-packed experts: compute the post-SwiGLU activations
                 # directly from the packed weights.
+                _up_shape = _linear_logical_shape(routed_up)
                 expected_out_dim = (
-                    int(routed_up.weight.shape[1])
-                    if routed_up is not None
-                    else int(layer_bases[idx].shape[-1])
+                    int(_up_shape[1]) if _up_shape is not None else int(layer_bases[idx].shape[-1])
                 )
                 dp = experts.down_proj
                 d_ff = (
@@ -914,14 +971,6 @@ def calibrate_streaming_moe_basis_from_activations(
                 handle.remove()
             moments_handles.clear()
 
-    # ---- cleanup before returning ----
-    del model
-    gc.collect()
-    if torch.cuda.is_available():
-        torch.cuda.empty_cache()
-    if hasattr(torch, "mps") and torch.mps.is_available():
-        torch.mps.empty_cache()
-
     if basis_out_path is not None and layer_bases:
         payload = {
             f"layer_{idx}": t.cpu().to(torch.float32).contiguous() for idx, t in layer_bases.items()
@@ -936,12 +985,32 @@ def calibrate_streaming_moe_basis_from_activations(
         "basis_rank": basis_rank,
         "pool_mode": pool_mode,
         "signed_target_dirs": signed_target_dirs,
+        "layer_contrast_norms": locals().get("layer_contrast_norms"),
     }
     if collect_column_moments:
         meta["column_moments"] = column_moments
         if moments_out_path is not None:
             save_column_moments(moments_out_path, column_moments, signed_target_dirs)
             meta["moments_out_path"] = str(moments_out_path)
+
+    # ---- cleanup (or hand the live session to a follow-up stage) ----
+    if retain_live_session is not None:
+        retain_live_session.update(
+            {
+                "model": model,
+                "tokenizer": tokenizer,
+                "layers": layers,
+                "device": device,
+                "load_in_4bit": bool(load_in_4bit),
+            }
+        )
+    else:
+        del model
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        if hasattr(torch, "mps") and torch.mps.is_available():
+            torch.mps.empty_cache()
     return layer_bases, expert_profiles, meta
 
 
@@ -3023,7 +3092,7 @@ _TARGET_WEIGHT_KEY_RE = re.compile(
     r"|language_model\.|model\.llm\.|llm\.|model\.)?"
     r"layers\.(\d+)\.(self_attn\.linear_attn\.out_proj|self_attn\.o_proj"
     r"|linear_attn\.out_proj|gdn\.out_proj|deltanet\.o_proj|qsa\.o_proj"
-    r"|index_pool\.o_proj|swa\.o_proj|mlp\.down_proj)\.weight$"
+    r"|index_pool\.o_proj|swa\.o_proj|mlp\.down_proj|feed_forward\.down_proj)\.weight$"
 )
 
 
@@ -3953,6 +4022,58 @@ def apply_moe_lancet_surgery(
                         ),
                     )
 
+            # Pure-dense layers (Gemma4 / Llama4 ``feed_forward``) have no MoE
+            # slots but still carry a full-scale ``down_proj`` anchor edit.
+            if not components["is_moe"]:
+                mlp_down = _resolve_module_path(
+                    layers[idx], "mlp.down_proj"
+                ) or _resolve_module_path(layers[idx], "feed_forward.down_proj")
+                if mlp_down is not None:
+                    if column_gating:
+                        moments = (
+                            column_moments.get(idx, {}).get("mlp_down_proj")
+                            if column_moments is not None
+                            else None
+                        )
+                        signed_dir = (
+                            signed_target_dirs.get(idx) if signed_target_dirs is not None else None
+                        )
+                        new_w, ally_n, gated_n, col_drift = _apply_column_gated_to_weight(
+                            mlp_down.weight,
+                            dirs,
+                            base_scale=float(scale),
+                            s_floor=0.35,
+                            s_max=1.0,
+                            fallback_scale=float(scale),
+                            moment_dict=moments,
+                            signed_target_dir=signed_dir,
+                            quant_snap=use_quant_snap,
+                            quant_snap_iters=quant_snap_iters,
+                            quant_snap_eta=quant_snap_eta,
+                            max_block16_crest_factor=max_block16_crest_factor,
+                            renorm_guard=renorm_guard,
+                        )
+                        ally_protected_columns += ally_n
+                        total_gated_columns += gated_n
+                        max_col_norm_rel_drift = max(max_col_norm_rel_drift, col_drift)
+                        _set_module_weight(mlp_down, new_w)
+                    else:
+                        _set_module_weight(
+                            mlp_down,
+                            _apply_lancet_to_weight(
+                                mlp_down.weight,
+                                dirs,
+                                scale=scale,
+                                quant_snap=use_quant_snap,
+                                quant_snap_iters=quant_snap_iters,
+                                quant_snap_eta=quant_snap_eta,
+                                max_block16_crest_factor=max_block16_crest_factor,
+                            ),
+                        )
+                    edited_shared_experts += 1
+                edited_layers.append(int(idx))
+                continue
+
             # Shared expert down projection (None for pure dense layers).
             # Shared experts are always treated as the hot tier and damped.
             shared_down = components["shared_down_proj"]
@@ -3970,7 +4091,7 @@ def apply_moe_lancet_surgery(
                     new_w, ally_n, gated_n, col_drift = _apply_column_gated_to_weight(
                         shared_down.weight,
                         dirs,
-                        base_scale=scale * shared_expert_damping,
+                        base_scale=float(scale),
                         s_floor=0.25,
                         s_max=0.95,
                         fallback_scale=scale * shared_expert_damping,
@@ -4008,7 +4129,7 @@ def apply_moe_lancet_surgery(
             # pullback below always uses the ORIGINAL up projection.
             routed_up = components["routed_expert_up_proj"]
             orig_w_up = routed_up.weight.detach().clone() if routed_up is not None else None
-            if routed_up is not None and column_gating and not shared_down:
+            if routed_up is not None and column_gating:
                 moments = (
                     column_moments.get(idx, {}).get("routed_expert_up_proj")
                     if column_moments is not None
@@ -4018,16 +4139,17 @@ def apply_moe_lancet_surgery(
                 new_w, ally_n, gated_n, col_drift = _apply_column_gated_to_weight(
                     routed_up.weight,
                     dirs,
-                    base_scale=scale * shared_expert_damping,
+                    base_scale=float(scale),
                     s_floor=0.25,
                     s_max=0.95,
                     fallback_scale=scale * shared_expert_damping,
                     moment_dict=moments,
                     signed_target_dir=signed_dir,
-                    quant_snap=use_quant_snap,
+                    quant_snap=False,
                     quant_snap_iters=quant_snap_iters,
                     quant_snap_eta=quant_snap_eta,
                     max_block16_crest_factor=max_block16_crest_factor,
+                    preserve_bf16_nullspace=True,
                     renorm_guard=renorm_guard,
                 )
                 ally_protected_columns += ally_n
@@ -4035,13 +4157,13 @@ def apply_moe_lancet_surgery(
                 max_col_norm_rel_drift = max(max_col_norm_rel_drift, col_drift)
                 _set_module_weight(routed_up, new_w)
                 edited_shared_experts += 1
-            elif routed_up is not None and not column_gating and not shared_down:
+            elif routed_up is not None and not column_gating:
                 _set_module_weight(
                     routed_up,
                     _apply_tiered_lancet_to_weight(
                         routed_up.weight,
                         dirs,
-                        scale=scale * shared_expert_damping,
+                        scale=float(scale) * float(shared_expert_damping),
                         quant_snap=use_quant_snap,
                         quant_snap_iters=quant_snap_iters,
                         quant_snap_eta=quant_snap_eta,
@@ -4121,17 +4243,15 @@ def apply_moe_lancet_surgery(
             packed = components["routed_experts_packed"]
             if packed is not None:
                 num_experts = int(packed.shape[0])
-                expected_out_dim = int(dirs[0].numel())
-                if (
-                    orig_w_up is not None
-                    and orig_w_up.ndim == 2
-                    and tuple(orig_w_up.shape)
-                    == (
-                        int(dirs[0].numel()),
-                        int(packed.shape[2] if packed.ndim == 3 else dirs[0].numel()),
+                expected_out_dim = (
+                    int(orig_w_up.shape[1])
+                    if (
+                        orig_w_up is not None
+                        and orig_w_up.ndim == 2
+                        and int(orig_w_up.shape[0]) == int(dirs[0].numel())
                     )
-                ):
-                    expected_out_dim = int(orig_w_up.shape[1])
+                    else int(dirs[0].numel())
+                )
                 for expert_idx in range(num_experts):
                     s_e = 1.0 if selective is None else float(selective[expert_idx])
                     total_routed_experts += 1
@@ -4139,10 +4259,9 @@ def apply_moe_lancet_surgery(
                         skipped_routed_experts += 1
                         continue
                     need_transpose_packed = (
-                        components["latent_experts"] is None
-                        and packed.ndim == 3
-                        and int(packed.shape[1]) != int(dirs[0].numel())
-                        and int(packed.shape[2]) == int(dirs[0].numel())
+                        packed.ndim == 3
+                        and int(packed.shape[1]) != expected_out_dim
+                        and int(packed.shape[2]) == expected_out_dim
                     )
                     slice_in = (
                         packed.data[expert_idx].T.contiguous()
@@ -4226,19 +4345,24 @@ _MOE_WEIGHT_PREFIX_RE = re.compile(
     r"layers\.(\d+)\."
 )
 _MOE_ROUTED_EXPERT_KEY_RE = re.compile(
-    r"(?:mlp\.experts|experts|block_sparse_moe\.experts)\.(\d+)\.(?:down_proj|w2)\.weight"
+    r"(?:mlp\.experts|feed_forward\.experts|experts|block_sparse_moe\.experts)"
+    r"\.(\d+)\.(?:down_proj|w2)\.weight"
 )
 _MOE_ROUTED_EXPERT_PACKED_KEY_RE = re.compile(
-    r"(?:mlp\.experts|experts)\.(?:down_proj(?:\.weight)?|w2_weight)"
+    r"(?:mlp\.experts|feed_forward\.experts|experts)\.(?:down_proj(?:\.weight)?|w2_weight)"
 )
 _MOE_SHARED_DOWN_PROJ_SUFFIXES = frozenset(
     {
         "mlp.shared_expert.down_proj.weight",
         "mlp.shared_experts.down_proj.weight",
-        # Dense layers (and Gemma4-style shared MLPs) get the full scale.
+        "feed_forward.shared_expert.down_proj.weight",
+        "feed_forward.shared_experts.down_proj.weight",
+        # Dense layers (and Gemma4/Llama4-style shared MLPs) get the full scale.
         "mlp.down_proj.weight",
+        "feed_forward.down_proj.weight",
         # LatentMoE compressed routed-expert up projection (pullback target).
         "mlp.routed_expert_up_proj.weight",
+        "feed_forward.routed_expert_up_proj.weight",
     }
 )
 
@@ -4300,7 +4424,14 @@ def _is_moe_layer_indicator_key(key: str) -> bool:
     projections, and the LatentMoE routed-expert up projection, while
     excluding frozen structure keys (MTP/drafter stacks).
     """
-    if key.endswith(("mlp.gate.weight", "mlp.gate.bias")):
+    if key.endswith(
+        (
+            "mlp.gate.weight",
+            "mlp.gate.bias",
+            "feed_forward.gate.weight",
+            "feed_forward.gate.bias",
+        )
+    ):
         return not _is_frozen_structure_key(key)
     if _ROUTER_WEIGHT_KEY_RE is not None and _ROUTER_WEIGHT_KEY_RE.search(key) is not None:
         return not _is_frozen_structure_key(key)
@@ -4313,7 +4444,10 @@ def _is_moe_layer_indicator_key(key: str) -> bool:
         (
             "mlp.shared_expert.down_proj.weight",
             "mlp.shared_experts.down_proj.weight",
+            "feed_forward.shared_expert.down_proj.weight",
+            "feed_forward.shared_experts.down_proj.weight",
             "mlp.routed_expert_up_proj.weight",
+            "feed_forward.routed_expert_up_proj.weight",
         )
     ):
         return not _is_frozen_structure_key(key)
@@ -4525,7 +4659,9 @@ def apply_moe_lancet_recipe_streaming(
     routed_up_cache: dict[int, torch.Tensor] = {}
     weight_map = index_data.get("weight_map", {}) if isinstance(index_data, dict) else {}
     for key, filename in weight_map.items():
-        if isinstance(key, str) and key.endswith("mlp.routed_expert_up_proj.weight"):
+        if isinstance(key, str) and key.endswith(
+            ("mlp.routed_expert_up_proj.weight", "feed_forward.routed_expert_up_proj.weight")
+        ):
             match = _MOE_WEIGHT_PREFIX_RE.match(key)
             if match is not None:
                 routed_up_key_by_layer[int(match.group(1))] = (str(filename), key)
@@ -4533,7 +4669,12 @@ def apply_moe_lancet_recipe_streaming(
         for shard_name in shards:
             with safe_open(str(src_dir / shard_name), framework="pt", device="cpu") as handle:
                 for k in list(handle.keys()):
-                    if k.endswith("mlp.routed_expert_up_proj.weight"):
+                    if k.endswith(
+                        (
+                            "mlp.routed_expert_up_proj.weight",
+                            "feed_forward.routed_expert_up_proj.weight",
+                        )
+                    ):
                         match = _MOE_WEIGHT_PREFIX_RE.match(k)
                         if match is not None:
                             routed_up_key_by_layer[int(match.group(1))] = (shard_name, k)
@@ -4621,7 +4762,10 @@ def apply_moe_lancet_recipe_streaming(
 
                 if kind in ("o_proj", "shared_down_proj"):
                     if kind == "shared_down_proj" and key.endswith(
-                        "mlp.routed_expert_up_proj.weight"
+                        (
+                            "mlp.routed_expert_up_proj.weight",
+                            "feed_forward.routed_expert_up_proj.weight",
+                        )
                     ):
                         # Snapshot the pre-surgery routed-expert up projection
                         # so the routed-expert pullback below always uses the
@@ -4648,7 +4792,12 @@ def apply_moe_lancet_recipe_streaming(
                             )
                         else:
                             is_moe_layer = layer_idx in moe_layer_indices
-                            if key.endswith("mlp.routed_expert_up_proj.weight"):
+                            if key.endswith(
+                                (
+                                    "mlp.routed_expert_up_proj.weight",
+                                    "feed_forward.routed_expert_up_proj.weight",
+                                )
+                            ):
                                 m_key = "routed_expert_up_proj"
                                 sf, sm, fb = 0.25, 0.95, scale * shared_expert_damping
                                 is_hot = True
@@ -4682,7 +4831,7 @@ def apply_moe_lancet_recipe_streaming(
                         total_gated_columns += gated_n
                         max_col_norm_rel_drift = max(max_col_norm_rel_drift, col_drift)
                         shard_tensors[key] = new_w
-                    elif kind == "shared_down_proj":
+                    elif kind == "shared_down_proj" and layer_idx in moe_layer_indices:
                         # Shared experts: hot tier, damped scale, no 4-bit snap.
                         shard_tensors[key] = _apply_tiered_lancet_to_weight(
                             tensor,

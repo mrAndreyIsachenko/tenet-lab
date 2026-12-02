@@ -48,7 +48,7 @@ def get_transformer_layers(model: torch.nn.Module) -> torch.nn.ModuleList:
 
 _ROUTER_WEIGHT_KEY_RE = re.compile(
     r"\.(?:"
-    r"(?:mlp\.)?(?:gate|router|routing_weights)(?:\.proj)?"
+    r"(?:mlp\.|feed_forward\.)?(?:gate|router|routing_weights)(?:\.proj)?"
     r"|block_sparse_moe\.gate"
     r")\.(?:weight|bias|e_score_correction_bias)$"
 )
@@ -108,7 +108,14 @@ def is_router_weight_key(key: str) -> bool:
     Per-expert ``gate_proj`` / ``gate_up_proj`` weights are *not* router
     parameters and are never matched.
     """
-    if key.endswith(("mlp.gate.weight", "mlp.gate.bias")):
+    if key.endswith(
+        (
+            "mlp.gate.weight",
+            "mlp.gate.bias",
+            "feed_forward.gate.weight",
+            "feed_forward.gate.bias",
+        )
+    ):
         return True
     return _ROUTER_WEIGHT_KEY_RE.search(key) is not None or _is_frozen_structure_key(key)
 
@@ -125,7 +132,12 @@ def _resolve_module_path(root: Any, dotted_path: str) -> Any:
 
 def _find_experts_container(layer: torch.nn.Module) -> Any:
     """Locate the routed-experts container of a layer, if any."""
-    for path in ("mlp.experts", "experts", "block_sparse_moe.experts"):
+    for path in (
+        "mlp.experts",
+        "feed_forward.experts",
+        "experts",
+        "block_sparse_moe.experts",
+    ):
         container = _resolve_module_path(layer, path)
         if container is not None:
             return container
@@ -205,7 +217,14 @@ def get_moe_layer_components(layer: torch.nn.Module) -> dict[str, Any]:
         o_proj = hybrid_attn_out_projs[0]
 
     router = None
-    for path in ("mlp.gate", "mlp.router", "router", "block_sparse_moe.gate"):
+    for path in (
+        "mlp.gate",
+        "mlp.router",
+        "feed_forward.router",
+        "feed_forward.gate",
+        "router",
+        "block_sparse_moe.gate",
+    ):
         candidate = _resolve_module_path(layer, path)
         if candidate is not None:
             # Wrapped routers keep the Linear in `.proj`; return the wrapper so
@@ -231,31 +250,50 @@ def get_moe_layer_components(layer: torch.nn.Module) -> dict[str, Any]:
     has_routed_experts = bool(routed_experts_unpacked) or routed_experts_packed is not None
 
     shared_down_proj = None
-    for path in ("mlp.shared_expert.down_proj", "mlp.shared_experts.down_proj"):
+    for path in (
+        "mlp.shared_expert.down_proj",
+        "mlp.shared_experts.down_proj",
+        "feed_forward.shared_expert.down_proj",
+        "feed_forward.shared_experts.down_proj",
+    ):
         candidate = _resolve_module_path(layer, path)
         if candidate is not None:
             shared_down_proj = candidate
             break
     if shared_down_proj is None and has_routed_experts:
-        mlp_down = _resolve_module_path(layer, "mlp.down_proj")
+        mlp_down = _resolve_module_path(layer, "mlp.down_proj") or _resolve_module_path(
+            layer, "feed_forward.down_proj"
+        )
         if mlp_down is not None:
             shared_down_proj = mlp_down
 
     # LatentMoE: dedicated latent expert pool with its own down/up projections.
     latent_experts = None
-    for path in ("mlp.latent_experts", "latent_experts"):
+    for path in (
+        "mlp.latent_experts",
+        "feed_forward.latent_experts",
+        "latent_experts",
+    ):
         candidate = _resolve_module_path(layer, path)
         if candidate is not None:
             latent_experts = candidate
             break
     if latent_experts is None:
         latent_projs: dict[str, Any] = {}
-        for path in ("mlp.latent_down_proj", "latent_down_proj"):
+        for path in (
+            "mlp.latent_down_proj",
+            "feed_forward.latent_down_proj",
+            "latent_down_proj",
+        ):
             candidate = _resolve_module_path(layer, path)
             if candidate is not None:
                 latent_projs["latent_down_proj"] = candidate
                 break
-        for path in ("mlp.latent_up_proj", "latent_up_proj"):
+        for path in (
+            "mlp.latent_up_proj",
+            "feed_forward.latent_up_proj",
+            "latent_up_proj",
+        ):
             candidate = _resolve_module_path(layer, path)
             if candidate is not None:
                 latent_projs["latent_up_proj"] = candidate
@@ -267,7 +305,9 @@ def get_moe_layer_components(layer: torch.nn.Module) -> dict[str, Any]:
     for path in (
         "mlp.routed_expert_down_proj",
         "routed_expert_down_proj",
+        "feed_forward.routed_expert_down_proj",
         "mlp.latent_down_proj",
+        "feed_forward.latent_down_proj",
         "latent_down_proj",
     ):
         candidate = _resolve_module_path(layer, path)
@@ -279,7 +319,9 @@ def get_moe_layer_components(layer: torch.nn.Module) -> dict[str, Any]:
     for path in (
         "mlp.routed_expert_up_proj",
         "routed_expert_up_proj",
+        "feed_forward.routed_expert_up_proj",
         "mlp.latent_up_proj",
+        "feed_forward.latent_up_proj",
         "latent_up_proj",
     ):
         candidate = _resolve_module_path(layer, path)
