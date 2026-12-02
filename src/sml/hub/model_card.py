@@ -2718,10 +2718,19 @@ tokenizer = AutoTokenizer.from_pretrained("{model_id}")
             "```"
         )
 
-    if resolved_has_3d:
+    gguf_lora_file = meta.get("gguf_lora_filename")
+    if lora_format == "gguf" or gguf_lora_file:
+        gguf_fname = str(gguf_lora_file or f"{repo_name}-f16.gguf")
+        gguf_section = (
+            "llama.cpp (native `.gguf` LoRA included directly in this bundle):\n\n"
+            "```bash\n"
+            f"llama-server -m ./<base-model>.gguf --lora ./{gguf_fname} -ngl 99 --ctx-size 8192\n"
+            "```"
+        )
+    elif resolved_has_3d:
         gguf_section = (
             "llama.cpp (`convert_lora_to_gguf.py` requires 2D modules; "
-            "re-export with `--lora-2d-only`):\n\n"
+            "re-export with `--lora-2d-only` or `--lora-format gguf`):\n\n"
             "```bash\n"
             f"tenet {base_path} --preset {preset} --export-lora --lora-2d-only "
             f"--output-dir ./{repo_name}-2d\n"

@@ -25,6 +25,7 @@ mods = [
     'sml.data.contrastive_gate',
     'sml.surgery',
     'sml.surgery.hardware',
+    'sml.surgery.llama_args',
     'sml.surgery.live_hooks',
     'sml.surgery.lora_export',
     'sml.surgery.subspace',

@@ -8,8 +8,10 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from sml.surgery.llama_args import build_llama_offload_plan, render_llama_plan_table
 from sml.surgery.quantization import build_tensor_type_args
-from sml.surgery.runner import TenetConfigError, run_tenet_surgery
+from sml.surgery.runner import EX_CONFIG, TenetConfigError, run_tenet_surgery
+from sml.tui import make_progress_console
 
 
 def _build_print_gguf_parser() -> argparse.ArgumentParser:
@@ -17,6 +19,38 @@ def _build_print_gguf_parser() -> argparse.ArgumentParser:
     parser.add_argument("--recipe", required=True)
     parser.add_argument("--target-quant", default="Q4_K_M")
     parser.add_argument("--moe", action="store_true")
+    return parser
+
+
+def _build_llama_args_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="tenet llama-args",
+        description="Compute Strata hybrid VRAM/RAM --override-tensor args for llama.cpp / MLX.",
+    )
+    parser.add_argument(
+        "model_or_path",
+        nargs="?",
+        default=None,
+        help="Model slug, release dir, strata.toml, or .gguf file",
+    )
+    parser.add_argument("--strata", default=None, help="Explicit path to strata.toml")
+    parser.add_argument("--gguf", default=None, help="Explicit path to .gguf model file")
+    parser.add_argument("--lora", default=None, help="Optional .gguf LoRA adapter path")
+    parser.add_argument("--vram", type=float, default=None, help="VRAM / unified memory in GiB")
+    parser.add_argument("--ctx-size", type=int, default=None, help="Context window size")
+    parser.add_argument("--quant", default="Q4_K_M", help="Target GGUF quantization (e.g. Q4_K_M)")
+    parser.add_argument("--kv-quant", choices=("auto", "f16", "q8_0", "q4_0"), default="auto")
+    parser.add_argument(
+        "--binary",
+        choices=("llama-server", "llama-cli", "ik_llama", "raw-args"),
+        default="llama-server",
+    )
+    parser.add_argument(
+        "--backend", choices=("auto", "cuda", "metal", "vulkan", "mlx"), default="auto"
+    )
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--json", action="store_true")
     return parser
 
 
@@ -46,7 +80,7 @@ def _build_main_parser() -> argparse.ArgumentParser:
 
     lora_format_group = parser.add_mutually_exclusive_group()
     lora_format_group.add_argument(
-        "--lora-format", choices=("peft", "vllm", "2d-only"), default=None
+        "--lora-format", choices=("peft", "vllm", "2d-only", "gguf"), default=None
     )
     lora_format_group.add_argument("--lora-2d-only", action="store_true")
 
@@ -65,6 +99,8 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the top-level ``tenet`` argument parser (subcommand-aware)."""
     if sys.argv[1:2] == ["print-gguf-args"]:
         return _build_print_gguf_parser()
+    if sys.argv[1:2] == ["llama-args"]:
+        return _build_llama_args_parser()
     return _build_main_parser()
 
 
@@ -78,11 +114,46 @@ def _run_print_gguf_args(argv: Sequence[str]) -> int:
     return 0
 
 
+def _run_llama_args(argv: Sequence[str]) -> int:
+    args = _build_llama_args_parser().parse_args(list(argv))
+    try:
+        plan = build_llama_offload_plan(
+            args.model_or_path,
+            strata_path=args.strata,
+            gguf_path=args.gguf,
+            lora_path=args.lora,
+            vram_gib=args.vram,
+            ctx_size=args.ctx_size,
+            quant=args.quant,
+            kv_quant=args.kv_quant,
+            binary=args.binary,
+            backend=args.backend,
+            host=args.host,
+            port=args.port,
+        )
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return EX_CONFIG
+    if args.json:
+        print(json.dumps(plan.to_dict(), indent=2, sort_keys=True))
+        return 0
+    if args.binary == "raw-args":
+        for tok in plan.server_argv[1:]:
+            print(tok)
+        return 0
+    console = make_progress_console(json_output=False)
+    render_llama_plan_table(plan, console)
+    print(plan.shell_command)
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    """CLI entry: ``tenet <model> ...`` or ``tenet print-gguf-args ...``."""
+    """CLI entry for ``tenet``, ``tenet llama-args``, and ``tenet print-gguf-args``."""
     args_list = list(sys.argv[1:] if argv is None else argv)
     if args_list and args_list[0] == "print-gguf-args":
         return _run_print_gguf_args(args_list[1:])
+    if args_list and args_list[0] == "llama-args":
+        return _run_llama_args(args_list[1:])
 
     args = _build_main_parser().parse_args(args_list)
     try:

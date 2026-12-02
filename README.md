@@ -33,8 +33,12 @@ tenet Qwen/Qwen3-8B --preset terse-think --output-dir ./Qwen3-8B-Tenet
 # Interactive 5-point Pareto frontier + live terminal Split-Chat (Base <-> Trial in 0 ms) + custom prompts
 tenet Qwen/Qwen3-8B --pareto --prompts ./my_borderline_prompts.jsonl
 
-# Zero-RAM 3D+2D PEFT / vLLM / llama.cpp LoRA adapter export (--export-mode full|lora|both)
+# Zero-RAM 3D+2D PEFT / vLLM / native llama.cpp GGUF LoRA export (--export-mode full|lora|both)
 tenet Qwen/Qwen3.6-35B-A3B --export-lora --lora-format peft --lora-dir ./Qwen3.6-35B-A3B-Tenet-LoRA
+tenet Qwen/Qwen3-8B --export-lora --lora-format gguf --lora-dir ./Qwen3-8B-Tenet-LoRA
+
+# Strata hybrid VRAM/RAM launcher: compute exact --override-tensor flags for 16-32 GB GPUs & Macs
+tenet llama-args 35b-a3b --vram 24 --ctx-size 8192
 
 # Consumer GPU 4-bit calibration pass (Linux CUDA: pip install "tenet-lab[bnb]")
 tenet Qwen/Qwen3.6-35B-A3B --load-in-4bit

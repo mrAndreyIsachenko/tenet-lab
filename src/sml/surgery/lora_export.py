@@ -105,8 +105,8 @@ except Exception:  # pragma: no cover - standalone / partial installs
         return out
 
 
-LORA_FORMATS = ("peft", "vllm", "2d-only")
-"""Supported adapter layouts: PEFT-3D, vLLM-3D and 2D-only (unpacked experts)."""
+LORA_FORMATS = ("peft", "vllm", "2d-only", "gguf")
+"""Supported adapter layouts: PEFT-3D, vLLM-3D, 2D-only and native llama.cpp GGUF."""
 
 _ADAPTER_WEIGHTS = frozenset({"adapter_model.safetensors", "adapter_model.bin"})
 _WEIGHT_SUFFIXES = (".safetensors", ".bin", ".pt", ".pth")
@@ -890,6 +890,9 @@ def export_lancet_peft_lora_streaming(
                         and int(shape[1]) != expected_out_dim
                     )
                     signed_dir = (signed_target_dirs or {}).get(idx)
+                    if lora_format == "gguf":
+                        skipped_experts += int(tensor.shape[0])
+                        continue
                     if lora_format == "2d-only":
                         out_dtype = (
                             torch.float32 if tensor.dtype == torch.float32 else torch.bfloat16
@@ -1128,6 +1131,9 @@ def export_lancet_peft_lora_streaming(
         return loaded
 
     for (idx, container_mod, leaf_name), expert_keys in sorted(grouped.items()):
+        if lora_format == "gguf" and emitted_layers:
+            skipped_experts += len(expert_keys)
+            continue
         sample_key = expert_keys[min(expert_keys)]
         live_mod = resolver.resolve_container(
             _translate_module_name(container_mod, architectures=architectures, raw_cfg=raw_cfg),
@@ -1137,7 +1143,9 @@ def export_lancet_peft_lora_streaming(
         orig_w_up = _load_orig_w_up(idx)
         signed_dir = (signed_target_dirs or {}).get(idx)
         num_experts = max(expert_keys) + 1
-        fuse = (lora_format != "2d-only") and resolver.has_3d_param(live_mod, "down_proj")
+        fuse = (lora_format not in ("2d-only", "gguf")) and resolver.has_3d_param(
+            live_mod, "down_proj"
+        )
         if not fuse:
             sample_raw = f"{container_mod}.{min(expert_keys)}.{leaf_name}"
             sample_trans = _translate_module_name(
@@ -1365,6 +1373,14 @@ def export_lancet_peft_lora_streaming(
         json.dumps(adapter_config, indent=2), encoding="utf-8"
     )
 
+    gguf_lora_path: str | None = None
+    if lora_format == "gguf":
+        from sml.surgery.gguf_lora import export_peft_lora_to_gguf
+
+        gguf_out = lora_dir / f"{lora_dir.name}-f16.gguf"
+        export_peft_lora_to_gguf(lora_dir, src, gguf_out)
+        gguf_lora_path = str(gguf_out)
+
     detected_vlm = bool(
         is_vlm
         or "vision_config" in raw_cfg
@@ -1388,6 +1404,7 @@ def export_lancet_peft_lora_streaming(
             adapter_metadata={
                 "rank": rank,
                 "target_parameters": sorted(target_parameters),
+                "gguf_lora_filename": Path(gguf_lora_path).name if gguf_lora_path else None,
             },
             is_moe=bool(moe_layer_indices or target_parameters),
             is_vlm=True if detected_vlm else None,
@@ -1403,6 +1420,7 @@ def export_lancet_peft_lora_streaming(
     return {
         "lora_dir": str(lora_dir),
         "lora_format": lora_format,
+        "gguf_lora_path": gguf_lora_path,
         "rank": rank,
         "selected_layers": sorted(emitted_layers),
         "dense_layers": dense_layers,

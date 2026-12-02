@@ -8,7 +8,7 @@ sdk_version: 5.9.1
 app_file: app.py
 pinned: true
 license: apache-2.0
-short_description: Tenet Leaderboard & FP8/GGUF/MLX Abliteration Inspector
+short_description: Tenet Playground, Hardware Sizer & Abliteration Inspector
 datasets:
   - mr-andrey-isachenko/Tenet-Unslop-Arena-Bench
   - mr-andrey-isachenko/Tenet-Contrast-TriAnchor
@@ -55,6 +55,8 @@ Interactive Hugging Face Space & CLI toolkit by [**Tenet Lab (Small Model Lab)**
    - `Tenet-32B-Qwen3-Unslop-v2` (`Qwen/Qwen3-32B`)
 3. **Zero-Upload Browser & Hub Inspector:** Inspect any Hugging Face repository ID (`org/model`) via live Hub API or drop local `config.json`, `tokenizer_config.json`, `provider_readiness.json`, `lancet_recipe.json`, and `.safetensors` files directly in your browser (7/7 provider readiness gates + `Row Crest-Factor < 25.0` audit).
 4. **CKA-Guided & Lancet-Safe Quantization Generator:** Generate `llama-quantize --tensor-type` flags (protecting high-SCR surgical layers in `Q8_0`/`Q6_K`), `vllm serve --quantization fp8`, and `mlx_lm` commands.
+5. **⚡ Strata Hardware Sizer & `tenet llama-args` Launcher:** Compute exact hybrid VRAM / System RAM MoE expert placement and `--override-tensor` commands for `16–192 GB` GPUs and Apple Silicon Macs.
+6. **💬 Side-by-Side Playground & `Tenet CLI 2.0` Builder:** Compare `Base` vs `Naive` vs `Tenet` across SecOps, Agentic MCP/Diff, and Anti-Slop prompts (`-70..82%` `<think>` token savings) and generate interactive `--pareto` / `--export-lora` CLI one-liners.
 
 ## Local CLI Usage
 

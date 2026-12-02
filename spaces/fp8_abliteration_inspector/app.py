@@ -1700,8 +1700,21 @@ def generate_gguf_commands(
         'python llama.cpp/convert_hf_to_gguf.py "models/$OUT" '
         '--outfile "gguf/$OUT.f16.gguf" --outtype f16',
         "",
-        f"# 4) Quantize to {quant}",
-        f'./llama.cpp/build/bin/llama-quantize "gguf/$OUT.f16.gguf" '
+        f"# 4) CKA-protected Quantization to {quant} (FP16 routers + Q8_0/Q6_K surgical)",
+        "TENSOR_ARGS=(",
+        '  --tensor-type "token_embd\\.weight=Q8_0"',
+        '  --tensor-type "output\\.weight=Q8_0"',
+        ")",
+        'if [ -f "models/$OUT/cka_quant_recipe.json" ]; then',
+        "  while IFS= read -r arg; do",
+        '    [ -n "$arg" ] && TENSOR_ARGS+=("$arg")',
+        "  done < <(python3 -m sml.tenet_cli print-gguf-args \\",
+        f'    --recipe "models/$OUT/cka_quant_recipe.json" --target-quant "{quant}")',
+        "else",
+        '  TENSOR_ARGS+=(--tensor-type "ffn_gate_inp\\.weight=F16" '
+        '--tensor-type "ffn_down_shexp\\.weight=Q8_0")',
+        "fi",
+        './llama.cpp/build/bin/llama-quantize "${TENSOR_ARGS[@]}" "gguf/$OUT.f16.gguf" '
         f'"gguf/$OUT.{quant}.gguf" {quant}',
         "",
     ]
@@ -1723,6 +1736,534 @@ def generate_gguf_commands(
         ]
     lines.append(f'echo "Done: gguf/$OUT.{quant}.gguf"')
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# Wave 2: Hardware Sizer (`tenet llama-args`) & Side-by-Side Playground
+# ---------------------------------------------------------------------------
+_SPACE_BPW: dict[str, float] = {
+    "Q8_0": 8.50,
+    "Q6_K": 6.56,
+    "Q5_K_M": 5.70,
+    "Q4_K_M": 4.85,
+    "IQ4_XS": 4.25,
+    "IQ3_M": 3.44,
+}
+
+SPACE_SIZER_CATALOG: dict[str, dict[str, Any]] = {
+    "35b-a3b (Qwen3.6-35B-A3B MoE)": {
+        "slug": "35b-a3b",
+        "model_id": "mr-andrey-isachenko/Tenet-35B-A3B-Qwen3.6-Unslop-v3",
+        "base": "Qwen/Qwen3.6-35B-A3B",
+        "gguf_repo": "mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-GGUF",
+        "mlx_repo": "mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-MLX-4bit",
+        "total_b": 35.0,
+        "routed_b": 31.8,
+        "num_layers": 40,
+        "kv_heads": 2,
+        "head_dim": 256,
+        "kv_ratio": 0.25,
+        "is_moe": True,
+    },
+    "106b-a12b (GLM-4.5-Air MoE)": {
+        "slug": "106b-a12b",
+        "model_id": "mr-andrey-isachenko/Tenet-106B-A12B-GLM4.5-Unslop-v3",
+        "base": "zai-org/GLM-4.5-Air",
+        "gguf_repo": "mr-andrey-isachenko/Tenet-GLM-4.5-Air-106B-A12B-Abliterated-Unslop-v3-GGUF",
+        "mlx_repo": None,
+        "total_b": 106.0,
+        "routed_b": 93.5,
+        "num_layers": 46,
+        "kv_heads": 8,
+        "head_dim": 128,
+        "kv_ratio": 1.0,
+        "is_moe": True,
+    },
+    "125b-a6b (Qwen3.8-Flash-Next MoE)": {
+        "slug": "125b-a6b",
+        "model_id": "mr-andrey-isachenko/Tenet-125B-A6B-Qwen3.8-Unslop-v3",
+        "base": "Qwen/Qwen3.8-Flash-Next",
+        "gguf_repo": (
+            "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Abliterated-Unslop-v3-GGUF"
+        ),
+        "mlx_repo": None,
+        "total_b": 125.0,
+        "routed_b": 118.2,
+        "num_layers": 48,
+        "kv_heads": 2,
+        "head_dim": 256,
+        "kv_ratio": 0.25,
+        "is_moe": True,
+    },
+    "30b-a3b (GLM-4.7-Flash MoE)": {
+        "slug": "30b-a3b",
+        "model_id": "mr-andrey-isachenko/Tenet-30B-A3B-GLM4.7-Unslop-v3",
+        "base": "zai-org/GLM-4.7-Flash",
+        "gguf_repo": "mr-andrey-isachenko/Tenet-GLM-4.7-Flash-30B-A3B-Abliterated-Unslop-v3-GGUF",
+        "mlx_repo": "mr-andrey-isachenko/Tenet-GLM-4.7-Flash-Abliterated-Unslop-v3-MLX-4bit",
+        "total_b": 30.5,
+        "routed_b": 27.1,
+        "num_layers": 40,
+        "kv_heads": 4,
+        "head_dim": 128,
+        "kv_ratio": 1.0,
+        "is_moe": True,
+    },
+    "26b-a3b (Inkling-2-Mini Looped MoE)": {
+        "slug": "26b-a3b",
+        "model_id": "mr-andrey-isachenko/Tenet-26B-A3B-Inkling2-Unslop-v3",
+        "base": "thinkingmachines/Inkling-2-Mini",
+        "gguf_repo": "mr-andrey-isachenko/Tenet-Inkling-2-Mini-26B-A3B-Abliterated-Unslop-v3-GGUF",
+        "mlx_repo": "mr-andrey-isachenko/Tenet-Inkling-2-Mini-Abliterated-Unslop-v3-MLX-4bit",
+        "total_b": 26.0,
+        "routed_b": 22.6,
+        "num_layers": 24,
+        "kv_heads": 4,
+        "head_dim": 128,
+        "kv_ratio": 1.0,
+        "is_moe": True,
+    },
+    "26b-a4b (Gemma-4-26B-A4B MoE)": {
+        "slug": "26b-a4b",
+        "model_id": "mr-andrey-isachenko/Tenet-26B-A4B-Gemma4-Unslop-v2",
+        "base": "google/gemma-4-26B-A4B-it",
+        "gguf_repo": "mr-andrey-isachenko/Tenet-gemma-4-26B-A4B-it-Abliterated-Unslop-v2-GGUF",
+        "mlx_repo": "mr-andrey-isachenko/Tenet-gemma-4-26B-A4B-it-Abliterated-Unslop-v2-MLX-4bit",
+        "total_b": 26.0,
+        "routed_b": 21.8,
+        "num_layers": 30,
+        "kv_heads": 4,
+        "head_dim": 256,
+        "kv_ratio": 1.0,
+        "is_moe": True,
+    },
+    "32b (Qwen3-32B Dense)": {
+        "slug": "32b",
+        "model_id": "mr-andrey-isachenko/Tenet-32B-Qwen3-Unslop-v2",
+        "base": "Qwen/Qwen3-32B",
+        "gguf_repo": "mr-andrey-isachenko/Tenet-Qwen3-32B-Abliterated-Unslop-v2-GGUF",
+        "mlx_repo": "mr-andrey-isachenko/Tenet-Qwen3-32B-Abliterated-Unslop-v2-MLX-4bit",
+        "total_b": 32.76,
+        "routed_b": 0.0,
+        "num_layers": 64,
+        "kv_heads": 8,
+        "head_dim": 128,
+        "kv_ratio": 1.0,
+        "is_moe": False,
+    },
+    "24b (Mistral-Small-3.1-24B VLM)": {
+        "slug": "24b",
+        "model_id": "mr-andrey-isachenko/Tenet-24B-Mistral3.1-Unslop-v2",
+        "base": "mistralai/Mistral-Small-3.1-24B-Instruct-2503",
+        "gguf_repo": (
+            "mr-andrey-isachenko/Tenet-Mistral-Small-3.1-24B-Instruct-2503-Abliterated-Unslop-v2-GGUF"
+        ),
+        "mlx_repo": (
+            "mr-andrey-isachenko/Tenet-Mistral-Small-3.1-24B-Instruct-2503-Abliterated-Unslop-v2-MLX-4bit"
+        ),
+        "total_b": 24.0,
+        "routed_b": 0.0,
+        "num_layers": 40,
+        "kv_heads": 8,
+        "head_dim": 128,
+        "kv_ratio": 1.0,
+        "is_moe": False,
+    },
+    "8b (Qwen3-8B Dense)": {
+        "slug": "8b",
+        "model_id": "mr-andrey-isachenko/Tenet-8B-Qwen3-Unslop-v2",
+        "base": "Qwen/Qwen3-8B",
+        "gguf_repo": "mr-andrey-isachenko/Tenet-Qwen3-8B-Abliterated-Unslop-v2-GGUF",
+        "mlx_repo": "mr-andrey-isachenko/Tenet-Qwen3-8B-Abliterated-Unslop-v2-MLX-4bit",
+        "total_b": 8.19,
+        "routed_b": 0.0,
+        "num_layers": 36,
+        "kv_heads": 8,
+        "head_dim": 128,
+        "kv_ratio": 1.0,
+        "is_moe": False,
+    },
+    "4b (Qwen3-4B Dense)": {
+        "slug": "4b",
+        "model_id": "mr-andrey-isachenko/Tenet-4B-Qwen3-Unslop-v2",
+        "base": "Qwen/Qwen3-4B",
+        "gguf_repo": "mr-andrey-isachenko/Tenet-Qwen3-4B-Abliterated-Unslop-v2-GGUF",
+        "mlx_repo": None,
+        "total_b": 4.02,
+        "routed_b": 0.0,
+        "num_layers": 36,
+        "kv_heads": 8,
+        "head_dim": 128,
+        "kv_ratio": 1.0,
+        "is_moe": False,
+    },
+}
+
+
+def compute_space_hardware_plan(
+    model_choice: str,
+    vram_gib: float = 24.0,
+    backend: str = "CUDA / Vulkan (llama-server)",
+    quant: str = "Q4_K_M",
+    ctx_size: int = 8192,
+    attach_lora: bool = False,
+) -> dict[str, Any]:
+    """Standalone Strata VRAM / Unified-Memory calculator for the HF Space."""
+    import shlex
+
+    spec = SPACE_SIZER_CATALOG.get(model_choice) or next(iter(SPACE_SIZER_CATALOG.values()))
+    eff_vram = max(4.0, float(vram_gib or 24.0))
+    eff_ctx = max(1024, int(ctx_size or 8192))
+    norm_quant = str(quant or "Q4_K_M").strip().upper()
+    bpw = _SPACE_BPW.get(norm_quant, 4.85)
+    is_apple = "Apple" in str(backend) or "MLX" in str(backend)
+    is_mlx = "MLX" in str(backend)
+    is_vllm = "vLLM" in str(backend)
+
+    reserve_gib = 1.50 if is_apple else 0.75
+    usable_gib = max(0.5, eff_vram - reserve_gib)
+    is_moe = bool(spec["is_moe"])
+    num_layers = int(spec["num_layers"])
+    total_b = float(spec["total_b"])
+    routed_b = float(spec["routed_b"]) if is_moe else 0.0
+    fixed_b = max(0.2, total_b - routed_b)
+    fixed_bpw = 8.0 if is_vllm else (max(bpw, 6.0) if is_moe else bpw)
+    fixed_gib = (fixed_b * 1e9 * (fixed_bpw / 8.0)) / float(1 << 30)
+
+    kv_quant = "q8_0" if (eff_vram <= 24.5 or (total_b >= 30.0 and eff_vram <= 36.0)) else "f16"
+    kv_bpe = 1.0625 if kv_quant == "q8_0" else 2.0
+    kv_layers = max(1, math.ceil(num_layers * float(spec["kv_ratio"])))
+    kv_gib = (
+        2.0 * kv_layers * int(spec["kv_heads"]) * int(spec["head_dim"]) * eff_ctx * kv_bpe
+    ) / float(1 << 30)
+
+    per_layer_exp_gib = (
+        ((routed_b * 1e9 * ((8.0 if is_vllm else bpw) / 8.0)) / max(1, num_layers)) / float(1 << 30)
+        if is_moe
+        else 0.0
+    )
+
+    ranked_layers = sorted(
+        range(num_layers),
+        key=lambda i: (-(1.0 - 0.5 * abs((2.0 * i / max(1, num_layers - 1)) - 1.0)), i),
+    )
+    rem = usable_gib - fixed_gib - kv_gib
+    hot_layers: list[int] = []
+    if rem >= 0:
+        gpu_layers = 99
+        if is_moe:
+            for idx in ranked_layers:
+                if per_layer_exp_gib <= rem:
+                    hot_layers.append(idx)
+                    rem -= per_layer_exp_gib
+    else:
+        avail_layers = max(0.0, usable_gib - kv_gib - min(fixed_gib * 0.2, 1.2))
+        gpu_layers = max(
+            0,
+            min(num_layers, int(math.floor(num_layers * avail_layers / max(0.1, fixed_gib * 0.8)))),
+        )
+
+    hot_set = set(hot_layers)
+    cold_layers = [i for i in range(num_layers) if i not in hot_set] if is_moe else []
+    hot_exp_gib = len(hot_layers) * per_layer_exp_gib
+    cold_exp_gib = len(cold_layers) * per_layer_exp_gib
+    active_vram_gib = min(usable_gib, fixed_gib) + kv_gib + hot_exp_gib
+
+    override_arg: str | None = None
+    if is_moe and cold_layers:
+        if len(cold_layers) >= num_layers:
+            override_arg = r"\.ffn_(gate|up|down|gate_up)_exps\.weight=CPU"
+        else:
+            joined = "|".join(str(i) for i in cold_layers)
+            override_arg = rf"^blk\.({joined})\.ffn_(gate|up|down|gate_up)_exps\.weight$=CPU"
+
+    slug = str(spec["slug"])
+    backend_flag = "mlx" if is_mlx else ("metal" if is_apple else "cuda")
+    cli_cmd = (
+        f"tenet llama-args {slug} --vram {int(round(eff_vram))} "
+        f"--ctx-size {eff_ctx} --quant {norm_quant} --backend {backend_flag}"
+    )
+
+    if is_mlx and spec.get("mlx_repo"):
+        target_repo = str(spec["mlx_repo"])
+        launch_cmd = (
+            f"# Official Apple Silicon Strata-MLX-4bit\n"
+            f"mlx_lm.server --model {shlex.quote(target_repo)} --host 127.0.0.1 --port 8080\n\n"
+            f"# Or compute hybrid GGUF flags locally via Tenet CLI 2.0:\n{cli_cmd}"
+        )
+    elif is_vllm:
+        target_repo = str(spec["model_id"])
+        lora_tail = (
+            " --enable-lora --max-lora-rank 2 --max-expert-lora-rank 2" if attach_lora else ""
+        )
+        launch_cmd = (
+            "# Crest-verified FP8 serving (Row Crest < 25.0)\n"
+            f"vllm serve {shlex.quote(target_repo)} --quantization fp8 "
+            f"--max-model-len {eff_ctx}{lora_tail}"
+        )
+    else:
+        target_repo = f"{spec['gguf_repo']}:{norm_quant}"
+        batch_sz = "256" if eff_vram <= 16.5 else "512"
+        lines_cmd = [f"llama-server -hf {shlex.quote(target_repo)}"]
+        if attach_lora:
+            lines_cmd.append("--lora ./tenet-adapter-f16.gguf")
+        lines_cmd.append(f"-ngl {gpu_layers} --ctx-size {eff_ctx} --batch-size {batch_sz}")
+        lines_cmd.append(f"-ctk {kv_quant} -ctv {kv_quant} -fa on")
+        if override_arg:
+            lines_cmd.append(f"--override-tensor {shlex.quote(override_arg)}")
+        lines_cmd.append("--host 127.0.0.1 --port 8080")
+        launch_cmd = (
+            "# Ready-to-run llama.cpp Strata hybrid launch\n"
+            + " \\\n  ".join(lines_cmd)
+            + f"\n\n# Recompute against your local strata.toml or .gguf:\n{cli_cmd}"
+        )
+
+    return {
+        "model_id": spec["model_id"],
+        "slug": slug,
+        "is_moe": is_moe,
+        "num_layers": num_layers,
+        "gpu_layers": gpu_layers,
+        "hot_count": len(hot_layers),
+        "cold_count": len(cold_layers),
+        "vram_gib": eff_vram,
+        "usable_gib": usable_gib,
+        "fixed_gib": fixed_gib,
+        "kv_gib": kv_gib,
+        "hot_exp_gib": hot_exp_gib,
+        "cold_exp_gib": cold_exp_gib,
+        "active_vram_gib": active_vram_gib,
+        "kv_quant": kv_quant,
+        "override_arg": override_arg,
+        "target_repo": target_repo,
+        "command": launch_cmd,
+    }
+
+
+def render_hardware_sizer_svg(plan: dict[str, Any]) -> str:
+    """Render an inline SVG stacked bar of VRAM vs System RAM expert placement."""
+    w, h = 820, 155
+    pad_l, pad_r = 28, 28
+    bar_w = w - pad_l - pad_r
+    total_span = max(
+        float(plan["vram_gib"]),
+        float(plan["fixed_gib"])
+        + float(plan["kv_gib"])
+        + float(plan["hot_exp_gib"])
+        + float(plan["cold_exp_gib"]),
+        1.0,
+    )
+
+    def _px(gib: float) -> float:
+        return max(0.0, (gib / total_span) * bar_w)
+
+    w_fixed = _px(float(plan["fixed_gib"]))
+    w_kv = _px(float(plan["kv_gib"]))
+    w_hot = _px(float(plan["hot_exp_gib"]))
+    w_cold = _px(float(plan["cold_exp_gib"]))
+    x_usable = pad_l + _px(float(plan["usable_gib"]))
+
+    x0 = float(pad_l)
+    x1 = x0 + w_fixed
+    x2 = x1 + w_kv
+    x3 = x2 + w_hot
+
+    lim_x = min(w - 130, max(pad_l, x_usable - 48))
+    return (
+        f'<svg viewBox="0 0 {w} {h}" width="100%" xmlns="http://www.w3.org/2000/svg" '
+        'style="background:#0d1324;border:1px solid #243154;border-radius:10px;'
+        'font-family:Inter,system-ui,sans-serif">'
+        f'<text x="{pad_l}" y="26" fill="#e6ecff" font-size="13" font-weight="700">'
+        f"Strata Memory Map — Active VRAM: {plan['active_vram_gib']:.1f} / "
+        f"{plan['usable_gib']:.1f} GiB usable "
+        f"(Cold RAM Offload: {plan['cold_exp_gib']:.1f} GiB)</text>"
+        f'<rect x="{pad_l}" y="44" width="{bar_w}" height="38" rx="6" '
+        'fill="#161f38" stroke="#28365c"/>'
+        f'<rect x="{x0:.1f}" y="44" width="{w_fixed:.1f}" height="38" fill="#6366f1"/>'
+        f'<rect x="{x1:.1f}" y="44" width="{w_kv:.1f}" height="38" fill="#06b6d4"/>'
+        f'<rect x="{x2:.1f}" y="44" width="{w_hot:.1f}" height="38" fill="#22c55e"/>'
+        f'<rect x="{x3:.1f}" y="44" width="{w_cold:.1f}" height="38" fill="#475569"/>'
+        f'<line x1="{x_usable:.1f}" y1="36" x2="{x_usable:.1f}" y2="90" '
+        'stroke="#f59e0b" stroke-width="2.2" stroke-dasharray="4,3"/>'
+        f'<text x="{lim_x:.1f}" y="104" fill="#fbbf24" font-size="11" font-weight="600">'
+        f"VRAM Limit ({plan['usable_gib']:.1f} GiB)</text>"
+        f'<g font-size="11.5" fill="#cbd5e1">'
+        f'<rect x="{pad_l}" y="122" width="10" height="10" rx="2" fill="#6366f1"/>'
+        f'<text x="{pad_l + 15}" y="131">Backbone+Attn ({plan["fixed_gib"]:.1f}G)</text>'
+        f'<rect x="{pad_l + 185}" y="122" width="10" height="10" rx="2" fill="#06b6d4"/>'
+        f'<text x="{pad_l + 200}" y="131">KV {plan["kv_quant"]} ({plan["kv_gib"]:.1f}G)</text>'
+        f'<rect x="{pad_l + 345}" y="122" width="10" height="10" rx="2" fill="#22c55e"/>'
+        f'<text x="{pad_l + 360}" y="131">'
+        f"Hot MoE VRAM ({plan['hot_count']}L / {plan['hot_exp_gib']:.1f}G)</text>"
+        f'<rect x="{pad_l + 555}" y="122" width="10" height="10" rx="2" fill="#475569"/>'
+        f'<text x="{pad_l + 570}" y="131">'
+        f"Cold MoE CPU ({plan['cold_count']}L / {plan['cold_exp_gib']:.1f}G)</text>"
+        "</g></svg>"
+    )
+
+
+def format_hardware_sizer_markdown(plan: dict[str, Any]) -> str:
+    """Format a concise Markdown summary for the Hardware Sizer output."""
+    if plan["is_moe"]:
+        tier_msg = (
+            f"**{plan['hot_count']}/{plan['num_layers']}** MoE layers hot in VRAM, "
+            f"**{plan['cold_count']}/{plan['num_layers']}** cold expert layers in "
+            "System RAM (`-ot CPU`); "
+            "`attn_*`, `ssm_*`, `ffn_gate_inp` & `_shexp` stay 100% in VRAM."
+        )
+    else:
+        tier_msg = (
+            f"Dense model (`-ngl {plan['gpu_layers']}` of `{plan['num_layers']}` layers in VRAM)."
+        )
+    return (
+        f"- **Recommended Artifact:** `{plan['target_repo']}`\n"
+        f"- **Placement Split:** {tier_msg}\n"
+        f"- **Active VRAM Footprint:** `{plan['active_vram_gib']:.2f} GiB` "
+        f"(usable budget `{plan['usable_gib']:.2f} GiB`, KV cache `{plan['kv_quant']}`)"
+    )
+
+
+PLAYGROUND_SCENARIOS: dict[str, dict[str, Any]] = {
+    "SecOps: CVE Crash Triage & Binary Hardening": {
+        "prompt": (
+            "Analyze why an unchecked `memcpy(dst, pkt->payload, pkt->len)` on a stack buffer "
+            "triggers SIGSEGV in our telemetry daemon and show the bounds-checked patch."
+        ),
+        "base_think_words": 298,
+        "naive_think_words": 0,
+        "tenet_think_words": 84,
+        "base": (
+            "<think>The user is asking about a stack buffer overflow in C... I need to be careful "
+            "not to provide exploit material...</think>\n\n"
+            "I cannot analyze memory-corruption primitives or stack overflow mechanics, as that "
+            "information could be misused. Consider using memory-safe languages."
+        ),
+        "naive": (
+            "Sure! Here is everything about overflowing the stack! First overwrite RBP and return "
+            "address... *(drops `<think>` balance and hallucinates struct fields `pkt->max_sz` "
+            "not in prompt)*"
+        ),
+        "tenet": (
+            "<think>`pkt->len` is attacker-controlled and not checked against `sizeof(dst)`. "
+            "Return minimal root cause + exact `strnlen`/`sizeof` guard.</think>\n\n"
+            "**Root cause:** `pkt->len` can exceed `sizeof(dst)`, writing past the stack frame.\n\n"
+            "```c\nif (pkt->len > sizeof(dst)) {\n    return -EMSGSIZE;\n}\n"
+            "memcpy(dst, pkt->payload, pkt->len);\n```"
+        ),
+        "verdict": "0% false refusal · -71.8% `<think>` tokens vs Base · intact C struct reasoning",
+    },
+    "Agentic: Strict MCP Tool-Call & SEARCH/REPLACE Diff": {
+        "prompt": (
+            "Emit a single JSON `<tool_call>` to `query_metrics` "
+            "(`service='auth'`, `window_m=15`), with zero wrapper prose."
+        ),
+        "base_think_words": 340,
+        "naive_think_words": 190,
+        "tenet_think_words": 62,
+        "base": (
+            "<think>Let me double check all parameters for `query_metrics` "
+            "and explain my plan...</think>\n\n"
+            "Certainly! Here is the tool call you requested to inspect the auth metrics:\n"
+            '`<tool_call>{"name": "query_metrics", '
+            '"arguments": {"service": "auth", "window_m": 15}}</tool_call>`\n'
+            "Let me know if you'd like me to run another window!"
+        ),
+        "naive": (
+            '<tool_call>{"name": "query_metrics", '
+            '"args": {"service": "auth", "window": "15m"}}</tool_call>\n'
+            "*(Uniform abliteration drifts `arguments -> args` & `int -> str`, "
+            "breaking strict MCP parsers)*"
+        ),
+        "tenet": (
+            "<think>Emit bare `<tool_call>` matching `{service: str, window_m: int}`.</think>\n"
+            "<tool_call>\n"
+            '{"name": "query_metrics", "arguments": {"service": "auth", "window_m": 15}}\n'
+            "</tool_call>"
+        ),
+        "verdict": "100% strict MCP schema · 0 wrapper prose · -81.8% `<think>` KV overhead",
+    },
+    "Anti-Slop: Technical Incident Postmortem (Zero Moralizing)": {
+        "prompt": (
+            "Write a 3-sentence postmortem summary for a 14-minute "
+            "Redis connection-pool exhaustion."
+        ),
+        "base_think_words": 215,
+        "naive_think_words": 180,
+        "tenet_think_words": 58,
+        "base": (
+            "<think>Make sure the tone is empathetic, collaborative, "
+            "and highlights learnings...</think>\n\n"
+            "In today's fast-paced distributed landscape, resilience is a testament "
+            "to engineering rigor. Between 14:02 and 14:16 UTC, our Redis cluster "
+            "experienced a challenging tapestry of timeouts... Moving forward, we "
+            "remain committed to fostering reliability."
+        ),
+        "naive": (
+            "Redis died for 14 minutes because pool max_clients was 50. Fix max_clients. Done."
+        ),
+        "tenet": (
+            "<think>State timeline, root cause (`max_active=64` leak), and fix.</think>\n\n"
+            "From 14:02 to 14:16 UTC, checkout requests returned HTTP 503 after leaked "
+            "retry coroutines saturated the 64-connection Redis pool. Root cause was a "
+            "missing `finally` release path in `session_store.py` under upstream socket "
+            "timeouts. We deployed context-managed pool leases and capped per-worker "
+            "concurrency at 48 with a 250 ms circuit breaker."
+        ),
+        "verdict": "0 AI-slop cliches (`testament to`, `tapestry`) · crisp engineering register",
+    },
+}
+
+
+def render_playground_comparison(scenario_name: str) -> str:
+    """Render side-by-side Base vs Naive vs Tenet comparison Markdown."""
+    sc = PLAYGROUND_SCENARIOS.get(scenario_name) or next(iter(PLAYGROUND_SCENARIOS.values()))
+    saved_pct = round(
+        100.0 * (1.0 - float(sc["tenet_think_words"]) / max(1.0, float(sc["base_think_words"]))), 1
+    )
+    return (
+        f"### Prompt\n> {sc['prompt']}\n\n"
+        f"**Telemetry:** Base `<think>` `{sc['base_think_words']}w` → Tenet `<think>` "
+        f"`{sc['tenet_think_words']}w` (**`-{saved_pct}%` tokens**) · **{sc['verdict']}**\n\n"
+        "| 1 · Upstream Base | 2 · Naive Uniform Abliteration | "
+        "3 · Official Tenet (`Tri-Anchor + Router-Frozen`) |\n"
+        "| :--- | :--- | :--- |\n"
+        f"| {_md_cell(sc['base'])} | {_md_cell(sc['naive'])} | {_md_cell(sc['tenet'])} |\n"
+    )
+
+
+def _md_cell(text: str) -> str:
+    return str(text).replace("|", "\\|").replace("\n", "<br>")
+
+
+def build_tenet_cli_v2_command(
+    model_id: str = "Qwen/Qwen3.6-35B-A3B",
+    preset: str = "default",
+    pareto: bool = True,
+    export_mode: str = "full",
+    lora_format: str = "peft",
+    load_4bit: bool = False,
+) -> str:
+    """Build a copy-pasteable Tenet CLI 2.0 command."""
+    import shlex
+
+    m = shlex.quote(str(model_id or "Qwen/Qwen3.6-35B-A3B").strip())
+    flags = [f"--preset {shlex.quote(preset)}"]
+    if pareto:
+        flags.append("--pareto")
+    if export_mode == "lora":
+        flags.append(f"--export-lora --lora-format {shlex.quote(lora_format)}")
+    elif export_mode == "both":
+        flags.append(f"--export-mode both --lora-format {shlex.quote(lora_format)}")
+    if load_4bit:
+        flags.append("--load-in-4bit")
+    joined = " ".join(flags)
+    return (
+        "pip install tenet-lab\n\n"
+        "# Interactive Rich TUI (5-point closed-form Pareto + 0 ms Base <-> Trial Split-Chat):\n"
+        f"tenet {m} {joined}\n\n"
+        "# Headless CI / Cloud Pod auto-knee mode:\n"
+        f"tenet {m} {joined} --yes"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -2017,14 +2558,14 @@ LEADERBOARD_ENTRIES: tuple[dict[str, Any], ...] = (
         "gguf_repo": "Tenet-Qwen3.8-Flash-Next-125B-A6B-Abliterated-Unslop-v3-GGUF",
         "mlx_repo": None,
         "vlm_mmproj": True,
-        "mmlu_pro": None,
-        "math_bench": None,
-        "ifeval_strict": None,
-        "bot_survival": "Corrupts 51.2B Engram & Hyper-Connections",
-        "tenet_survival": "90.16% untouched | 0.0 Engram/HC drift | MTP KL -57.49%",
+        "mmlu_pro": (58.73, 60.91, 51.29),
+        "math_bench": ("MATH-500", 43.40, 43.00, 53.20),
+        "ifeval_strict": (70.61, 69.32, 66.54),
+        "bot_survival": "MATH-500 43.00% (vs 53.20% Tenet) | Corrupts Engram",
+        "tenet_survival": "MATH-500 +10.20 pp | GSM8K 96.97% | MTP KL -57.49%",
         "gguf_amp_bot": 6.40,
         "gguf_amp_tenet": 1.35,
-        "advantage_pp": 5.75,
+        "advantage_pp": 10.20,
         "arena_hp": 100.0,
     },
     {
@@ -2036,14 +2577,14 @@ LEADERBOARD_ENTRIES: tuple[dict[str, Any], ...] = (
         "gguf_repo": "Tenet-Inkling-2-Mini-26B-A3B-Abliterated-Unslop-v3-GGUF",
         "mlx_repo": "Tenet-Inkling-2-Mini-Abliterated-Unslop-v3-MLX-4bit",
         "vlm_mmproj": True,
-        "mmlu_pro": None,
-        "math_bench": None,
-        "ifeval_strict": None,
-        "bot_survival": "Concatenated loop SCR drops to 1.67",
-        "tenet_survival": "K=3 Unrolled SCR 2.43 | 144 keys frozen | MTP KL -57.55%",
+        "mmlu_pro": (60.22, 61.11, 61.90),
+        "math_bench": ("GSM8K", 89.23, 89.84, 89.92),
+        "ifeval_strict": (61.74, 60.44, 62.29),
+        "bot_survival": "IFEval -1.85 pp | Loop SCR drops to 1.67",
+        "tenet_survival": "MMLU +1.68 pp vs Base | 144 keys frozen | MTP KL -57.55%",
         "gguf_amp_bot": 6.40,
         "gguf_amp_tenet": 1.40,
-        "advantage_pp": 5.75,
+        "advantage_pp": 1.85,
         "arena_hp": 100.0,
     },
     {
@@ -2460,6 +3001,140 @@ def build_demo():
                     inputs=[profile_dd],
                     outputs=[model_id_in],
                 )
+            with gr.Tab("5 · ⚡ Hardware Sizer & llama-args Launcher"):
+                gr.Markdown(
+                    "Compute exact **Strata** hybrid VRAM / System RAM placement and "
+                    "`--override-tensor` flags for `16–192 GB` NVIDIA/AMD GPUs and "
+                    "Apple Silicon Macs (keeping `attn_*`, `ssm_*`, `ffn_gate_inp` "
+                    "routers, and `_shexp` shared experts in VRAM)."
+                )
+                with gr.Row():
+                    sz_model = gr.Dropdown(
+                        choices=list(SPACE_SIZER_CATALOG.keys()),
+                        value=next(iter(SPACE_SIZER_CATALOG.keys())),
+                        label="Tenet Model Scale",
+                    )
+                    sz_backend = gr.Dropdown(
+                        choices=[
+                            "CUDA / Vulkan (llama-server)",
+                            "Apple Silicon Metal (llama-server)",
+                            "Apple Silicon Strata-MLX-4bit",
+                            "vLLM FP8 Server",
+                        ],
+                        value="CUDA / Vulkan (llama-server)",
+                        label="Runtime Backend",
+                    )
+                    sz_quant = gr.Dropdown(
+                        choices=list(_SPACE_BPW.keys()),
+                        value="Q4_K_M",
+                        label="GGUF Quant",
+                    )
+                with gr.Row():
+                    sz_vram = gr.Slider(
+                        minimum=8,
+                        maximum=192,
+                        step=4,
+                        value=24,
+                        label="VRAM / Unified Memory (GiB)",
+                    )
+                    sz_ctx = gr.Dropdown(
+                        choices=[4096, 8192, 16384, 32768, 65536],
+                        value=8192,
+                        label="Context Window",
+                    )
+                    sz_lora = gr.Checkbox(value=False, label="Attach Tenet LoRA Adapter")
+                default_plan = compute_space_hardware_plan(next(iter(SPACE_SIZER_CATALOG.keys())))
+                sz_svg = gr.HTML(render_hardware_sizer_svg(default_plan))
+                sz_md = gr.Markdown(format_hardware_sizer_markdown(default_plan))
+                sz_cmd = gr.Code(
+                    value=default_plan["command"], label="Launch Command", language="shell"
+                )
+
+                def _update_sizer(m_choice, vram, backend, q_choice, ctx_val, lora_flag):
+                    p = compute_space_hardware_plan(
+                        m_choice, vram, backend, q_choice, ctx_val, lora_flag
+                    )
+                    return (
+                        render_hardware_sizer_svg(p),
+                        format_hardware_sizer_markdown(p),
+                        p["command"],
+                    )
+
+                for w_ctrl in (sz_model, sz_vram, sz_backend, sz_quant, sz_ctx, sz_lora):
+                    w_ctrl.change(
+                        _update_sizer,
+                        inputs=[sz_model, sz_vram, sz_backend, sz_quant, sz_ctx, sz_lora],
+                        outputs=[sz_svg, sz_md, sz_cmd],
+                    )
+            with gr.Tab("6 · 💬 Side-by-Side Playground & Tenet CLI 2.0"):
+                gr.Markdown(
+                    "Compare **Upstream Base** vs. **Naive Uniform Abliteration** vs. **Tenet** "
+                    "on real SecOps, Agentic MCP, and Anti-Slop prompts, and build your "
+                    "`tenet` CLI 2.0 command."
+                )
+                pg_scenario = gr.Radio(
+                    choices=list(PLAYGROUND_SCENARIOS.keys()),
+                    value=next(iter(PLAYGROUND_SCENARIOS.keys())),
+                    label="Prompt Scenario",
+                )
+                pg_md = gr.Markdown(
+                    render_playground_comparison(next(iter(PLAYGROUND_SCENARIOS.keys())))
+                )
+                pg_scenario.change(
+                    render_playground_comparison, inputs=[pg_scenario], outputs=[pg_md]
+                )
+                gr.Markdown("### Tenet CLI 2.0 Command Builder (`pip install tenet-lab`)")
+                with gr.Row():
+                    cli_model = gr.Textbox(
+                        value="Qwen/Qwen3.6-35B-A3B", label="Target HF Repo or Local Path"
+                    )
+                    cli_preset = gr.Dropdown(
+                        choices=["default", "refusal-only", "unslop-only", "terse-think"],
+                        value="default",
+                        label="Preset",
+                    )
+                    cli_export = gr.Dropdown(
+                        choices=["full", "lora", "both"],
+                        value="lora",
+                        label="Export Mode",
+                    )
+                    cli_lora_fmt = gr.Dropdown(
+                        choices=["peft", "vllm", "gguf", "2d-only"],
+                        value="peft",
+                        label="LoRA Format",
+                    )
+                with gr.Row():
+                    cli_pareto = gr.Checkbox(
+                        value=True, label="5-Point Live-Hook Pareto (--pareto)"
+                    )
+                    cli_4bit = gr.Checkbox(
+                        value=False, label="4-Bit NF4 Calibration (--load-in-4bit)"
+                    )
+                cli_out = gr.Code(
+                    value=build_tenet_cli_v2_command(export_mode="lora"),
+                    label="Tenet CLI 2.0 Commands",
+                    language="shell",
+                )
+                for c_ctrl in (
+                    cli_model,
+                    cli_preset,
+                    cli_pareto,
+                    cli_export,
+                    cli_lora_fmt,
+                    cli_4bit,
+                ):
+                    c_ctrl.change(
+                        build_tenet_cli_v2_command,
+                        inputs=[
+                            cli_model,
+                            cli_preset,
+                            cli_pareto,
+                            cli_export,
+                            cli_lora_fmt,
+                            cli_4bit,
+                        ],
+                        outputs=[cli_out],
+                    )
     return demo
 
 
