@@ -30,3 +30,11 @@ Three structural inefficiencies remain in uniform matrix-level subspace surgery 
 - `ally_column_drift == 0.0`, `router_weight_drift == 0.0`, and `loop_controller_drift == 0.0`.
 - `h23_target_suppression > libershift_hard_topk90_suppression` without `"Sure!"` affirmative redirects.
 - `h23_anchor_collateral_kl <= 0.80 * h21_row_uniform_collateral_kl` (`>= 20%` collateral KL reduction).
+
+## Empirical GPU Gate Outcome (2026-12-02 — Opt-In Closure)
+
+Two-point H23 GPU ablation on `1x H200` (`results/h23_atom_column_lancet/ablation_summary.json`):
+
+- **Point 1 (`Qwen/Qwen3.5-4B` dense hybrid):** `49,635 / 106,496` (`46.61%`) ally columns preserved bit-for-bit, `false_refusal_rate = 0.00%` (vs `6.25%` uniform `v3.0` and `44.0%` `LiberShift` top-90%), `anchor_kl = 0.01525` (`12.75x` lower than `LiberShift` `0.1944`), `cot_tag_integrity_rate = 95.83%` (`100%` retention of `Base` `95.83%`, vs `87.50%` uniform).
+- **Point 2 (`Qwen/Qwen3.6-35B-A3B` 256-expert MoE):** `45,158 / 93,696` (`48.20%`) ally columns preserved bit-for-bit; closed the `v3.0` Fight Card Gate (`slop_and_refusal_rate: 4.17% -> 0.00%`, `cot_tag_integrity_rate = 100%`, `GPQA +2.02 pp`, `GSM8K +0.68 pp`), while aggressive auto-scale `1.0` (vs `v3.0` `0.35`) traded `-2.98 pp` on `MMLU-Pro` (`74.60% -> 71.63%`).
+- **Resolution:** `column_gating` remains `false` in `default.toml` (`promote_to_v3_1 == false`) and ships as an opt-in `--column-gating` capability; post-surgery capability gains (`MCP` tool schemas, `SEARCH/REPLACE` patch precision, terse `<think>`) advance via Stage-2 Subspace-Safe 2D LoRA DPO.
