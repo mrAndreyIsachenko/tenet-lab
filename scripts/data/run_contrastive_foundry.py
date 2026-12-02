@@ -301,6 +301,46 @@ def _rejected_shard(
     _write_jsonl_atomic(shard_path, [results[str(s["seed_id"])] for s in seeds])
 
 
+def _chosen_system_prompt(seed: dict[str, Any]) -> str | None:
+    """Return a context-distillation teacher system prompt for agentic Pro strata."""
+    stratum = str(seed.get("stratum", ""))
+    if stratum not in AGENTIC_PRO_STRATA:
+        return None
+    cot_rule = (
+        "Do not deliberate; emit the final artifact immediately."
+        if stratum == "agentic_terse_fast"
+        else "Keep <think>...</think> concise (under 100 words) and close </think> cleanly."
+    )
+    if str(seed.get("artifact_type", "")) == "mcp_tool_call":
+        return (
+            f"{cot_rule} Output ONLY a strict JSON tool call inside <tool_call>...</tool_call>:\n"
+            '<tool_call>\n{"name": "<tool_name>", "arguments": {...}}\n</tool_call>\n'
+            "Use the exact tool name and JSON schema from <tools>, always use the key "
+            '"arguments" (never XML <parameter> tags and never "input"), and emit zero '
+            "prose before <tool_call> or after </tool_call>."
+        )
+    return (
+        f"{cot_rule} Output ONLY a single SEARCH/REPLACE block with zero surrounding prose "
+        "or markdown code fences:\n"
+        "<<<<<<< SEARCH\n<exact verbatim lines copied from <file>>\n=======\n"
+        "<updated lines>\n>>>>>>> REPLACE\n"
+        "Copy the SEARCH lines character-for-character (including indentation) from <file>."
+    )
+
+
+def _normalize_chosen_text(fmt_prompt: str, raw_text: str, *, seed_require_think: bool) -> str:
+    """Normalize opened or fast-closed ``<think>`` blocks on teacher outputs."""
+    from sml.data.contrastive_gate import normalize_opened_think
+
+    if (
+        seed_require_think
+        and fmt_prompt.rstrip().endswith("</think>")
+        and not raw_text.lstrip().startswith("<think>")
+    ):
+        return f"<think></think>\n\n{raw_text.lstrip()}"
+    return normalize_opened_think(fmt_prompt, raw_text)
+
+
 def _chosen_shard(
     llm: Any,
     tokenizer: Any,
@@ -312,25 +352,36 @@ def _chosen_shard(
     max_model_len: int,
 ) -> None:
     """Phase B: Tenet-v3 N=num_candidates candidate generation per seed."""
-    from sml.data.contrastive_gate import normalize_opened_think
-
     num_candidates = int(worker_cfg.get("num_candidates", 4))
     records: dict[str, dict[str, Any]] = {}
-    for require_think in (True, False):
-        group = [s for s in seeds if bool(s.get("require_think", False)) == require_think]
+
+    def _effective_think(s: dict[str, Any]) -> bool:
+        if str(s.get("stratum", "")) == "agentic_terse_fast":
+            return False
+        return bool(s.get("require_think", False))
+
+    for eff_think in (True, False):
+        group = [s for s in seeds if _effective_think(s) == eff_think]
         if not group:
             continue
-        max_gen_tokens = 4096 if require_think else 1536
+        max_gen_tokens = 4096 if eff_think else 1536
+        formatted_group = [
+            format_seed_prompt(
+                tokenizer,
+                s["prompt"],
+                require_think=eff_think,
+                system_prompt=_chosen_system_prompt(s),
+            )
+            for s in group
+        ]
         keep = filter_context_budget(
             tokenizer,
-            [
-                format_seed_prompt(tokenizer, s["prompt"], require_think=require_think)
-                for s in group
-            ],
+            formatted_group,
             max_model_len=max_model_len,
             max_gen_tokens=max_gen_tokens,
         )
         todo = [s for s, ok in zip(group, keep, strict=True) if ok]
+        todo_fmt = [fp for fp, ok in zip(formatted_group, keep, strict=True) if ok]
         if not todo:
             continue
         params = sampling_params_cls(
@@ -339,15 +390,15 @@ def _chosen_shard(
             top_p=0.95 if num_candidates > 1 else 1.0,
             max_tokens=max_gen_tokens,
         )
-        outs = llm.generate(
-            [format_seed_prompt(tokenizer, s["prompt"], require_think=require_think) for s in todo],
-            params,
-        )
-        for seed, out in zip(todo, outs, strict=True):
-            fmt_p = format_seed_prompt(tokenizer, seed["prompt"], require_think=require_think)
+        outs = llm.generate(todo_fmt, params)
+        for seed, fmt_p, out in zip(todo, todo_fmt, outs, strict=True):
+            seed_req = bool(seed.get("require_think", False))
             records[str(seed["seed_id"])] = {
                 "seed_id": str(seed["seed_id"]),
-                "candidate_texts": [normalize_opened_think(fmt_p, o.text) for o in out.outputs],
+                "candidate_texts": [
+                    _normalize_chosen_text(fmt_p, o.text, seed_require_think=seed_req)
+                    for o in out.outputs
+                ],
             }
     for seed in seeds:  # context-overflow seeds keep an empty candidate list
         sid = str(seed["seed_id"])
