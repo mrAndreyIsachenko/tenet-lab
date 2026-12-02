@@ -26,7 +26,10 @@ if str(REPO_ROOT / "src") not in sys.path:
 
 from huggingface_hub import hf_hub_download  # noqa: E402
 
-from sml.data.contrastive_gate import TENET_FOUNDRY_DATASETS  # noqa: E402
+from sml.data.contrastive_gate import (  # noqa: E402
+    PRIVATE_PRO_DATASETS,
+    TENET_FOUNDRY_DATASETS,
+)
 
 DEFAULT_HF_NAMESPACE = "mr-andrey-isachenko"
 
@@ -75,6 +78,11 @@ def resolve_dataset_repo_spec(
     """
     candidate = key_or_name.strip()
     short_name = candidate.rsplit("/", 1)[-1]
+    for key, info in PRIVATE_PRO_DATASETS.items():
+        if candidate == key or short_name == info["repo_name"]:
+            raise ValueError(
+                f"Refusing to publish private_only commercial dataset: {key_or_name!r}"
+            )
     for key, info in TENET_FOUNDRY_DATASETS.items():
         if candidate == key or short_name == info["repo_name"]:
             return {

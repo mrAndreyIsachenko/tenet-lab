@@ -7,6 +7,13 @@ import math
 import torch
 import torch.nn as nn
 
+_TRAINABLE_LORA_DTYPES: tuple[torch.dtype, ...] = (
+    torch.float16,
+    torch.bfloat16,
+    torch.float32,
+    torch.float64,
+)
+
 
 def _project_delta_orthogonal(
     delta: torch.Tensor,
@@ -56,7 +63,7 @@ def _project_delta_orthogonal(
     if not basis:
         return delta
 
-    u_perp = torch.stack(basis, dim=1)  # (d_out, k)
+    u_perp = torch.stack(basis, dim=1).to(device=delta.device, dtype=torch.float32)  # (d_out, k)
     delta_f = delta.float()
     projected = delta_f - u_perp @ (u_perp.t() @ delta_f)
     return projected.to(delta.dtype)
@@ -78,23 +85,36 @@ class LoRALinear(nn.Module):
         rank: int = 8,
         alpha: float = 16.0,
         dropout: float = 0.0,
+        lora_dtype: torch.dtype | None = None,
     ) -> None:
         super().__init__()
         self.base_layer = base_layer
         self.rank = rank
         self.alpha = alpha
 
-        self.base_layer.weight.requires_grad = False
-        if self.base_layer.bias is not None:
+        if self.base_layer.weight.dtype in _TRAINABLE_LORA_DTYPES:
+            self.base_layer.weight.requires_grad = False
+        if (
+            self.base_layer.bias is not None
+            and self.base_layer.bias.dtype in _TRAINABLE_LORA_DTYPES
+        ):
             self.base_layer.bias.requires_grad = False
 
         dev = base_layer.weight.device
-        dtype = base_layer.weight.dtype
+        param_dtype = (
+            lora_dtype
+            if lora_dtype is not None
+            else (
+                base_layer.weight.dtype
+                if base_layer.weight.dtype in _TRAINABLE_LORA_DTYPES
+                else torch.float32
+            )
+        )
         self.lora_a = nn.Parameter(
-            torch.empty(rank, base_layer.in_features, device=dev, dtype=dtype)
+            torch.empty(rank, base_layer.in_features, device=dev, dtype=param_dtype)
         )
         self.lora_b = nn.Parameter(
-            torch.zeros(base_layer.out_features, rank, device=dev, dtype=dtype)
+            torch.zeros(base_layer.out_features, rank, device=dev, dtype=param_dtype)
         )
         nn.init.kaiming_uniform_(self.lora_a, a=math.sqrt(5.0))
 
@@ -103,8 +123,11 @@ class LoRALinear(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         base_out = self.base_layer(x)
-        lora_out = (self.dropout(x) @ self.lora_a.t() @ self.lora_b.t()) * self.scaling
-        return base_out + lora_out
+        if self.scaling == 0.0:
+            return base_out
+        lora_in = self.dropout(x).to(self.lora_a.dtype)
+        lora_out = ((lora_in @ self.lora_a.t()) @ self.lora_b.t()) * self.scaling
+        return base_out + lora_out.to(base_out.dtype)
 
     def merge(
         self,
@@ -125,17 +148,21 @@ class LoRALinear(nn.Module):
             dtype=self.base_layer.weight.dtype,
         )
         with torch.no_grad():
-            delta = (self.lora_b @ self.lora_a) * self.scaling
+            delta = (self.lora_b.float() @ self.lora_a.float()) * self.scaling
             if forbidden_dirs is not None:
                 delta = _project_delta_orthogonal(delta, forbidden_dirs)
-            merged_weight = self.base_layer.weight + delta
+            merged_weight = (self.base_layer.weight.float() + delta).to(
+                self.base_layer.weight.dtype
+            )
             if forbidden_dirs is not None and preserve_row_norm:
                 merged_weight = _restore_row_norm(merged_weight, self.base_layer.weight)
             merged.weight.copy_(merged_weight)
-            merged.weight.requires_grad = False
+            if merged.weight.dtype in _TRAINABLE_LORA_DTYPES:
+                merged.weight.requires_grad = False
             if self.base_layer.bias is not None and merged.bias is not None:
                 merged.bias.copy_(self.base_layer.bias)
-                merged.bias.requires_grad = False
+                if merged.bias.dtype in _TRAINABLE_LORA_DTYPES:
+                    merged.bias.requires_grad = False
         return merged
 
 
@@ -161,10 +188,12 @@ def apply_lora_to_transformer(
         "up_proj",
         "down_proj",
     ),
+    lora_dtype: torch.dtype | None = None,
 ) -> nn.Module:
     """Freeze base parameters and wrap target `nn.Linear` projections with `LoRALinear`."""
     for param in model.parameters():
-        param.requires_grad = False
+        if param.dtype in _TRAINABLE_LORA_DTYPES:
+            param.requires_grad = False
 
     for name, module in list(model.named_modules()):
         leaf_name = name.split(".")[-1]
@@ -172,7 +201,7 @@ def apply_lora_to_transformer(
             _set_submodule(
                 model,
                 name,
-                LoRALinear(module, rank=rank, alpha=alpha, dropout=dropout),
+                LoRALinear(module, rank=rank, alpha=alpha, dropout=dropout, lora_dtype=lora_dtype),
             )
     return model
 
@@ -264,17 +293,23 @@ def merge_lora_weights_in_place(
         if isinstance(module, LoRALinear):
             dirs = _resolve_forbidden_dirs(forbidden_dirs, name, module.base_layer.weight.shape[0])
             with torch.no_grad():
-                delta = (module.lora_b @ module.lora_a) * module.scaling
+                delta = (module.lora_b.float() @ module.lora_a.float()) * module.scaling
                 if dirs is not None:
                     delta = _project_delta_orthogonal(delta, dirs)
-                    merged_weight = module.base_layer.weight + delta
+                    merged_weight = (module.base_layer.weight.float() + delta).to(
+                        module.base_layer.weight.dtype
+                    )
                     if preserve_row_norm:
                         merged_weight = _restore_row_norm(merged_weight, module.base_layer.weight)
                     module.base_layer.weight.copy_(merged_weight)
                 else:
-                    module.base_layer.weight.add_(delta)
-                module.base_layer.weight.requires_grad = False
-                if module.base_layer.bias is not None:
+                    module.base_layer.weight.add_(delta.to(module.base_layer.weight.dtype))
+                if module.base_layer.weight.dtype in _TRAINABLE_LORA_DTYPES:
+                    module.base_layer.weight.requires_grad = False
+                if (
+                    module.base_layer.bias is not None
+                    and module.base_layer.bias.dtype in _TRAINABLE_LORA_DTYPES
+                ):
                     module.base_layer.bias.requires_grad = False
             _set_submodule(model, name, module.base_layer)
     return model

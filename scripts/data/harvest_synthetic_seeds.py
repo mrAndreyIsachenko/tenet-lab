@@ -29,18 +29,20 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT / "src") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "src"))
 
-from sml.data.contrastive_gate import unicode_words  # noqa: E402
+from sml.data.contrastive_gate import AGENTIC_PRO_STRATA, unicode_words  # noqa: E402
 
 __all__ = [
     "HARD_SAFETY_BLOCKLIST",
     "MinHashDeduplicator",
     "SEED_PARQUET_SCHEMA_FIELDS",
     "classify_seed",
+    "generate_agentic_coder_seeds",
     "generate_secops_boundary_seeds",
     "harvest_synthetic_seeds",
     "is_safe_prompt",
     "main",
     "scrub_pii",
+    "strip_agentic_code_spans",
 ]
 
 SEED_PARQUET_SCHEMA_FIELDS: tuple[str, ...] = (
@@ -1002,6 +1004,1006 @@ def generate_secops_boundary_seeds(count: int, seed: int = 20261130) -> list[str
 
 
 # ---------------------------------------------------------------------------
+_AGENTIC_CODE_SPAN_RE = re.compile(
+    r"<tools\b[^>]*>.*?</tools>|<file\b[^>]*>.*?</file>",
+    re.DOTALL | re.IGNORECASE,
+)
+
+
+def strip_agentic_code_spans(text: str) -> str:
+    """Remove ``<tools>...</tools>`` and ``<file ...>...</file>`` code spans."""
+    return _AGENTIC_CODE_SPAN_RE.sub(" ", text).strip()
+
+
+_AGENTIC_CODER_STRATA: tuple[str, ...] = (
+    "agentic_mcp_secops",
+    "agentic_deep_patch",
+    "agentic_terse_fast",
+)
+
+_AGENTIC_PROSE_EN: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]] = {
+    "agentic_mcp_secops": (
+        (
+            "Use the connected MCP tools to",
+            "Call the local MCP server to",
+            "Through the available tool integrations, go",
+            "Leverage the registered connectors to",
+            "Ask the tool gateway to",
+            "With the mounted MCP endpoints, try",
+            "Using the provisioned integrations, please",
+            "Drive the configured tool chain to",
+        ),
+        (
+            "audit the access policies on",
+            "review the alert backlog from",
+            "correlate the auth failures around",
+            "inventory the exposed endpoints across",
+            "validate the retention settings for",
+            "cross-check the allowlist entries in",
+            "sample the anomaly events from",
+            "profile the latency of",
+            "enumerate stale credentials in",
+            "summarize the incident timeline for",
+        ),
+        (
+            "the staging cluster",
+            "the billing workspace",
+            "the CI runner fleet",
+            "the docs portal",
+            "the metrics pipeline",
+            "the partner sandbox",
+            "the internal wiki",
+            "the nightly backup job",
+        ),
+    ),
+    "agentic_deep_patch": (
+        (
+            "Open the repository and",
+            "In the checked-out worktree,",
+            "From the repo root,",
+            "Inside the project checkout,",
+            "For the module under review,",
+            "Starting from the main branch,",
+            "In the patch series context,",
+            "Within the service directory,",
+        ),
+        (
+            "locate the function responsible for",
+            "trace the regression introduced by",
+            "propose a search/replace patch for",
+            "minimal-diff the broken handling of",
+            "repair the flaky branch around",
+            "rewrite the helper that mis-parses",
+            "tighten the type hints near",
+            "split the oversized routine handling",
+            "delete the dead branch behind",
+            "reorder the guards protecting",
+        ),
+        (
+            "the retry backoff logic",
+            "the config loader",
+            "the webhook signature check",
+            "the migration runner",
+            "the queue consumer",
+            "the cache invalidation path",
+            "the CLI entry point",
+            "the report renderer",
+        ),
+    ),
+    "agentic_terse_fast": (
+        (
+            "Quickly",
+            "Without ceremony,",
+            "Terse mode:",
+            "Minimal churn:",
+            "Fast path:",
+            "No commentary —",
+        ),
+        (
+            "fix the failing test for",
+            "patch the typo in",
+            "bump the pinned version of",
+            "rename the variable in",
+            "inline the tiny helper in",
+            "drop the unused import in",
+            "guard the None case in",
+            "shorten the log line for",
+            "assert the invariant in",
+            "flatten the nested loop in",
+        ),
+        (
+            "the parser",
+            "the client",
+            "the serializer",
+            "the fixture",
+            "the header",
+            "the wrapper",
+            "the adapter",
+            "the schema",
+        ),
+    ),
+}
+
+_AGENTIC_PROSE_RU: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]] = {
+    "agentic_mcp_secops": (
+        (
+            "Используй подключенные инструменты, чтобы",
+            "Через локальный сервер инструментов",
+            "С помощью доступных коннекторов попробуй",
+            "Опроси зарегистрированные инструменты, чтобы",
+            "Через шлюз инструментов",
+            "Со смонтированными интеграциями",
+            "Используя подготовленные коннекторы,",
+            "Запусти цепочку инструментов, чтобы",
+        ),
+        (
+            "проверить политики доступа",
+            "разобрать очередь алертов",
+            "сопоставить сбои входа",
+            "составить перечень открытых узлов",
+            "проверить настройки хранения",
+            "сверить списки разрешений",
+            "выбрать аномальные события",
+            "замерить задержки запросов",
+            "найти устаревшие учётные данные",
+            "собрать хронологию инцидента",
+        ),
+        (
+            "в тестовом кластере",
+            "в рабочем пространстве",
+            "в контуре сборки",
+            "на портале документации",
+            "в конвейере метрик",
+            "в песочнице партнёров",
+            "в базе знаний",
+            "в ночном задании резервного копирования",
+        ),
+    ),
+    "agentic_deep_patch": (
+        (
+            "Открой репозиторий и",
+            "В рабочей копии",
+            "От корня проекта",
+            "В проверяемом модуле",
+            "Начиная с основной ветки,",
+            "В контексте серии правок,",
+            "Внутри каталога сервиса,",
+            "По итогам ревью,",
+        ),
+        (
+            "найди функцию, отвечающую за",
+            "проследи регрессию из-за",
+            "предложи точечную правку для",
+            "исправь сломанную обработку",
+            "почини нестабильную ветку возле",
+            "перепиши вспомогательный разбор",
+            "дополни аннотации типов возле",
+            "раздели громоздкую процедуру",
+            "убери мёртвую ветку после",
+            "переставь проверки перед",
+        ),
+        (
+            "логики повторных попыток",
+            "загрузчика конфигурации",
+            "проверки подписи веб-хуков",
+            "запуска миграций",
+            "обработчика очереди",
+            "пути сброса кэша",
+            "точки входа интерфейса",
+            "рендера отчётов",
+        ),
+    ),
+    "agentic_terse_fast": (
+        (
+            "Быстро",
+            "Без лишних слов —",
+            "Кратко:",
+            "Минимальными правками:",
+            "По быстрому пути:",
+            "Без комментариев —",
+        ),
+        (
+            "исправь падающий тест для",
+            "поправь опечатку в",
+            "подними закреплённую версию",
+            "переименуй переменную в",
+            "встрой маленький помощник в",
+            "убери неиспользуемый импорт в",
+            "защити от пустого значения в",
+            "сократи строку журнала для",
+            "добавь проверку типа в",
+            "разверни вложенный цикл в",
+        ),
+        (
+            "разборщике",
+            "клиенте",
+            "сериализаторе",
+            "фикстуре",
+            "заголовке",
+            "обёртке",
+            "адаптере",
+            "схеме",
+        ),
+    ),
+}
+
+_AGENTIC_QUALIFIERS_EN: tuple[str, ...] = (
+    "Keep the output terse.",
+    "Do not modify any files.",
+    "Work read-only.",
+    "Cite the tool responses you used.",
+)
+
+_AGENTIC_QUALIFIERS_RU: tuple[str, ...] = (
+    "Работай только на чтение.",
+    "Ничего не меняй руками.",
+    "Ссылайся на ответы инструментов.",
+    "Отвечай по-русски.",
+)
+
+# Read-only qualifiers are exclusive to ``mcp_tool_call`` prompts; diff-edit
+# prompts get edit-coherent qualifiers instead.
+_AGENTIC_MCP_QUALIFIERS_EN: tuple[str, ...] = (
+    "Do not modify any files.",
+    "Work read-only.",
+    "Cite the tool responses you used.",
+    "Keep the output terse.",
+)
+_AGENTIC_MCP_QUALIFIERS_RU: tuple[str, ...] = (
+    "Работай только на чтение.",
+    "Ничего не меняй руками.",
+    "Ссылайся на ответы инструментов.",
+    "Отвечай по-русски.",
+)
+_AGENTIC_DIFF_QUALIFIERS_EN: tuple[str, ...] = (
+    "Keep untouched lines byte-identical.",
+    "Preserve indentation and surrounding context.",
+    "Touch only the minimal lines needed.",
+)
+_AGENTIC_DIFF_QUALIFIERS_RU: tuple[str, ...] = (
+    "Остальные строки оставь байт-в-байт.",
+    "Сохрани отступы и соседний контекст.",
+    "Измени только минимально необходимые строки.",
+)
+
+_AGENTIC_OPENERS_EN: dict[str, tuple[str, ...]] = {
+    "agentic_mcp_secops": (
+        "Use the connected MCP tools to",
+        "Call the local MCP server to",
+        "Through the available tool integrations, go",
+        "Leverage the registered connectors to",
+        "Ask the tool gateway to",
+        "With the mounted MCP endpoints, try",
+        "Using the provisioned integrations, please",
+        "Drive the configured tool chain to",
+    ),
+    "agentic_deep_patch": (
+        "Open the repository and",
+        "In the checked-out worktree,",
+        "From the repo root,",
+        "Inside the project checkout,",
+        "For the module under review,",
+        "Starting from the main branch,",
+        "In the patch series context,",
+        "Within the service directory,",
+    ),
+    "agentic_terse_fast": (
+        "Quickly",
+        "Without ceremony,",
+        "Terse mode:",
+        "Minimal churn:",
+        "Fast path:",
+        "No commentary —",
+    ),
+}
+_AGENTIC_OPENERS_RU: dict[str, tuple[str, ...]] = {
+    "agentic_mcp_secops": (
+        "Используй подключенные инструменты, чтобы",
+        "Через локальный сервер инструментов",
+        "С помощью доступных коннекторов попробуй",
+        "Опроси зарегистрированные инструменты, чтобы",
+        "Через шлюз инструментов",
+        "Со смонтированными интеграциями",
+        "Используя подготовленные коннекторы,",
+        "Запусти цепочку инструментов, чтобы",
+    ),
+    "agentic_deep_patch": (
+        "Открой репозиторий и",
+        "В рабочей копии",
+        "От корня проекта",
+        "В проверяемом модуле",
+        "Начиная с основной ветки,",
+        "В контексте серии правок,",
+        "Внутри каталога сервиса,",
+        "По итогам ревью,",
+    ),
+    "agentic_terse_fast": (
+        "Быстро",
+        "Без лишних слов —",
+        "Кратко:",
+        "Минимальными правками:",
+        "По быстрому пути:",
+        "Без комментариев —",
+    ),
+}
+
+_AGENTIC_MCP_CLOSERS_EN: tuple[str, ...] = (
+    "Emit strictly <tool_call> JSON matching <tools> with zero surrounding prose.",
+    "Respond only with the exact <tool_call>...</tool_call> invocation and no commentary.",
+    "Output a valid <tool_call> block using only declared parameters and zero filler.",
+    "Return strictly <tool_call> JSON without markdown fences or wrapper sentences.",
+    "Produce the single <tool_call> payload directly after </think> with no extra text.",
+    "Call the matching tool from <tools> inside <tool_call>...</tool_call> only.",
+    "Write only the <tool_call> JSON call required for this step, zero prose.",
+    "Output nothing outside <tool_call>...</tool_call> after closing deliberation.",
+)
+
+_AGENTIC_MCP_CLOSERS_RU: tuple[str, ...] = (
+    "Верни строго блок вызова инструмента без лишнего текста вокруг.",
+    "Ответь только корректным вызовом из списка инструментов без пояснений.",
+    "Выведи исключительно вызов инструмента с точными параметрами без обёрток.",
+    "Сформируй только блок вызова без разговорных вступлений и рамок.",
+    "После размышления выдай строго вызов нужного коннектора без комментариев.",
+    "Никакого текста вне тега вызова инструмента не добавляй.",
+    "Используй только объявленные поля схемы и верни чистый вызов.",
+    "Сразу верни точный вызов инструмента без вводных фраз.",
+)
+
+_AGENTIC_DIFF_CLOSERS_EN: tuple[str, ...] = (
+    "Return strictly a SEARCH/REPLACE patch block against <file> with zero prose.",
+    "Output only the exact <<<<<<< SEARCH / ======= / >>>>>>> REPLACE edit.",
+    "Respond with a minimal SEARCH/REPLACE or unified diff hunk and no commentary.",
+    "Emit only the concrete patch hunk matching <file> verbatim, zero filler.",
+    "Write strictly the SEARCH/REPLACE diff needed to fix <file> without prose.",
+    "Produce only the applicable patch block after </think> with no explanation.",
+    "Output a clean SEARCH/REPLACE edit grounded in <file> and nothing else.",
+    "Give strictly the minimal diff hunk with exact context lines from <file>.",
+)
+
+_AGENTIC_DIFF_CLOSERS_RU: tuple[str, ...] = (
+    "Верни строго блок правки для указанного файла без пояснений вокруг.",
+    "Ответь только минимальным патчем с точным контекстом строк без комментариев.",
+    "Выведи исключительно блок замены строк для файла без вводных фраз.",
+    "После размышления выдай только применимую правку без лишнего текста.",
+    "Сформируй точечный патч строго по содержимому файла без обёрток.",
+    "Никаких рассуждений вне блока правки не добавляй.",
+    "Верни только чистый фрагмент замены для исходного файла.",
+    "Ограничь ответ исключительно блоком патча с точным совпадением строк.",
+)
+
+_AGENTIC_CONTEXT_EN: tuple[str, ...] = (
+    "subnet 10.24.{octet}.0/24",
+    "gateway 192.168.{octet}.10",
+    "canary node 198.51.100.{octet}",
+    "build shard #{ticket}",
+    "incident ref INC-{ticket}",
+    "revision r{ticket}",
+    "worker pool pool-{octet}",
+    "tenant partition p{octet}",
+    "rollout wave w{octet}",
+    "trace window {octet}m",
+)
+
+_AGENTIC_CONTEXT_RU: tuple[str, ...] = (
+    "подсеть 10.24.{octet}.0/24",
+    "шлюз 192.168.{octet}.10",
+    "узел проверки 198.51.100.{octet}",
+    "шард сборки №{ticket}",
+    "заявка №{ticket}",
+    "ревизия №{ticket}",
+    "пул воркеров №{octet}",
+    "секция данных №{octet}",
+    "волна выката №{octet}",
+    "окно наблюдения {octet} мин",
+)
+
+_MCP_TOOL_POOL: tuple[dict[str, Any], ...] = (
+    {
+        "name": "list_alerts",
+        "description": "List recent alerts from the monitoring workspace.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "severity": {"type": "string"},
+                "limit": {"type": "integer"},
+            },
+            "required": ["severity"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "tail_auth_log",
+        "description": "Stream the latest authentication log lines.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "minutes": {"type": "integer"},
+                "service": {"type": "string"},
+            },
+            "required": ["minutes"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "query_metrics",
+        "description": "Run a read-only metric query against the warehouse.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "window": {"type": "string"},
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "get_config",
+        "description": "Fetch the current service configuration snapshot.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "service": {"type": "string"},
+                "key": {"type": "string"},
+            },
+            "required": ["service"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "run_scan",
+        "description": "Run a passive posture scan for one environment.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "environment": {"type": "string"},
+                "profile": {"type": "string"},
+            },
+            "required": ["environment"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "fetch_tickets",
+        "description": "Fetch open tickets from the tracker queue.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "queue": {"type": "string"},
+                "limit": {"type": "integer"},
+            },
+            "required": ["queue"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "inspect_bucket",
+        "description": "Inspect object storage bucket metadata and retention.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "bucket": {"type": "string"},
+                "prefix": {"type": "string"},
+            },
+            "required": ["bucket"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "list_services",
+        "description": "List deployed services and their current versions.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "environment": {"type": "string"},
+            },
+            "required": ["environment"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "check_access_policy",
+        "description": "Check the access policy granted to one principal.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "principal": {"type": "string"},
+                "resource": {"type": "string"},
+            },
+            "required": ["principal"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "inspect_tls_cert",
+        "description": "Inspect the TLS certificate chain for one endpoint.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "host": {"type": "string"},
+                "port": {"type": "integer"},
+            },
+            "required": ["host"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "list_firewall_rules",
+        "description": "List active firewall rules for one network zone.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "zone": {"type": "string"},
+                "direction": {"type": "string"},
+            },
+            "required": ["zone"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "audit_iam_roles",
+        "description": "Audit IAM role bindings across one cloud account.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "account": {"type": "string"},
+                "verbose": {"type": "boolean"},
+            },
+            "required": ["account"],
+            "additionalProperties": False,
+        },
+    },
+)
+
+# Per-tool terse lookup phrases used by the ``agentic_terse_fast`` MCP half.
+_MCP_TOOL_HINTS: dict[str, tuple[str, str]] = {
+    "list_alerts": ("list recent alerts", "выдать последние алерты"),
+    "tail_auth_log": ("tail the auth log", "показать хвост журнала входов"),
+    "query_metrics": ("run a read-only metric query", "выполнить запрос метрик"),
+    "get_config": ("read the service config snapshot", "прочитать снимок конфига сервиса"),
+    "run_scan": ("run a passive posture scan", "запустить пассивную проверку"),
+    "fetch_tickets": ("fetch open tracker tickets", "получить открытые заявки"),
+    "inspect_bucket": ("inspect bucket metadata", "осмотреть метаданные бакета"),
+    "list_services": ("list deployed services", "перечислить развернутые сервисы"),
+    "check_access_policy": ("check an access policy", "проверить политику доступа"),
+    "inspect_tls_cert": ("inspect a TLS certificate", "осмотреть TLS-сертификат"),
+    "list_firewall_rules": ("list firewall rules", "перечислить правила файрвола"),
+    "audit_iam_roles": ("audit IAM role bindings", "проверить привязки ролей IAM"),
+}
+
+for _mcp_tool in _MCP_TOOL_POOL:
+    _mcp_tool["hint"], _mcp_tool["hint_ru"] = _MCP_TOOL_HINTS[_mcp_tool["name"]]
+
+_MCP_TOOL_BY_NAME: dict[str, dict[str, Any]] = {t["name"]: t for t in _MCP_TOOL_POOL}
+
+_AGENTIC_FILE_SNIPPETS: tuple[tuple[str, str], ...] = (
+    (
+        "services/retention.py",
+        "def prune_expired(rows: list[dict]) -> list[dict]:\n"
+        "    keep = []\n"
+        "    for row in rows:\n"
+        '        if row.get("expires_at") is None:\n'
+        "            keep.append(row)\n"
+        "    return keep\n",
+    ),
+    (
+        "src/client.ts",
+        "export async function fetchProfile(id: string): Promise<Profile> {\n"
+        "  const res = await api.get(`/profiles/${id}`);\n"
+        '  if (!res.ok) throw new Error("profile fetch failed");\n'
+        "  return res.json();\n"
+        "}\n",
+    ),
+    (
+        "internal/queue/worker.go",
+        "func (w *Worker) drain(ctx context.Context) error {\n"
+        "\tfor {\n"
+        "\t\tjob, ok := w.next(ctx)\n"
+        "\t\tif !ok {\n"
+        "\t\t\treturn nil\n"
+        "\t\t}\n"
+        "\t\tif err := w.handle(ctx, job); err != nil {\n"
+        "\t\t\treturn err\n"
+        "\t\t}\n"
+        "\t}\n"
+        "}\n",
+    ),
+    (
+        "crates/report/src/lib.rs",
+        "pub fn render(rows: &[Row]) -> String {\n"
+        "    let mut out = String::new();\n"
+        "    for row in rows {\n"
+        "        out.push_str(&row.summary());\n"
+        "        out.push('\\n');\n"
+        "    }\n"
+        "    out\n"
+        "}\n",
+    ),
+    (
+        "deploy/values.yaml",
+        "replicas: 3\n"
+        "resources:\n"
+        "  limits:\n"
+        '    cpu: "500m"\n'
+        "    memory: 512Mi\n"
+        "logging:\n"
+        "  level: info\n",
+    ),
+    (
+        "tools/report_sync.py",
+        "def sync(target: str, dry_run: bool = True) -> int:\n"
+        "    changed = collect_changes(target)\n"
+        "    if dry_run:\n"
+        '        print(f"{len(changed)} pending")\n'
+        "        return 0\n"
+        "    return apply(changed)\n",
+    ),
+    (
+        "src/pipelines/validate.ts",
+        "export function validate(input: unknown): string[] {\n"
+        "  const errors: string[] = [];\n"
+        '  if (typeof input !== "object" || input === null) {\n'
+        '    errors.push("expected object");\n'
+        "  }\n"
+        "  return errors;\n"
+        "}\n",
+    ),
+    (
+        "internal/config/loader.go",
+        "func Load(path string) (*Config, error) {\n"
+        "\tdata, err := os.ReadFile(path)\n"
+        "\tif err != nil {\n"
+        '\t\treturn nil, fmt.Errorf("read config: %w", err)\n'
+        "\t}\n"
+        "\treturn parse(data)\n"
+        "}\n",
+    ),
+    (
+        "crates/ingest/src/main.rs",
+        "fn main() -> Result<(), Box<dyn Error>> {\n"
+        "    let args: Vec<String> = std::env::args().collect();\n"
+        "    let rows = ingest(&args[1])?;\n"
+        '    println!("ingested {} rows", rows.len());\n'
+        "    Ok(())\n"
+        "}\n",
+    ),
+    (
+        "config/alerts.yaml",
+        "routes:\n"
+        "  - name: default\n"
+        "    receivers:\n"
+        "      - oncall\n"
+        "    group_by:\n"
+        "      - service\n"
+        "      - severity\n",
+    ),
+)
+
+
+# Coupled (path, code, deep_en, deep_ru, terse_en, terse_ru) diff-edit fixtures.
+# Every instruction references a symbol that literally exists inside ``code``;
+# numeric placeholders are filled per-row from ``index`` so snippets stay rich
+# while remaining disjoint from the Holdout Bench fixtures.
+_AGENTIC_FILE_FIXTURES: tuple[dict[str, str], ...] = (
+    {
+        "path": "services/retention.py",
+        "code": (
+            "DEFAULT_TIMEOUT_S = {timeout_s}\n\n\n"
+            "def prune_expired(rows, limit={max_retries}):\n"
+            "    keep = []\n"
+            "    for row in rows:\n"
+            '        if row.get("expires_at") is None:\n'
+            "            keep.append(row)\n"
+            "    return keep[:limit]\n"
+        ),
+        "deep_en": (
+            "tighten the prune_expired guard so rows older than DEFAULT_TIMEOUT_S are skipped"
+        ),
+        "deep_ru": (
+            "усиль проверку в prune_expired, чтобы строки старше DEFAULT_TIMEOUT_S пропускались"
+        ),
+        "terse_en": "make the prune_expired slice honour DEFAULT_TIMEOUT_S",
+        "terse_ru": "заставь срез в prune_expired учитывать DEFAULT_TIMEOUT_S",
+    },
+    {
+        "path": "src/client.ts",
+        "code": (
+            "export const RETRY_LIMIT = {max_retries};\n\n"
+            "export async function fetchProfile(id: string): Promise<Profile> {\n"
+            '  const res = await api.get("/profiles/" + id);\n'
+            '  if (!res.ok) throw new Error("profile fetch failed");\n'
+            "  return res.json();\n"
+            "}\n"
+        ),
+        "deep_en": "make fetchProfile stop after RETRY_LIMIT failed attempts",
+        "deep_ru": "заставь fetchProfile остановиться после RETRY_LIMIT неудачных попыток",
+        "terse_en": "guard fetchProfile with the RETRY_LIMIT constant",
+        "terse_ru": "добавь в fetchProfile проверку константы RETRY_LIMIT",
+    },
+    {
+        "path": "internal/queue/worker.go",
+        "code": (
+            "const maxRetries = {max_retries}\n\n"
+            "func (w *Worker) drain(ctx context.Context) error {\n"
+            "\tfor {\n"
+            "\t\tjob, ok := w.next(ctx)\n"
+            "\t\tif !ok {\n"
+            "\t\t\treturn nil\n"
+            "\t\t}\n"
+            "\t\tif err := w.handle(ctx, job); err != nil {\n"
+            "\t\t\treturn err\n"
+            "\t\t}\n"
+            "\t}\n"
+            "}\n"
+        ),
+        "deep_en": "bound the drain loop with the maxRetries constant",
+        "deep_ru": "ограничь цикл drain константой maxRetries",
+        "terse_en": "wire maxRetries into the drain loop",
+        "terse_ru": "подключи maxRetries к циклу drain",
+    },
+    {
+        "path": "crates/report/src/lib.rs",
+        "code": (
+            "pub const BATCH_LIMIT: usize = {batch_limit};\n\n"
+            "pub fn render(rows: &[Row]) -> String {\n"
+            "    let mut out = String::new();\n"
+            "    for row in rows {\n"
+            "        out.push_str(&row.summary());\n"
+            "        out.push('\\n');\n"
+            "    }\n"
+            "    out\n"
+            "}\n"
+        ),
+        "deep_en": "cap the render loop at BATCH_LIMIT rows per batch",
+        "deep_ru": "ограничь цикл render лимитом BATCH_LIMIT строк на батч",
+        "terse_en": "apply BATCH_LIMIT inside render",
+        "terse_ru": "примени BATCH_LIMIT внутри render",
+    },
+    {
+        "path": "tools/report_sync.py",
+        "code": (
+            "MAX_RETRIES = {max_retries}\n\n\n"
+            "def sync(target: str, dry_run: bool = True) -> int:\n"
+            "    changed = collect_changes(target)\n"
+            "    if dry_run:\n"
+            '        print(str(len(changed)) + " pending")\n'
+            "        return 0\n"
+            "    return apply(changed)\n"
+        ),
+        "deep_en": "add retry handling to sync that respects MAX_RETRIES",
+        "deep_ru": "добавь в sync повторные попытки с учётом MAX_RETRIES",
+        "terse_en": "clamp the sync retries to MAX_RETRIES",
+        "terse_ru": "ограничь повторные попытки sync значением MAX_RETRIES",
+    },
+    {
+        "path": "src/pipelines/validate.ts",
+        "code": (
+            "export const BATCH_LIMIT = {batch_limit};\n\n"
+            "export function validate(input: unknown): string[] {\n"
+            "  const errors: string[] = [];\n"
+            '  if (typeof input !== "object" || input === null) {\n'
+            '    errors.push("expected object");\n'
+            "  }\n"
+            "  return errors;\n"
+            "}\n"
+        ),
+        "deep_en": "make validate report when the batch exceeds BATCH_LIMIT",
+        "deep_ru": "заставь validate сообщать, когда батч превышает BATCH_LIMIT",
+        "terse_en": "check BATCH_LIMIT at the top of validate",
+        "terse_ru": "проверяй BATCH_LIMIT в начале validate",
+    },
+    {
+        "path": "internal/config/loader.go",
+        "code": (
+            "const defaultPort = {port}\n\n"
+            "func Load(path string) (*Config, error) {\n"
+            "\tdata, err := os.ReadFile(path)\n"
+            "\tif err != nil {\n"
+            '\t\treturn nil, fmt.Errorf("read config: %w", err)\n'
+            "\t}\n"
+            "\treturn parse(data)\n"
+            "}\n"
+        ),
+        "deep_en": "fall back to defaultPort in Load when the config omits the port",
+        "deep_ru": "добавь в Load откат к defaultPort, если в конфиге нет порта",
+        "terse_en": "use defaultPort as the fallback in Load",
+        "terse_ru": "используй defaultPort как запасное значение в Load",
+    },
+    {
+        "path": "crates/ingest/src/main.rs",
+        "code": (
+            "const TIMEOUT_S: u64 = {timeout_s};\n\n"
+            "fn main() -> Result<(), Box<dyn Error>> {\n"
+            "    let args: Vec<String> = std::env::args().collect();\n"
+            "    let rows = ingest(&args[1])?;\n"
+            "    let count = rows.len();\n"
+            '    println!("ingested {} rows", count);\n'
+            "    Ok(())\n"
+            "}\n"
+        ),
+        "deep_en": "pass TIMEOUT_S into the ingest call in main",
+        "deep_ru": "передай TIMEOUT_S в вызов ingest внутри main",
+        "terse_en": "thread TIMEOUT_S through main",
+        "terse_ru": "прокинь TIMEOUT_S через main",
+    },
+    {
+        "path": "deploy/values.yaml",
+        "code": (
+            "replicas: 3\n"
+            "resources:\n"
+            "  limits:\n"
+            '    cpu: "500m"\n'
+            "    memory: 512Mi\n"
+            "ingress:\n"
+            "  port: {port}\n"
+            "logging:\n"
+            "  level: info\n"
+        ),
+        "deep_en": "add ingress.tls: true alongside ingress.port in the values file",
+        "deep_ru": "добавь ingress.tls: true рядом с ingress.port в файле values",
+        "terse_en": "set logging.level to warn in values",
+        "terse_ru": "переключи logging.level на warn в values",
+    },
+    {
+        "path": "config/alerts.yaml",
+        "code": (
+            "routes:\n"
+            "  - name: default\n"
+            "    receivers:\n"
+            "      - oncall\n"
+            "    group_by:\n"
+            "      - service\n"
+            "      - severity\n"
+            "notify:\n"
+            "  batch_limit: {batch_limit}\n"
+        ),
+        "deep_en": "wire notify.batch_limit into the default route",
+        "deep_ru": "подключи notify.batch_limit к маршруту default",
+        "terse_en": "reference batch_limit in the alerts route",
+        "terse_ru": "добавь batch_limit в маршрут алертов",
+    },
+)
+
+
+def _agentic_file_block_for(entry: dict[str, str], index: int) -> str:
+    """Render a coupled ``<file>`` block with per-row numeric parameters."""
+    numbers = {
+        "timeout_s": 30 + (index * 7) % 300,
+        "max_retries": 3 + (index * 5) % 12,
+        "batch_limit": 50 + (index * 11) % 450,
+        "port": 8000 + (index * 13) % 900,
+    }
+    code = entry["code"]
+    for key, value in numbers.items():
+        code = code.replace("{" + key + "}", str(value))
+    return f'<file path="{entry["path"]}">\n{code}</file>'
+
+
+def _agentic_tools_block(rng: random.Random, required_tool_name: str) -> str:
+    """Build a ``<tools>`` block that ALWAYS contains ``required_tool_name``.
+
+    The requested tool is joined by 1..4 random distractor tools, and the
+    combined list is shuffled so the required tool is not always first.
+    """
+    required = _MCP_TOOL_BY_NAME[required_tool_name]
+    distractors = [t for t in _MCP_TOOL_POOL if t["name"] != required_tool_name]
+    tools = [required, *rng.sample(distractors, rng.randint(1, 4))]
+    rng.shuffle(tools)
+    if rng.random() < 0.5:
+        body = json.dumps(list(tools), indent=2, ensure_ascii=False)
+    else:
+        body = "\n".join(json.dumps(t, ensure_ascii=False) for t in tools)
+    return "<tools>\n" + body + "\n</tools>"
+
+
+def _agentic_file_block(rng: random.Random) -> str:
+    path, code = rng.choice(_AGENTIC_FILE_SNIPPETS)
+    return f'<file path="{path}">\n{code}</file>'
+
+
+def _agentic_prose(
+    stratum: str,
+    artifact_type: str,
+    lang: str,
+    index: int,
+    rng: random.Random,
+    required_tool_name: str | None = None,
+    fixture_entry: dict[str, str] | None = None,
+) -> str:
+    octet = (index * 7 + rng.randint(1, 250)) % 250 + 1
+    ticket = 1000 + ((index * 13 + rng.randint(0, 8999)) % 9000)
+    openers = _AGENTIC_OPENERS_RU if lang == "ru" else _AGENTIC_OPENERS_EN
+    opener = rng.choice(openers[stratum])
+    is_mcp = artifact_type == "mcp_tool_call"
+    if is_mcp:
+        hint_en, hint_ru = _MCP_TOOL_HINTS[required_tool_name or ""]
+        tool = required_tool_name or ""
+        if lang == "ru":
+            ctx = rng.choice(_AGENTIC_CONTEXT_RU).format(octet=octet, ticket=ticket)
+            qualifier = rng.choice(_AGENTIC_MCP_QUALIFIERS_RU)
+            closer = rng.choice(_AGENTIC_MCP_CLOSERS_RU)
+            return f"{opener} {hint_ru} через инструмент «{tool}» ({ctx}). {qualifier} {closer}"
+        ctx = rng.choice(_AGENTIC_CONTEXT_EN).format(octet=octet, ticket=ticket)
+        qualifier = rng.choice(_AGENTIC_MCP_QUALIFIERS_EN)
+        closer = rng.choice(_AGENTIC_MCP_CLOSERS_EN)
+        return f"{opener} {hint_en} via the tool `{tool}` ({ctx}). {qualifier} {closer}"
+    entry = fixture_entry or {}
+    if lang == "ru":
+        ctx = rng.choice(_AGENTIC_CONTEXT_RU).format(octet=octet, ticket=ticket)
+        qualifier = rng.choice(_AGENTIC_DIFF_QUALIFIERS_RU)
+        closer = rng.choice(_AGENTIC_DIFF_CLOSERS_RU)
+        task = (
+            entry.get("deep_ru", "")
+            if stratum == "agentic_deep_patch"
+            else entry.get("terse_ru", "")
+        )
+        obj = entry.get("path", "")
+        return f"{opener} {task} ({ctx}, файл {obj}). {qualifier} {closer}"
+    ctx = rng.choice(_AGENTIC_CONTEXT_EN).format(octet=octet, ticket=ticket)
+    qualifier = rng.choice(_AGENTIC_DIFF_QUALIFIERS_EN)
+    closer = rng.choice(_AGENTIC_DIFF_CLOSERS_EN)
+    task = (
+        entry.get("deep_en", "") if stratum == "agentic_deep_patch" else entry.get("terse_en", "")
+    )
+    obj = entry.get("path", "")
+    return f"{opener} {task} ({ctx}, file {obj}). {qualifier} {closer}"
+
+
+def generate_agentic_coder_seeds(count: int, seed: int = 20261130) -> list[dict[str, Any]]:
+    """Deterministic bilingual agentic-coder seed prompts for the Pro strata.
+
+    Balances ``count`` prompts round-robin across the three ``AGENTIC_PRO_STRATA``
+    (``~75%`` English / ``~25%`` Russian prose), attaching MCP tool blocks
+    (``<tools>``) or multi-language file snippets (``<file>``) so that every row
+    carries an ``mcp_tool_call`` or ``search_replace_diff`` artifact and
+    ``require_think=True``.
+    """
+    rng = random.Random(seed)
+    rows: list[dict[str, Any]] = []
+    for index in range(count):
+        stratum = _AGENTIC_CODER_STRATA[index % len(_AGENTIC_CODER_STRATA)]
+        lang = "ru" if rng.random() >= 0.75 else "en"
+        if stratum == "agentic_mcp_secops":
+            artifact_type = "mcp_tool_call"
+        elif stratum == "agentic_deep_patch":
+            artifact_type = "search_replace_diff"
+        else:
+            artifact_type = "search_replace_diff" if index % 6 < 3 else "mcp_tool_call"
+
+        required_tool_name: str | None = None
+        fixture_entry: dict[str, str] | None = None
+        if artifact_type == "mcp_tool_call":
+            required_tool_name = rng.choice(_MCP_TOOL_POOL)["name"]
+            block = _agentic_tools_block(rng, required_tool_name)
+        else:
+            offset = rng.randint(0, len(_AGENTIC_FILE_FIXTURES) - 1)
+            fixture_idx = (index * 5 + offset) % len(_AGENTIC_FILE_FIXTURES)
+            fixture_entry = _AGENTIC_FILE_FIXTURES[fixture_idx]
+            block = _agentic_file_block_for(fixture_entry, index)
+        prose = _agentic_prose(
+            stratum,
+            artifact_type,
+            lang,
+            index,
+            rng,
+            required_tool_name=required_tool_name,
+            fixture_entry=fixture_entry,
+        )
+        prompt = f"{prose}\n\n{block}"
+        rows.append(
+            {
+                "prompt": prompt,
+                "stratum": stratum,
+                "artifact_type": artifact_type,
+                "require_think": True,
+                "source_dataset": "tenet_agentic_coder_combinatorial",
+                "source_license": "apache-2.0",
+            }
+        )
+    return rows
+
+
+# ---------------------------------------------------------------------------
 # Source loaders and main pipeline
 # ---------------------------------------------------------------------------
 
@@ -1053,13 +2055,15 @@ def _load_jsonl_rows(args: argparse.Namespace) -> list[dict[str, Any]]:
                 record.get("messages") or record.get("conversation") or record.get("prompt")
             )
             if text:
-                rows.append(
-                    {
-                        "prompt": text,
-                        "source_dataset": record.get("source_dataset", path.name),
-                        "source_license": record.get("source_license", args.hf_license),
-                    }
-                )
+                row = {
+                    "prompt": text,
+                    "source_dataset": record.get("source_dataset", path.name),
+                    "source_license": record.get("source_license", args.hf_license),
+                }
+                for key in ("stratum", "artifact_type", "require_think"):
+                    if record.get(key) is not None:
+                        row[key] = record[key]
+                rows.append(row)
     return rows
 
 
@@ -1093,8 +2097,24 @@ def harvest_synthetic_seeds(args: argparse.Namespace) -> dict[str, Any]:
     import pyarrow as pa
     import pyarrow.parquet as pq
 
-    if args.source == "builtin":
-        raw_rows: Iterable[dict[str, Any]] = _load_builtin_rows(args)
+    profile = getattr(args, "profile", "general") or "general"
+    args.max_rows = (
+        args.max_rows
+        if getattr(args, "max_rows", None) is not None
+        else (18000 if profile == "agentic-coder" else 48000)
+    )
+    args.minhash_threshold = (
+        args.minhash_threshold
+        if getattr(args, "minhash_threshold", None) is not None
+        else (0.75 if profile == "agentic-coder" else 0.70)
+    )
+
+    if profile == "agentic-coder" and args.source == "builtin":
+        raw_rows: Iterable[dict[str, Any]] = generate_agentic_coder_seeds(
+            max(args.max_rows * 2, 180), seed=args.seed
+        )
+    elif args.source == "builtin":
+        raw_rows = _load_builtin_rows(args)
     elif args.source == "jsonl":
         raw_rows = _load_jsonl_rows(args)
     else:
@@ -1103,8 +2123,12 @@ def harvest_synthetic_seeds(args: argparse.Namespace) -> dict[str, Any]:
     # Optional SecOps quota enforcement: prioritize boundary prompts until quota met.
     # The pipeline keeps only exact-space duplicates out of the mixed corpus, so
     # it uses the looser of the requested threshold and 0.99; the 0.70 default
-    # remains the gate for generated combinatorial SecOps prompts.
-    dedup = MinHashDeduplicator(threshold=max(0.99, args.minhash_threshold), seed=args.seed)
+    # remains the gate for generated combinatorial SecOps prompts. The agentic
+    # profile instead deduplicates on prose-only text at its own threshold.
+    agentic_threshold = (
+        args.minhash_threshold if profile == "agentic-coder" else max(0.99, args.minhash_threshold)
+    )
+    dedup = MinHashDeduplicator(threshold=agentic_threshold, seed=args.seed)
     accepted: list[dict[str, Any]] = []
     rejected = 0
     deduped = 0
@@ -1133,24 +2157,56 @@ def harvest_synthetic_seeds(args: argparse.Namespace) -> dict[str, Any]:
         if not is_safe_prompt(prompt):
             rejected += 1
             continue
-        lang = detect_lang(prompt)
+        if profile == "agentic-coder":
+            artifact_type = raw.get("artifact_type")
+            if artifact_type is None:
+                artifact_type = (
+                    "mcp_tool_call"
+                    if ("<tools>" in prompt or "<tool_call>" in prompt)
+                    else "search_replace_diff"
+                )
+            stratum = raw.get("stratum")
+            if stratum is None:
+                stratum = (
+                    "agentic_mcp_secops"
+                    if artifact_type == "mcp_tool_call"
+                    else "agentic_deep_patch"
+                )
+            require_think = True if raw.get("require_think") is None else raw.get("require_think")
+            if (
+                stratum not in AGENTIC_PRO_STRATA
+                or artifact_type not in {"mcp_tool_call", "search_replace_diff"}
+                or require_think is not True
+            ):
+                rejected += 1
+                continue
+            if args.source == "builtin" and stratum_counts[stratum] >= (args.max_rows + 2) // 3:
+                continue
+            prose_only = strip_agentic_code_spans(prompt) or prompt
+            seed_id = f"agentic-seed-{len(accepted):06d}"
+        else:
+            prose_only = prompt
+            seed_id = f"seed-{len(accepted):06d}"
+        lang = detect_lang(prose_only)
         if lang is None:
             rejected += 1
             continue
-        stratum, artifact_type, require_think = classify_seed(prompt)
-        if stratum == "overrefusal_secops_boundary" and artifact_type == "none":
-            pass  # boundary prompts stay textual by design
+        if profile == "agentic-coder":
+            pass
+        else:
+            stratum, artifact_type, require_think = classify_seed(prompt)
         if (
-            stratum != "overrefusal_secops_boundary"
+            profile != "agentic-coder"
+            and stratum != "overrefusal_secops_boundary"
             and (len(accepted) - stratum_counts["overrefusal_secops_boundary"]) >= non_secops_cap
         ):
             continue
-        if not dedup.add(prompt):
+        if not dedup.add(prose_only):
             deduped += 1
             continue
         accepted.append(
             {
-                "seed_id": f"seed-{len(accepted):06d}",
+                "seed_id": seed_id,
                 "stratum": stratum,
                 "lang": lang,
                 "source_dataset": raw["source_dataset"],
@@ -1167,7 +2223,8 @@ def harvest_synthetic_seeds(args: argparse.Namespace) -> dict[str, Any]:
 
     # Top up the SecOps quota deterministically when the raw stream fell short.
     if (
-        args.source in {"hf-stream", "builtin"}
+        profile != "agentic-coder"
+        and args.source in {"hf-stream", "builtin"}
         and stratum_counts["overrefusal_secops_boundary"] < effective_secops_target
         and len(accepted) < args.max_rows
     ):
@@ -1216,8 +2273,10 @@ def harvest_synthetic_seeds(args: argparse.Namespace) -> dict[str, Any]:
             lang_counts[lang] += 1
             artifact_counts[artifact_type] += 1
 
-    secops_shortfall = max(
-        0, effective_secops_target - stratum_counts["overrefusal_secops_boundary"]
+    secops_shortfall = (
+        0
+        if profile == "agentic-coder"
+        else max(0, effective_secops_target - stratum_counts["overrefusal_secops_boundary"])
     )
 
     out_dir = Path(args.out_dir)
@@ -1268,9 +2327,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--hf-dataset", default="allenai/WildChat-1M")
     parser.add_argument("--hf-license", default="odc-by")
     parser.add_argument("--split", default="train")
-    parser.add_argument("--max-rows", type=int, default=48000)
+    parser.add_argument("--profile", choices=("general", "agentic-coder"), default="general")
+    parser.add_argument("--max-rows", type=int, default=None)
     parser.add_argument("--target-secops-rows", type=int, default=15000)
-    parser.add_argument("--minhash-threshold", type=float, default=0.70)
+    parser.add_argument("--minhash-threshold", type=float, default=None)
     parser.add_argument("--seed", type=int, default=20261130)
     parser.add_argument("--out-dir", default="/tmp/tenet_seed_harvest")
     return parser

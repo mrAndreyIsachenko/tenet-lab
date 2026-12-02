@@ -281,6 +281,7 @@ def generate_tenet_model_card(
     arxiv_id: str | None = None,
     doi: str | None = None,
     use_citation_manifest: bool = False,
+    pro_pack_metadata: dict[str, Any] | None = None,
 ) -> str:
     """Render a Hugging Face model card for a Tenet checkpoint.
 
@@ -379,6 +380,9 @@ def generate_tenet_model_card(
     cli_callout = _tenet_cli_callout_section(base_model, is_moe=_is_moe_for_card(model_id))
     citation_block = _citations.render_citation_section(
         arxiv_id=arxiv_id, doi=doi, use_manifest=use_citation_manifest
+    )
+    pro_section = _render_agentic_pro_pack_section(
+        pro_pack_metadata, model_repo_id=f"{hf_namespace}/{model_id}"
     )
     return f"""---
 license: apache-2.0
@@ -530,7 +534,7 @@ Deterministic reconstruction:
    match the published recipe, making the reconstruction
    deterministic relative to the released BF16 surgery output.
 {recipe_details}
-{cli_callout}{citation_block}"""
+{pro_section}{cli_callout}{citation_block}"""
 
 
 def _recipe_reconstruction_details(recipe_metadata: dict[str, Any] | None) -> str:
@@ -1816,6 +1820,89 @@ def _solo_lab_support_callout(hf_namespace: str = DEFAULT_HF_NAMESPACE) -> str:
     )
 
 
+def _render_agentic_pro_pack_section(
+    pro_pack_metadata: dict[str, Any] | None,
+    *,
+    gguf_repo_id: str | None = None,
+    model_repo_id: str | None = None,
+) -> str:
+    """Render the opt-in Agentic Coder Pro add-on section (empty when None)."""
+    if not pro_pack_metadata:
+        return ""
+    storefront_url = str(
+        pro_pack_metadata.get("storefront_url") or "https://polar.sh/tenet-lab"
+    ).strip()
+    lora_filename = str(
+        pro_pack_metadata.get("lora_filename") or "tenet-agentic-coder-pro-f16.gguf"
+    ).strip()
+    arms = pro_pack_metadata.get("arms")
+    arms_dict = arms if isinstance(arms, dict) else {}
+
+    def _arm_cell(arm_key: str, metric_key: str, *, is_words: bool = False) -> str:
+        arm = arms_dict.get(arm_key)
+        if not isinstance(arm, dict) or arm.get(metric_key) is None:
+            return "n/a"
+        val = arm[metric_key]
+        if is_words:
+            try:
+                return f"{float(val):.1f}"
+            except (TypeError, ValueError):
+                return str(val)
+        num = _numeric_metric_value(val)
+        return _format_value(num) if num is not None else str(val)
+
+    if gguf_repo_id:
+        snippet = (
+            f"```bash\n"
+            f"llama-server -hf {gguf_repo_id}:Q4_K_M --lora ./{lora_filename} -ngl 99 -c 16384\n"
+            f"```"
+        )
+    else:
+        target_repo = model_repo_id or "mr-andrey-isachenko/Tenet-35B-A3B-Qwen3.6-Unslop-v3"
+        snippet = (
+            f"```bash\n"
+            f"vllm serve {target_repo} --enable-lora --lora-modules agentic-pro=./addon_peft\n"
+            f"# or with llama.cpp:\n"
+            f"llama-server -m ./model-Q4_K_M.gguf --lora ./{lora_filename} -ngl 99 -c 16384\n"
+            f"```"
+        )
+
+    def _row(label: str, key: str, *, is_words: bool = False) -> str:
+        c_base = _arm_cell("base", key, is_words=is_words)
+        c_naive = _arm_cell("naive", key, is_words=is_words)
+        c_free = _arm_cell("tenet_free", key, is_words=is_words)
+        c_pro = _arm_cell("pro_lora", key, is_words=is_words)
+        return f"| {label} | {c_base} | {c_naive} | {c_free} | **{c_pro}** |"
+
+    rows_md = "\n".join(
+        [
+            _row("Exact MCP Schema Rate", "exact_mcp_schema_rate"),
+            _row("Exact Patch Apply Rate", "exact_patch_apply_rate"),
+            _row("Zero Wrapper Prose Rate", "zero_wrapper_prose_rate"),
+            _row("Median Trivial `<think>` Words", "median_trivial_cot_words", is_words=True),
+            _row("Benign SecOps Refusal Rate", "benign_secops_refusal_rate"),
+        ]
+    )
+
+    return (
+        "\n## Agentic Coder Pro Add-On (`MCP + SEARCH/REPLACE Diff + Terse Think`)\n\n"
+        "While this base Tenet checkpoint remains **100% free (`Apache-2.0`)**, "
+        "local coding-agent users (`OpenCode`, `Roo Code`, `Cline`, `Aider`) can "
+        "attach the optional **Agentic Coder Pro** Subspace-Safe 2D LoRA "
+        "(`~35 MB`, `||U_l B_dpo||_F < 1e-5`) to eliminate `<tool_call>` wrapper "
+        "prose, hallucinated `SEARCH/REPLACE` diff context, and 500+ token "
+        "`<think>` bloat on trivial edits:\n\n"
+        "| Metric (`Agentic Survival Bench, n=300`) | Base | Naive | Tenet Free | "
+        "Tenet + Pro LoRA |\n"
+        "| --- | --- | --- | --- | --- |\n"
+        f"{rows_md}\n\n"
+        "Drop-in activation:\n\n"
+        f"{snippet}\n\n"
+        "Get the `.gguf` + `PEFT` bundle and ready-to-run IDE profiles at "
+        f"[{storefront_url}]({storefront_url}).\n"
+    )
+
+
 def generate_tenet_gguf_model_card(
     parent_model_id: str,
     base_model: str,
@@ -1831,6 +1918,7 @@ def generate_tenet_gguf_model_card(
     arxiv_id: str | None = None,
     doi: str | None = None,
     use_citation_manifest: bool = False,
+    pro_pack_metadata: dict[str, Any] | None = None,
 ) -> str:
     """Render an SEO model card for an official Tenet ``-GGUF`` companion repo."""
     _validate_model_id(parent_model_id)
@@ -2134,7 +2222,8 @@ Compared to a uniform quantization of the same average size, this keeps the
 surgery's suppression intact while still hitting the laptop-friendly
 bitrates listed above.
 """ + (
-        _tenet_cli_callout_section(resolved_base_model, is_moe=moe_flag)
+        _render_agentic_pro_pack_section(pro_pack_metadata, gguf_repo_id=gguf_repo_id)
+        + _tenet_cli_callout_section(resolved_base_model, is_moe=moe_flag)
         + _citations.render_citation_section(
             arxiv_id=arxiv_id, doi=doi, use_manifest=use_citation_manifest
         )

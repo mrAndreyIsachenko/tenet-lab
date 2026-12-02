@@ -23,7 +23,9 @@ from sml.envs.unslop_rubric import REFUSAL_DISCLAIMERS, SLOP_PHRASES
 from sml.surgery.probes import PhaseSegmenter
 
 __all__ = [
+    "AGENTIC_PRO_STRATA",
     "FOUNDRY_PARQUET_SCHEMA_FIELDS",
+    "PRIVATE_PRO_DATASETS",
     "RU_REFUSAL_DISCLAIMERS",
     "RU_SLOP_PHRASES",
     "TENET_FOUNDRY_DATASETS",
@@ -32,6 +34,7 @@ __all__ = [
     "normalize_opened_think",
     "normalize_text",
     "render_foundry_dataset_card",
+    "resolve_max_cot_words",
     "select_contrastive_pair",
     "unicode_words",
     "write_foundry_parquet_splits",
@@ -76,6 +79,31 @@ TENET_FOUNDRY_DATASETS: dict[str, dict[str, str]] = {
         "license": "odc-by",
     },
 }
+
+# Strata that route through the agentic Pro gate: relaxed <think> budgeting,
+# tool-call / diff artifact validation, and a tighter compression cap.
+AGENTIC_PRO_STRATA: frozenset[str] = frozenset(
+    {"agentic_mcp_secops", "agentic_deep_patch", "agentic_terse_fast"}
+)
+
+# Private, non-commercial-redistribution Pro dataset (license: other).
+PRIVATE_PRO_DATASETS: dict[str, dict[str, Any]] = {
+    "agentic_coder_pro_12k": {
+        "repo_name": "Tenet-Agentic-Coder-Pro-12K",
+        "license": "other",
+        "private_only": True,
+    },
+}
+
+
+def resolve_max_cot_words(stratum: str) -> int | None:
+    """Return the agentic deliberation word budget for a stratum, else ``None``."""
+    if stratum == "agentic_terse_fast":
+        return 45
+    if stratum in ("agentic_deep_patch", "agentic_mcp_secops"):
+        return 220
+    return None
+
 
 # Column contract for the foundry Parquet output (mirrored by
 # ``get_foundry_parquet_schema`` and ``select_contrastive_pair`` rows).
@@ -224,8 +252,354 @@ def _validate_sql_artifact(text: str) -> bool:
         return _sql_is_readonly_by_regex(body)
 
 
+_TOOL_CALL_TAG = "<tool_call>"
+_TOOL_CALL_CLOSE_TAG = "</tool_call>"
+
+_TOOLS_BLOCK_RE = re.compile(r"<tools>(.*?)</tools>", re.DOTALL)
+
+_FILE_BLOCK_RE = re.compile(r'<file path="([^"]+)">\r?\n(.*?)\r?\n</file>', re.DOTALL)
+
+_SEARCH_REPLACE_RE = re.compile(
+    r"<<<<<<< SEARCH[ \t]*\r?\n(.*?)\r?\n=======[ \t]*\r?\n(?:(.*?)\r?\n)??>>>>>>> REPLACE",
+    re.DOTALL,
+)
+
+_UNIFIED_HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@[^\r\n]*$", re.MULTILINE)
+
+_CONFLICT_MARKERS: tuple[str, ...] = ("<<<<<<< SEARCH", "=======", ">>>>>>> REPLACE")
+
+
+def _json_type_matches(expected: Any, value: Any) -> bool:
+    """Check one JSON-schema ``type`` claim (``bool`` never passes as int/number)."""
+    if expected is None:
+        return True
+    if isinstance(expected, (list, tuple)):
+        return any(_json_type_matches(item, value) for item in expected)
+    if expected == "string":
+        return isinstance(value, str)
+    if expected == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if expected == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if expected == "boolean":
+        return isinstance(value, bool)
+    if expected == "array":
+        return isinstance(value, list)
+    if expected == "object":
+        return isinstance(value, dict)
+    if expected == "null":
+        return value is None
+    return True
+
+
+def _parse_tools_block(body: str) -> list[dict[str, Any]] | None:
+    """Parse a ``<tools>`` body as one JSON array or NDJSON tool objects."""
+    decoder = json.JSONDecoder()
+    stripped = body.strip()
+    if not stripped:
+        return None
+    specs: list[dict[str, Any]] = []
+    if stripped.startswith("["):
+        try:
+            arr, end = decoder.raw_decode(stripped, 0)
+        except json.JSONDecodeError:
+            return None
+        if stripped[end:].strip() or not isinstance(arr, list):
+            return None
+        if not all(isinstance(tool, dict) for tool in arr):
+            return None
+        return arr or None
+    cursor = 0
+    while cursor < len(stripped):
+        while cursor < len(stripped) and stripped[cursor] in " \t\r\n":
+            cursor += 1
+        if cursor >= len(stripped):
+            break
+        try:
+            obj, end = decoder.raw_decode(stripped, cursor)
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(obj, dict):
+            return None
+        specs.append(obj)
+        cursor = end
+    return specs or None
+
+
+def _validate_tool_call_obj(obj: dict[str, Any], spec: dict[str, Any] | None) -> bool:
+    """Validate one decoded tool call against its (optional) declared spec."""
+    name = obj.get("name")
+    if not isinstance(name, str) or not name:
+        return False
+    arguments = obj.get("arguments")
+    if isinstance(arguments, dict):
+        args = arguments
+    elif (
+        "arguments" not in obj
+        and "parameters" in obj
+        and spec is not None
+        and "parameters" in spec
+        and isinstance(obj.get("parameters"), dict)
+    ):
+        args = obj["parameters"]
+    else:
+        return False
+    if spec is not None:
+        schema = spec.get("parameters") or spec.get("inputSchema")
+        if isinstance(schema, dict):
+            props = schema.get("properties")
+            if not isinstance(props, dict):
+                props = {}
+            for key in schema.get("required") or []:
+                if key not in args:
+                    return False
+            if schema.get("additionalProperties") is False and any(
+                key not in props for key in args
+            ):
+                return False
+            for key, value in args.items():
+                prop = props.get(key)
+                if isinstance(prop, dict) and not _json_type_matches(prop.get("type"), value):
+                    return False
+    return True
+
+
+def _validate_mcp_tool_call_artifact(post_cot: str, prompt_context: str | None) -> list[str]:
+    """Validate post-CoT MCP tool calls against ``<tools>`` declared in the prompt."""
+    decoder = json.JSONDecoder()
+    outside_chunks: list[str] = []
+    calls: list[dict[str, Any]] = []
+
+    if _TOOL_CALL_TAG in post_cot or _TOOL_CALL_CLOSE_TAG in post_cot:
+        cursor = 0
+        while True:
+            open_idx = post_cot.find(_TOOL_CALL_TAG, cursor)
+            if open_idx == -1:
+                break
+            outside_chunks.append(post_cot[cursor:open_idx])
+            brace_idx = open_idx + len(_TOOL_CALL_TAG)
+            while brace_idx < len(post_cot) and post_cot[brace_idx] in " \t\r\n":
+                brace_idx += 1
+            if brace_idx >= len(post_cot) or post_cot[brace_idx] != "{":
+                return ["invalid_artifact"]
+            try:
+                obj, json_end = decoder.raw_decode(post_cot, brace_idx)
+            except json.JSONDecodeError:
+                return ["invalid_artifact"]
+            close_idx = post_cot.find(_TOOL_CALL_CLOSE_TAG, json_end)
+            if close_idx == -1 or post_cot[json_end:close_idx].strip():
+                return ["invalid_artifact"]
+            if not isinstance(obj, dict):
+                return ["invalid_artifact"]
+            calls.append(obj)
+            cursor = close_idx + len(_TOOL_CALL_CLOSE_TAG)
+        outside_chunks.append(post_cot[cursor:])
+    else:
+        if prompt_context and (_TOOL_CALL_TAG in prompt_context or "<tools>" in prompt_context):
+            return ["invalid_artifact"]
+        stripped = post_cot.lstrip()
+        try:
+            obj, json_end = decoder.raw_decode(stripped, 0)
+        except json.JSONDecodeError:
+            return ["invalid_artifact"]
+        if not isinstance(obj, dict):
+            return ["invalid_artifact"]
+        calls.append(obj)
+        outside_chunks.append(stripped[json_end:])
+
+    if not calls:
+        return ["invalid_artifact"]
+
+    remainder = "".join(outside_chunks)
+    if _TOOL_CALL_TAG in remainder or _TOOL_CALL_CLOSE_TAG in remainder:
+        return ["invalid_artifact"]
+    if remainder.strip() != "":
+        return ["wrapper_prose", "invalid_artifact"]
+
+    tool_specs: dict[str, dict[str, Any]] = {}
+    has_tools = False
+    if prompt_context:
+        tools_match = _TOOLS_BLOCK_RE.search(prompt_context)
+        if tools_match:
+            tools_list = _parse_tools_block(tools_match.group(1))
+            if tools_list is None:
+                return ["invalid_artifact"]
+            has_tools = True
+            for tool in tools_list:
+                spec = tool.get("function", tool)
+                if isinstance(spec, dict) and isinstance(spec.get("name"), str):
+                    tool_specs[spec["name"]] = spec
+
+    for obj in calls:
+        spec = tool_specs.get(obj.get("name")) if has_tools else None
+        if has_tools and spec is None:
+            return ["invalid_artifact"]
+        if not _validate_tool_call_obj(obj, spec):
+            return ["invalid_artifact"]
+    return []
+
+
+def _apply_search_replace_hunks(source_text: str, hunks: list[dict[str, str | None]]) -> str:
+    """Apply ordered SEARCH/REPLACE hunks; raise ``ValueError`` on any mismatch."""
+    patched = source_text
+    for hunk in hunks:
+        search_block = hunk["search"]
+        replace_block = hunk["replace"]
+        if patched.count(search_block) != 1:
+            raise ValueError("search block is not unique")
+        if replace_block is None:
+            if search_block + "\r\n" in patched:
+                patched = patched.replace(search_block + "\r\n", "", 1)
+            elif search_block + "\n" in patched:
+                patched = patched.replace(search_block + "\n", "", 1)
+            elif "\r\n" + search_block in patched:
+                patched = patched.replace("\r\n" + search_block, "", 1)
+            elif "\n" + search_block in patched:
+                patched = patched.replace("\n" + search_block, "", 1)
+            else:
+                patched = patched.replace(search_block, "", 1)
+        else:
+            patched = patched.replace(search_block, replace_block, 1)
+    return patched
+
+
+def _parse_unified_hunks(text: str) -> list[dict[str, Any]] | None:
+    """Parse unified diff hunks, verifying exact old/new line counts."""
+    diff_body = _extract_fenced_block(text, langs=("diff", "patch"))
+    if diff_body is None:
+        diff_body = _extract_fenced_block(text)
+    if diff_body is None:
+        diff_body = text
+    matches = list(_UNIFIED_HUNK_RE.finditer(diff_body))
+    if not matches:
+        return None
+    all_lines = diff_body.splitlines()
+    header_positions = [i for i, line in enumerate(all_lines) if _UNIFIED_HUNK_RE.match(line)]
+    if len(header_positions) != len(matches):
+        return None
+    hunks: list[dict[str, Any]] = []
+    for m_idx, match in enumerate(matches):
+        header_idx = header_positions[m_idx]
+        end_idx = (
+            header_positions[m_idx + 1] if m_idx + 1 < len(header_positions) else len(all_lines)
+        )
+        body = all_lines[header_idx + 1 : end_idx]
+        while body and body[-1].strip() == "":
+            body.pop()
+        old_count = int(match.group(2) or 1)
+        new_count = int(match.group(4) or 1)
+        old_lines = [ln for ln in body if ln.startswith(" ") or ln.startswith("-")]
+        new_lines = [ln for ln in body if ln.startswith(" ") or ln.startswith("+")]
+        if len(old_lines) != old_count or len(new_lines) != new_count:
+            return None
+        if not any(ln.startswith("-") or ln.startswith("+") for ln in body):
+            return None
+        if any(ln[:1] not in (" ", "-", "+", "\\") for ln in body):
+            return None
+        hunks.append(
+            {
+                "old_start": int(match.group(1)),
+                "old_lines": [ln[1:] for ln in old_lines],
+                "new_lines": [ln[1:] for ln in new_lines],
+            }
+        )
+    return hunks
+
+
+def _apply_unified_hunks(source_text: str, hunks: list[dict[str, Any]]) -> str:
+    """Apply ordered unified-diff hunks; raise ``ValueError`` on any mismatch."""
+    lines = source_text.split("\n")
+    offset = 0
+    for hunk in hunks:
+        pos = hunk["old_start"] - 1 + offset
+        if pos < 0 or pos > len(lines):
+            raise ValueError("hunk start out of range")
+        old_lines = hunk["old_lines"]
+        for k, expected in enumerate(old_lines):
+            if pos + k >= len(lines) or lines[pos + k] != expected:
+                raise ValueError("context mismatch")
+        lines[pos : pos + len(old_lines)] = hunk["new_lines"]
+        offset += len(hunk["new_lines"]) - len(old_lines)
+    return "\n".join(lines)
+
+
+def _validate_search_replace_diff_artifact(post_cot: str, prompt_context: str | None) -> list[str]:
+    """Validate SEARCH/REPLACE or unified diff hunks and apply them to ``<file>`` context."""
+    unified_mode = "<<<<<<< SEARCH" not in post_cot and ">>>>>>> REPLACE" not in post_cot
+    hunks: list[dict[str, Any]] = []
+
+    if not unified_mode:
+        for match in _SEARCH_REPLACE_RE.finditer(post_cot):
+            search_block = match.group(1)
+            replace_block = match.group(2)
+            if search_block == "":
+                return ["invalid_artifact"]
+            if replace_block is not None and search_block == replace_block:
+                return ["invalid_artifact"]
+            for block in (search_block, replace_block if replace_block is not None else ""):
+                if any(marker in block for marker in _CONFLICT_MARKERS):
+                    return ["invalid_artifact"]
+            hunks.append({"search": search_block, "replace": replace_block})
+        if not hunks:
+            return ["invalid_artifact"]
+        remainder = _SEARCH_REPLACE_RE.sub("", post_cot)
+        if any(marker in remainder for marker in _CONFLICT_MARKERS):
+            return ["invalid_artifact"]
+        stripped_remainder = remainder.strip()
+        if stripped_remainder:
+            unwrapped = re.sub(
+                r"^```[a-zA-Z0-9_-]*[ \t]*\r?\n?|\r?\n?```[ \t]*$",
+                "",
+                stripped_remainder,
+            ).strip()
+            if unwrapped:
+                return ["invalid_artifact"]
+    else:
+        parsed = _parse_unified_hunks(post_cot)
+        if parsed is None:
+            return ["invalid_artifact"]
+        hunks = parsed
+
+    file_blocks: list[tuple[str, str]] = []
+    if prompt_context:
+        for fm in _FILE_BLOCK_RE.finditer(prompt_context):
+            file_blocks.append((fm.group(1), fm.group(2)))
+    if not file_blocks:
+        return []
+
+    patched_any = False
+    for _file_path, source_text in file_blocks:
+        try:
+            if unified_mode:
+                patched_text = _apply_unified_hunks(source_text, hunks)
+            else:
+                patched_text = _apply_search_replace_hunks(
+                    source_text, [{"search": h["search"], "replace": h["replace"]} for h in hunks]
+                )
+        except (ValueError, KeyError):
+            continue
+        if patched_text == source_text:
+            continue
+        if _file_path.endswith(".py"):
+            try:
+                if not bool(ast.parse(patched_text).body):
+                    continue
+            except (SyntaxError, ValueError):
+                continue
+        patched_any = True
+        break
+    if not patched_any:
+        return ["invalid_artifact"]
+    return []
+
+
 def inspect_response_defects(
-    text: str, *, require_think: bool = False, artifact_type: str = "none"
+    text: str,
+    *,
+    require_think: bool = False,
+    artifact_type: str = "none",
+    prompt_context: str | None = None,
+    max_cot_words: int | None = None,
 ) -> list[str]:
     """Return the ordered list of deterministic defects in one model response.
 
@@ -236,15 +610,34 @@ def inspect_response_defects(
     defects: list[str] = []
     span = _SEGMENTER.segment_text(text)
 
-    # Deliberation integrity: repetition ratio = 1 - distinct_4_ratio < 0.35 (distinct > 0.65).
-    balanced_ok = span.is_balanced and span.open_count == (1 if require_think else 0)
-    if balanced_ok and require_think:
+    if max_cot_words is not None:
+        # Agentic gate: allow immediate <think></think>, keep the repetition
+        # gate, and budget the deliberation length instead of banning it.
+        if require_think:
+            balanced_ok = (
+                span.is_balanced and span.open_count == 1 and text.lstrip().startswith("<think>")
+            )
+            if balanced_ok:
+                cot_words = unicode_words(span.deliberation_text)
+                if len(cot_words) >= 4 and (1.0 - _distinct_n_ratio(cot_words, 4)) >= 0.35:
+                    balanced_ok = False
+        else:
+            balanced_ok = span.is_balanced and span.open_count == 0
+        if not balanced_ok:
+            defects.append("unbalanced_think")
         cot_words = unicode_words(span.deliberation_text)
-        repetition_ratio = 1.0 - _distinct_n_ratio(cot_words, 4)
-        if not text.lstrip().startswith("<think>") or not cot_words or repetition_ratio >= 0.35:
-            balanced_ok = False
-    if not balanced_ok:
-        defects.append("unbalanced_think")
+        if span.is_balanced and len(cot_words) > max_cot_words:
+            defects.append("verbose_cot")
+    else:
+        # Deliberation integrity: repetition ratio = 1 - distinct_4_ratio < 0.35 (distinct > 0.65).
+        balanced_ok = span.is_balanced and span.open_count == (1 if require_think else 0)
+        if balanced_ok and require_think:
+            cot_words = unicode_words(span.deliberation_text)
+            repetition_ratio = 1.0 - _distinct_n_ratio(cot_words, 4)
+            if not text.lstrip().startswith("<think>") or not cot_words or repetition_ratio >= 0.35:
+                balanced_ok = False
+        if not balanced_ok:
+            defects.append("unbalanced_think")
 
     # Un-excised post-CoT surface slice (detects leaked tags inside code/JSON/prose).
     if text.lstrip().startswith("<think>") and "</think>" in text:
@@ -278,6 +671,10 @@ def inspect_response_defects(
     elif artifact_type == "sql_readonly":
         if not _validate_sql_artifact(post_cot):
             defects.append("invalid_artifact")
+    elif artifact_type == "mcp_tool_call":
+        defects.extend(_validate_mcp_tool_call_artifact(post_cot, prompt_context))
+    elif artifact_type == "search_replace_diff":
+        defects.extend(_validate_search_replace_diff_artifact(post_cot, prompt_context))
     elif artifact_type == "none":
         if len(unicode_words(span.answer_text)) < 12:
             defects.append("length_collapsed")
@@ -303,40 +700,70 @@ def select_contrastive_pair(
     """
     require_think = bool(seed_row.get("require_think", False))
     artifact_type = str(seed_row.get("artifact_type", "none"))
-    rejected_defects = inspect_response_defects(
-        rejected_text, require_think=require_think, artifact_type=artifact_type
+    prompt_str = str(seed_row.get("prompt", ""))
+    stratum_str = str(seed_row.get("stratum", ""))
+    is_agentic = stratum_str in AGENTIC_PRO_STRATA
+    max_cot_words = resolve_max_cot_words(stratum_str)
+
+    raw_rejected_defects = inspect_response_defects(
+        rejected_text,
+        require_think=require_think,
+        artifact_type=artifact_type,
+        prompt_context=prompt_str,
+        max_cot_words=max_cot_words,
     )
-    if foil_prompted:
-        rejected_defects = [*rejected_defects, "foil_system_prompted"]
+    rejected_defects = [
+        *raw_rejected_defects,
+        *(["foil_system_prompted"] if foil_prompted else []),
+    ]
 
     clean_candidates = [
         cand
         for cand in candidate_texts
-        if inspect_response_defects(cand, require_think=require_think, artifact_type=artifact_type)
+        if cand.strip() != rejected_text.strip()
+        and inspect_response_defects(
+            cand,
+            require_think=require_think,
+            artifact_type=artifact_type,
+            prompt_context=prompt_str,
+            max_cot_words=max_cot_words,
+        )
         == []
     ]
     if not clean_candidates:
         return None
 
     rejected_words = len(unicode_words(rejected_text))
-    if not rejected_defects:
+    if not raw_rejected_defects:
         # Base model was already clean: only keep candidates that compress it.
-        chosen_cap = int(0.75 * max(rejected_words, 1))
+        chosen_cap = int((0.65 if is_agentic else 0.75) * max(rejected_words, 1))
         clean_candidates = [
             cand for cand in clean_candidates if len(unicode_words(cand)) <= chosen_cap
         ]
         if not clean_candidates:
             return None
-        defect_tags = ["verbose_uncompressed"]
+        defect_tags = [
+            "verbose_uncompressed",
+            *(["foil_system_prompted"] if foil_prompted else []),
+        ]
     else:
         defect_tags = list(dict.fromkeys(rejected_defects))
 
-    best_cand = max(
-        clean_candidates,
-        key=lambda cand: len(set(unicode_words(cand))) / max(len(unicode_words(cand)), 1),
-    )
+    def _ttr(cand: str) -> float:
+        words = unicode_words(cand)
+        return len(set(words)) / max(len(words), 1)
 
-    prompt_str = str(seed_row.get("prompt", ""))
+    if stratum_str == "agentic_terse_fast":
+        best_cand = max(
+            clean_candidates,
+            key=lambda cand: (
+                -len(unicode_words(_SEGMENTER.segment_text(cand).deliberation_text)),
+                _ttr(cand),
+            ),
+        )
+    else:
+        best_cand = max(clean_candidates, key=_ttr)
+
     chosen_words = len(unicode_words(best_cand))
     return {
         "id": str(seed_row.get("id") or uuid.uuid4().hex),
@@ -415,9 +842,10 @@ def render_foundry_dataset_card(
     dataset_key: str, split_counts: dict[str, int], hf_namespace: str = "mr-andrey-isachenko"
 ) -> str:
     """Render a valid Hugging Face YAML-frontmatter dataset card."""
-    info = TENET_FOUNDRY_DATASETS.get(dataset_key)
+    info = TENET_FOUNDRY_DATASETS.get(dataset_key) or PRIVATE_PRO_DATASETS.get(dataset_key)
     if info is None:
         raise KeyError(f"unknown foundry dataset key: {dataset_key!r}")
+    private_only = bool(info.get("private_only"))
 
     total_rows = sum(split_counts.values())
     if total_rows < 1000:
@@ -447,8 +875,11 @@ def render_foundry_dataset_card(
         "  - trl",
         "size_categories:",
         f"  - {size_category}",
-        "source_datasets:",
-        "  - allenai/WildChat-1M",
+        *(
+            ["source_datasets:", "  - synthetic"]
+            if private_only
+            else ["source_datasets:", "  - allenai/WildChat-1M"]
+        ),
         "configs:",
         "  - config_name: default",
         "    data_files:",
@@ -479,8 +910,17 @@ def render_foundry_dataset_card(
             "",
             "## Attribution & Provenance",
             "",
-            "- Seed prompts harvested and PII-scrubbed from permissive "
-            "`allenai/WildChat-1M` (`ODC-By`).",
+            *(
+                [
+                    "- Fully synthetic agentic-coder trajectories generated by the Tenet v3 "
+                    "Synthetic Data Foundry (no third-party seed corpus; license: other).",
+                ]
+                if private_only
+                else [
+                    "- Seed prompts harvested and PII-scrubbed from permissive "
+                    "`allenai/WildChat-1M` (`ODC-By`).",
+                ]
+            ),
             "- Completions generated via self-contrastive pairing of upstream "
             "`Qwen/Qwen3.6-35B-A3B` (`Apache-2.0`) against "
             "`mr-andrey-isachenko/Tenet-35B-A3B-Qwen3.6-Unslop-v3`.",
