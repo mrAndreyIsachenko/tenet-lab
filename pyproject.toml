@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tenet-lab"
-version = "0.3.2"
+version = "0.3.3"
 description = "Training-free subspace weight surgery CLI (tenet) & quantization-safe GGUF / FP8 / NVFP4 foundry for <think>, Sparse MoE & Dense LLMs."
 readme = "README.md"
 license = { file = "LICENSE" }

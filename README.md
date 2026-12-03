@@ -46,6 +46,10 @@ tenet Qwen/Qwen3-8B --export-lora --lora-format gguf --lora-dir ./Qwen3-8B-Tenet
 # Strata hybrid VRAM/RAM launcher: compute exact --override-tensor flags for 16-32 GB GPUs & Macs
 tenet llama-args 35b-a3b --vram 24 --ctx-size 8192
 
+# CKA-GGUF (--tensor-type) & Strata-MLX (quant_predicate) quantization planner / executor
+tenet quant ./Qwen3.6-35B-A3B-Tenet --backend gguf --target-quant Q4_K_M
+tenet quant ./Qwen3.6-35B-A3B-Tenet --backend mlx --bits 4 --export-manifest strata_mlx.json
+
 # Zero-torch SFT/DPO dataset linter (<think> phase boundary, slop density, MCP/diff checks)
 tenet lint ./my_dataset.jsonl --json
 

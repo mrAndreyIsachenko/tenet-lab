@@ -96,6 +96,13 @@ _FROZEN_PATH_TOKENS = (
     "conv1d",
     "engram",
     ".hc.",
+    ".ple.",
+    "ple_embedding",
+    "ngram_embedding",
+    "ple_conv1d",
+    "ple_norm",
+    "ple_key",
+    "ple_value",
 )
 
 _ROUTER_PATH_SUFFIXES = (".gate", ".router", ".shared_expert_gate")
