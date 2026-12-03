@@ -29,6 +29,15 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     ),
     "save_agentic_peft_bundle": ("sml.adaptation.dpo", "save_agentic_peft_bundle"),
     "train_subspace_safe_dpo_lora": ("sml.adaptation.dpo", "train_subspace_safe_dpo_lora"),
+    "RLVRConfig": ("sml.adaptation.rlvr", "RLVRConfig"),
+    "score_incident_rlvr_completion": (
+        "sml.adaptation.rlvr",
+        "score_incident_rlvr_completion",
+    ),
+    "train_subspace_safe_rlvr_lora": (
+        "sml.adaptation.rlvr",
+        "train_subspace_safe_rlvr_lora",
+    ),
     "GRPOConfig": ("sml.adaptation.grpo", "GRPOConfig"),
     "LLMGRPOConfig": ("sml.adaptation.grpo", "LLMGRPOConfig"),
     "StrategyEvaluationResult": ("sml.adaptation.compare", "StrategyEvaluationResult"),
@@ -75,6 +84,7 @@ __all__ = [
     "HybridRunbookRetriever",
     "LLMGRPOConfig",
     "LoRALinear",
+    "RLVRConfig",
     "RunbookDocument",
     "StrategyEvaluationResult",
     "apply_lora_to_transformer",
@@ -98,10 +108,12 @@ __all__ = [
     "run_partial_rag_episode",
     "run_teacher_gateway_episode",
     "save_agentic_peft_bundle",
+    "score_incident_rlvr_completion",
     "train_grpo_action_policy",
     "train_grpo_llm_policy",
     "train_lora_sft_llm",
     "train_subspace_safe_dpo_lora",
+    "train_subspace_safe_rlvr_lora",
 ]
 
 
