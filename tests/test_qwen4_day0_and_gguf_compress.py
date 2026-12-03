@@ -464,3 +464,233 @@ def test_h23_ablation_runner_writes_metrics_and_evaluates_gate(
     assert any("--column-gating" in argv for argv in captured)
     assert any("--no-column-gating" in argv for argv in captured)
     assert all("--work-dir" not in argv for argv in captured)
+
+
+# ---------------------------------------------------------------------------
+# 5. Upstream Qwen 4 Day-0 Hardening (transformers#51678 & llama.cpp#33626)
+# ---------------------------------------------------------------------------
+
+
+def test_copy_aux_files_and_fp8_dequant_preserve_tokenizer_compat(tmp_path: Path) -> None:
+    import torch
+    from safetensors.torch import save_file
+
+    from sml.surgery.subspace import _copy_aux_files
+
+    src = tmp_path / "src_qwen4"
+    dst = tmp_path / "dst_qwen4"
+    (src / "tokenizer-compat").mkdir(parents=True)
+    (src / "tokenizer-compat" / "tokenizer.json").write_text(
+        json.dumps({"model": {"ignore_merges": True}}), encoding="utf-8"
+    )
+    (src / ".git").mkdir()
+    (src / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (src / "config.json").write_text(json.dumps({"model_type": "qwen4_moe"}), encoding="utf-8")
+    save_file(
+        {"model.layers.0.mlp.down_proj.weight": torch.ones((4, 4))}, str(src / "model.safetensors")
+    )
+    dst.mkdir(parents=True)
+
+    _copy_aux_files(src, dst, copy_index=False)
+    assert (dst / "tokenizer-compat" / "tokenizer.json").is_file()
+    assert not (dst / ".git").exists()
+    assert not (dst / "model.safetensors").exists()
+
+    # Also verify FP8 dequantization in build_gguf_ladder keeps tokenizer-compat/.
+    fp8_src = tmp_path / "fp8_src"
+    fp8_dst = tmp_path / "fp8_dst"
+    (fp8_src / "tokenizer-compat").mkdir(parents=True)
+    (fp8_src / "tokenizer-compat" / "tokenizer.json").write_text("{}", encoding="utf-8")
+    (fp8_src / "config.json").write_text(
+        json.dumps({"model_type": "qwen4_moe", "quantization_config": {"quant_method": "fp8"}}),
+        encoding="utf-8",
+    )
+    save_file({"model.embed_tokens.weight": torch.ones((4, 4))}, str(fp8_src / "model.safetensors"))
+    out_dir = build_gguf_ladder.prepare_checkpoint_for_gguf(fp8_src, fp8_dst)
+    assert (out_dir / "tokenizer-compat" / "tokenizer.json").is_file()
+
+
+def test_qwen4_gguf_lora_arch_and_llama_args_kv_ratio(tmp_path: Path) -> None:
+    import gguf
+
+    from sml.surgery.gguf_lora import _GDN_PERMUTE_ARCHES, resolve_gguf_arch_from_config
+    from sml.surgery.llama_args import inspect_gguf_header
+
+    for cfg in (
+        {
+            "model_type": "qwen4",
+            "text_config": {"model_type": "qwen4_text", "num_hidden_layers": 24},
+        },
+        {
+            "model_type": "qwen4_moe",
+            "architectures": ["Qwen4MoeForConditionalGeneration"],
+            "text_config": {"model_type": "qwen4_moe_text", "num_hidden_layers": 48},
+        },
+    ):
+        arch_str, _model_arch, n_layers, _tcfg = resolve_gguf_arch_from_config(cfg)
+        assert arch_str == "qwen4exp"
+        assert arch_str in _GDN_PERMUTE_ARCHES
+        assert n_layers in (24, 48)
+
+    gguf_file = tmp_path / "qwen4_stub.gguf"
+    writer = gguf.GGUFWriter(str(gguf_file), "qwen4exp")
+    writer.add_uint32("qwen4exp.block_count", 40)
+    writer.add_uint32("qwen4exp.attention.head_count_kv", 4)
+    writer.add_uint32("qwen4exp.attention.key_length", 128)
+    writer.write_header_to_file()
+    writer.write_kv_data_to_file()
+    writer.write_tensors_to_file()
+    writer.close()
+
+    header = inspect_gguf_header(gguf_file)
+    assert header["kv_layer_ratio"] == 0.25
+
+
+def test_qwen4_ple_frozen_and_cka_protected(tmp_path: Path) -> None:
+    import torch
+    from safetensors.torch import save_file
+
+    from sml.hub.release import build_cka_quant_recipe
+    from sml.surgery.cka import is_router_weight_key
+    from sml.surgery.quantization import build_tensor_type_args
+    from sml.surgery.runner import inspect_checkpoint_topology
+
+    assert is_router_weight_key(
+        "model.language_model.layers.0.ple.ple_embedding.ngram_embedding.shard_0.weight"
+    )
+    assert is_router_weight_key("model.layers.3.ple.ple_conv1d.weight")
+    # Guard against accidental substring matches on words containing "ple".
+    assert not is_router_weight_key("model.layers.0.simple_mlp.down_proj.weight")
+
+    ckpt = tmp_path / "qwen4_ple_ckpt"
+    ckpt.mkdir()
+    (ckpt / "config.json").write_text(
+        json.dumps(
+            {
+                "model_type": "qwen4_moe",
+                "architectures": ["Qwen4MoeForConditionalGeneration"],
+                "vision_config": {"depth": 2},
+                "text_config": {
+                    "model_type": "qwen4_moe_text",
+                    "num_hidden_layers": 4,
+                    "hidden_size": 16,
+                    "num_experts": 8,
+                    "layer_types": [
+                        "linear_attention",
+                        "indexed_attention",
+                        "linear_attention",
+                        "indexed_attention",
+                    ],
+                    "ple_layer_ids": [1, 3],
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    save_file(
+        {"model.language_model.layers.0.self_attn.o_proj.weight": torch.zeros((16, 16))},
+        str(ckpt / "model.safetensors"),
+    )
+    topo = inspect_checkpoint_topology(ckpt)
+    assert topo["has_ple"] is True
+    assert topo["has_linear_attn"] is True
+    assert topo["is_moe"] if "is_moe" in topo else topo["arch_kind"] == "moe"
+
+    recipe = build_cka_quant_recipe([1, 2], 4, is_moe=True, has_linear_attn=True, has_ple=True)
+    assert recipe["has_ple"] is True
+    args = build_tensor_type_args(recipe, "Q4_K_M", is_moe=True)
+    assert "blk\\.[0-9]+\\.ple_.*=Q8_0" in args
+
+
+def test_qwen4_indexed_attention_compress_ratios_and_compact_think(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sml.data.contrastive_gate import normalize_opened_think
+    from sml.data.phase_segmenter import PhaseSegmenter
+    from sml.hub.day0_registry import build_day0_spec_from_headers, load_day0_foundry_spec
+
+    qwen4_cfg = {
+        "model_type": "qwen4_moe",
+        "architectures": ["Qwen4MoeForConditionalGeneration"],
+        "vision_config": {"depth": 2},
+        "text_config": {
+            "model_type": "qwen4_moe_text",
+            "layer_types": ["linear_attention", "indexed_attention"] * 4,
+            "indexer_compress_ratio": 4,
+            "mtp_num_hidden_layers": 1,
+            "ple_layer_ids": [1, 3, 5, 7],
+            "num_experts": 512,
+        },
+    }
+    ratios = build_gguf_ladder.derive_expected_compress_ratios(qwen4_cfg)
+    assert ratios == ([0, 4] * 4) + [0]
+
+    # llama.cpp#33626 emits [ratio] for the MTP QSA tail; repair must NOT clobber it,
+    # while still repairing an all-zero quantized header.
+    gguf_valid_mtp = tmp_path / "valid_mtp.gguf"
+    gguf_valid_mtp.write_bytes(
+        _build_gguf(
+            kv_entries=[
+                (
+                    "qwen4exp.attention.compress_ratios",
+                    9,
+                    _array_payload(4, ([0, 4] * 4) + [4], "<I"),
+                )
+            ],
+            tensor_names=["token_embd.weight"],
+        )
+    )
+    assert build_gguf_ladder.repair_gguf_compress_ratios(gguf_valid_mtp, qwen4_cfg) is False
+
+    gguf_zeroed = tmp_path / "zeroed.gguf"
+    gguf_zeroed.write_bytes(
+        _build_gguf(
+            kv_entries=[
+                ("qwen4exp.attention.compress_ratios", 9, _array_payload(4, [0] * 9, "<I"))
+            ],
+            tensor_names=["token_embd.weight"],
+        )
+    )
+    assert build_gguf_ladder.repair_gguf_compress_ratios(gguf_zeroed, qwen4_cfg) is True
+
+    # Compact Qwen 4 <think> (no \n) vs Qwen 3.5 <think>\n vs enable_thinking=False stub.
+    assert (
+        normalize_opened_think("<|im_start|>assistant\n<think>", "step1</think>final")
+        == "<think>step1</think>final"
+    )
+    assert (
+        normalize_opened_think("<|im_start|>assistant\n<think>\n", "step1</think>\n\nfinal")
+        == "<think>\nstep1</think>\n\nfinal"
+    )
+    assert (
+        normalize_opened_think("<|im_start|>assistant\n<think></think>", "Direct answer.")
+        == "Direct answer."
+    )
+    assert (
+        normalize_opened_think(
+            "<|im_start|>assistant\n<think></think>", "<think></think>Direct answer."
+        )
+        == "Direct answer."
+    )
+    seg = PhaseSegmenter.for_format("think").segment_text("<think>compact</think>Direct answer.")
+    assert seg.is_balanced and seg.deliberation_text == "compact"
+    assert seg.answer_text == "Direct answer."
+
+    # Day-0 registry propagates Qwen 4 PLE + H23 column_gating.
+    spec = build_day0_spec_from_headers(
+        "Qwen/Qwen4-35B-A3B", qwen4_cfg, revision_tag="v3", total_params_b=35.0, active_params_b=3.0
+    )
+    assert spec["is_moe"] is True
+    assert spec["is_vlm"] is True
+    assert spec["has_linear_attn"] is True
+    assert spec["has_ple"] is True
+    assert spec["column_gating"] is True
+    day0_dir = tmp_path / "day0"
+    day0_dir.mkdir()
+    (day0_dir / f"{spec['model_id']}.json").write_text(json.dumps(spec), encoding="utf-8")
+    monkeypatch.setenv("TENET_DAY0_DIR", str(day0_dir))
+    foundry = load_day0_foundry_spec(spec["model_id"])
+    assert foundry is not None
+    assert foundry["has_ple"] is True
+    assert foundry["column_gating"] is True
+    assert "H23" in foundry["hypothesis_stack"]

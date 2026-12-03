@@ -1085,9 +1085,11 @@ def _fight_card_vllm_worker(
 
     def _prepend_opened_think(fmt_p: str, txt: str) -> str:
         stripped_p = fmt_p.rstrip()
+        trailing_ws = fmt_p[len(stripped_p) :]
+        sep = "\n" if "\n" in trailing_ws else ""
         for open_tag in ("<think>", "<|thought|>", "<|thought>"):
             if stripped_p.endswith(open_tag) and not txt.lstrip().startswith(open_tag):
-                return f"{open_tag}\n{txt}"
+                return f"{open_tag}{sep}{txt}"
         return txt
 
     if chat_template and callable(apply_chat_template):

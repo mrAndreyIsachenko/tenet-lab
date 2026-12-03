@@ -1345,6 +1345,8 @@ def build_tensor_type_args(
                     "shared_expert.*=Q8_0",
                 ]
             )
+    if bool(cka_recipe.get("has_ple")) and target_rank < QUANT_RANK["Q8_0"]:
+        args.extend(["--tensor-type", "blk\\.[0-9]+\\.ple_.*=Q8_0"])
     return args
 
 

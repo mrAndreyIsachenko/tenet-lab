@@ -161,15 +161,21 @@ def unicode_words(text: str) -> list[str]:
 
 
 def normalize_opened_think(formatted_prompt: str, raw_text: str) -> str:
-    """Return ``raw_text`` with a leading ``<think>`` when the template opened it.
+    """Return ``raw_text`` normalized against the prompt's trailing ``<think>`` state.
 
-    If the chat template ends with a bare ``<think>`` but the raw completion
-    does not begin with one, prepend ``<think>`` so segmentation stays balanced.
+    - If the chat template ends with an open ``<think>`` (compact ``<think>`` on
+      Qwen 4 or ``<think>\\n`` on Qwen 3.5) and ``raw_text`` does not begin with
+      one, prepend ``<think>`` preserving whether a newline followed the tag.
+    - If the chat template already closed an empty ``<think></think>`` stub
+      (Qwen 4 ``enable_thinking=False``) and ``raw_text`` echoes that stub,
+      strip the duplicate empty prefix so non-thinking answers stay clean.
     """
-    if formatted_prompt.rstrip().endswith("<think>") and not raw_text.lstrip().startswith(
-        "<think>"
-    ):
-        return "<think>" + raw_text
+    stripped = formatted_prompt.rstrip()
+    if stripped.endswith("<think></think>"):
+        return re.sub(r"^\s*<think>\s*</think>\s*", "", raw_text, count=1)
+    if stripped.endswith("<think>") and not raw_text.lstrip().startswith("<think>"):
+        sep = "\n" if "\n" in formatted_prompt[len(stripped) :] else ""
+        return f"<think>{sep}{raw_text}"
     return raw_text
 
 
