@@ -1,0 +1,25 @@
+{
+  "Tenet-35B-A3B-Qwen3.6-Unslop-v3": {
+    "model_id": "Tenet-35B-A3B-Qwen3.6-Unslop-v3",
+    "smoke_ok": true,
+    "ref_tensors": 733,
+    "tensor_type_flags": 504
+  },
+  "Tenet-26B-A3B-Inkling2-Unslop-v3": {
+    "model_id": "Tenet-26B-A3B-Inkling2-Unslop-v3",
+    "smoke_ok": true,
+    "ref_tensors": 744,
+    "tensor_type_flags": 540
+  },
+  "Tenet-125B-A6B-Qwen3.8-Unslop-v3": {
+    "model_id": "Tenet-125B-A6B-Qwen3.8-Unslop-v3",
+    "smoke_ok": true,
+    "ref_tensors": 1224,
+    "tensor_type_flags": 922
+  },
+  "Tenet-106B-A12B-GLM4.5-Unslop-v3": {
+    "model_id": "Tenet-106B-A12B-GLM4.5-Unslop-v3",
+    "smoke_ok": true,
+    "gguf_repo_id": "mr-andrey-isachenko/Tenet-GLM-4.5-Air-106B-A12B-Abliterated-Unslop-v3-GGUF"
+  }
+}

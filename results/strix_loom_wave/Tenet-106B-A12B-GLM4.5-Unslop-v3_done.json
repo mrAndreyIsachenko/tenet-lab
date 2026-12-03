@@ -1,0 +1,14 @@
+{
+  "status": "ok",
+  "model_id": "Tenet-106B-A12B-GLM4.5-Unslop-v3",
+  "gguf_repo_id": "mr-andrey-isachenko/Tenet-GLM-4.5-Air-106B-A12B-Abliterated-Unslop-v3-GGUF",
+  "gguf_revision": "6dfa30bb6c39f023af5af418b456b3dc7239e5fb",
+  "already_published_quants": [
+    "IQ2_XS",
+    "IQ3_M",
+    "IQ4_XS",
+    "Q4_K_M",
+    "Q5_K_M",
+    "Q6_K"
+  ]
+}

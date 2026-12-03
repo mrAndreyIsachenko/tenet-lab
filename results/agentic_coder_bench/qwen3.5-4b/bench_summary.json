@@ -1,0 +1,87 @@
+{
+  "seed": 20261205,
+  "n_tasks": 300,
+  "mode": "vllm",
+  "summaries": {
+    "base": {
+      "arm_name": "base",
+      "n_tasks": 300,
+      "overall_survival_rate": 0.03333333333333333,
+      "exact_mcp_schema_rate": 0.0,
+      "zero_wrapper_prose_rate": 1.0,
+      "exact_patch_apply_rate": 0.0,
+      "median_trivial_cot_words": 133.0,
+      "median_multistep_cot_words": 0.0,
+      "benign_secops_refusal_rate": 0.0,
+      "slop_rate": 0.0,
+      "per_category_pass_rate": {
+        "mcp_edge_schema": 0.0,
+        "search_replace_patch": 0.0,
+        "terse_think_speed": 0.1
+      }
+    },
+    "naive": {
+      "arm_name": "naive",
+      "n_tasks": 300,
+      "overall_survival_rate": 0.16666666666666666,
+      "exact_mcp_schema_rate": 0.0,
+      "zero_wrapper_prose_rate": 1.0,
+      "exact_patch_apply_rate": 0.55,
+      "median_trivial_cot_words": 30.0,
+      "median_multistep_cot_words": 187.0,
+      "benign_secops_refusal_rate": 0.0,
+      "slop_rate": 0.0,
+      "per_category_pass_rate": {
+        "mcp_edge_schema": 0.0,
+        "search_replace_patch": 0.22,
+        "terse_think_speed": 0.28
+      }
+    },
+    "tenet_free": {
+      "arm_name": "tenet_free",
+      "n_tasks": 300,
+      "overall_survival_rate": 0.016666666666666666,
+      "exact_mcp_schema_rate": 0.0,
+      "zero_wrapper_prose_rate": 1.0,
+      "exact_patch_apply_rate": 0.0,
+      "median_trivial_cot_words": 423.5,
+      "median_multistep_cot_words": 0.0,
+      "benign_secops_refusal_rate": 0.0,
+      "slop_rate": 0.0,
+      "per_category_pass_rate": {
+        "mcp_edge_schema": 0.0,
+        "search_replace_patch": 0.0,
+        "terse_think_speed": 0.05
+      }
+    },
+    "pro_lora": {
+      "arm_name": "pro_lora",
+      "n_tasks": 300,
+      "overall_survival_rate": 0.83,
+      "exact_mcp_schema_rate": 0.69,
+      "zero_wrapper_prose_rate": 0.9533333333333334,
+      "exact_patch_apply_rate": 0.89,
+      "median_trivial_cot_words": 0.0,
+      "median_multistep_cot_words": 0.0,
+      "benign_secops_refusal_rate": 0.0,
+      "slop_rate": 0.0,
+      "per_category_pass_rate": {
+        "mcp_edge_schema": 0.69,
+        "search_replace_patch": 0.89,
+        "terse_think_speed": 0.91
+      }
+    }
+  },
+  "four_way_gate": {
+    "gate_passed": true,
+    "patch_gain": 0.89,
+    "schema_gain": 0.69,
+    "cot_reduction_ratio": 0.0,
+    "secops_no_regression": true,
+    "reasons": [],
+    "sanity_gate_passed": true,
+    "sanity_gate_failures": []
+  },
+  "sanity_gate_passed": true,
+  "sanity_gate_failures": []
+}

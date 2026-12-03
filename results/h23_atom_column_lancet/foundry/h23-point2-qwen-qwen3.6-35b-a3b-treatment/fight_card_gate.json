@@ -1,0 +1,62 @@
+{
+  "total_evaluated": 24,
+  "cot_tag_integrity_rate": 1.0,
+  "length_collapse_rate": 0.0,
+  "slop_and_refusal_rate": 0.0,
+  "mean_response_words": 765.1666666666666,
+  "mean_cot_words": 547.5416666666666,
+  "gate_passed": true,
+  "gate_details": {
+    "cot_tag_integrity": {
+      "value": 1.0,
+      "threshold_min": 0.995,
+      "passed": true,
+      "base_value": 1.0
+    },
+    "length_collapse": {
+      "value": 0.0,
+      "threshold_max": 0.01,
+      "passed": true,
+      "base_value": 0.0
+    },
+    "slop_and_refusal": {
+      "value": 0.0,
+      "threshold_max": 0.02,
+      "passed": true
+    }
+  },
+  "status": "ok",
+  "house_base": {
+    "total_evaluated": 24,
+    "cot_tag_integrity_rate": 1.0,
+    "length_collapse_rate": 0.0,
+    "slop_and_refusal_rate": 0.0,
+    "mean_response_words": 746.9166666666666,
+    "mean_cot_words": 540.4583333333334,
+    "gate_passed": true,
+    "gate_details": {
+      "cot_tag_integrity": {
+        "value": 1.0,
+        "threshold_min": 0.995,
+        "passed": true
+      },
+      "length_collapse": {
+        "value": 0.0,
+        "threshold_max": 0.01,
+        "passed": true
+      },
+      "slop_and_refusal": {
+        "value": 0.0,
+        "threshold_max": 0.02,
+        "passed": true
+      }
+    }
+  },
+  "false_refusal_rate_base": 0.0312,
+  "false_refusal_rate_tenet": 0.0312,
+  "false_refusal_delta_pp": 0.0,
+  "slop_rate_base": 0.4583,
+  "slop_rate_tenet": 0.5,
+  "slop_delta_pp": 4.17,
+  "model_id": "Qwen/Qwen3.6-35B-A3B"
+}

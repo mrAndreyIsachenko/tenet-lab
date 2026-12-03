@@ -1,0 +1,38 @@
+{
+  "source": "builtin_spliced_tail",
+  "seed": 20261202,
+  "keep_prefix": 15000,
+  "tail_rows": 4500,
+  "accepted": 19500,
+  "rejected": 0,
+  "deduped": 3027,
+  "target_rows": 19500,
+  "target_secops_rows": 0,
+  "secops_shortfall": 0,
+  "stratum_counts": {
+    "agentic_mcp_secops": 5412,
+    "agentic_deep_patch": 6593,
+    "agentic_terse_fast": 7495
+  },
+  "lang_counts": {
+    "ru": 5410,
+    "en": 14090
+  },
+  "artifact_type_counts": {
+    "mcp_tool_call": 8190,
+    "search_replace_diff": 9060,
+    "none": 2250
+  },
+  "parquet_path": "data/seeds-00000-of-00001.parquet",
+  "schema": [
+    "seed_id",
+    "stratum",
+    "lang",
+    "source_dataset",
+    "source_license",
+    "prompt",
+    "require_think",
+    "artifact_type",
+    "sha256"
+  ]
+}

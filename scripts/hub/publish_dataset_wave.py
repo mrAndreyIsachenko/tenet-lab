@@ -33,6 +33,21 @@ from sml.data.contrastive_gate import (  # noqa: E402
 
 DEFAULT_HF_NAMESPACE = "mr-andrey-isachenko"
 
+SHOWCASE_FOUNDRY_DATASETS: dict[str, dict[str, str]] = {
+    "unslop_preference": {
+        "repo_name": "Tenet-Unslop-Preference",
+        "license": "odc-by",
+    },
+    "benign_secops": {
+        "repo_name": "Tenet-Benign-SecOps",
+        "license": "odc-by",
+    },
+    "agentic_coder_sample_1k": {
+        "repo_name": "Tenet-Agentic-Coder-Sample-1K",
+        "license": "apache-2.0",
+    },
+}
+
 # Datasets need no downstream README/collection rewrite: the card ships with
 # the staged folder and the flip only changes visibility.
 POST_PUBLISH_HOOKS: tuple[str, ...] = ()
@@ -83,14 +98,15 @@ def resolve_dataset_repo_spec(
             raise ValueError(
                 f"Refusing to publish private_only commercial dataset: {key_or_name!r}"
             )
-    for key, info in TENET_FOUNDRY_DATASETS.items():
-        if candidate == key or short_name == info["repo_name"]:
-            return {
-                "key": key,
-                "repo_name": info["repo_name"],
-                "repo_id": f"{hf_namespace}/{info['repo_name']}",
-                "license": info["license"],
-            }
+    for catalog in (TENET_FOUNDRY_DATASETS, SHOWCASE_FOUNDRY_DATASETS):
+        for key, info in catalog.items():
+            if candidate == key or short_name == info["repo_name"]:
+                return {
+                    "key": key,
+                    "repo_name": info["repo_name"],
+                    "repo_id": f"{hf_namespace}/{info['repo_name']}",
+                    "license": info["license"],
+                }
     raise ValueError(f"unknown foundry dataset: {key_or_name!r}")
 
 

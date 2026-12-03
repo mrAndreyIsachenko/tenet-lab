@@ -1,0 +1,11 @@
+{
+  "status": "ok",
+  "model_id": "Tenet-125B-A6B-Qwen3.8-Unslop-v3",
+  "gguf_repo_id": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Abliterated-Unslop-v3-GGUF",
+  "gguf_revision": "5d1221ef64e3351580df5dc297ea25d3a89b399c",
+  "loom_repo_id": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
+  "parity": {
+    "ok": true,
+    "tensor_count": 1224
+  }
+}

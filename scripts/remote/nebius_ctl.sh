@@ -767,12 +767,13 @@ cmd_wait_and_stop() {
     if [[ "$DRY_RUN" == "1" ]]; then
       log "DRY-RUN wait-and-stop: $harness_cmd pod wait --host '$SSH_HOST' --workdir '$workdir' --max-wait-sec '$max_wait_sec' --local-dir '$local_dir'"
     else
-      local extra_wait_args=()
+      local extra_wait_args=(--session "$session")
       if [[ "${max_idle_gpu_sec:-0}" -gt 0 ]] 2>/dev/null; then
-        extra_wait_args+=(--max-idle-gpu-sec "$max_idle_gpu_sec" --session "$session")
+        extra_wait_args+=(--max-idle-gpu-sec "$max_idle_gpu_sec")
       fi
       $harness_cmd pod wait --host "$SSH_HOST" --workdir "$workdir" \
-        --max-wait-sec "$max_wait_sec" --local-dir "$local_dir" "${extra_wait_args[@]}" || rc=$?
+        --max-wait-sec "$max_wait_sec" --local-dir "$local_dir" \
+        ${extra_wait_args[@]+"${extra_wait_args[@]}"} || rc=$?
     fi
 
     case "$rc" in
