@@ -57,7 +57,7 @@ def _resolve_version(package: str = "tenet-lab") -> str:
     try:
         return pkg_version(package)
     except PackageNotFoundError:
-        return "0.2.0"
+        return "0.3.0"
 
 
 def resolve_active_index(tool: str = "tenet") -> int:

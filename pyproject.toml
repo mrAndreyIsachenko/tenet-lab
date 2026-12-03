@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tenet-lab"
-version = "0.2.0"
+version = "0.3.0"
 description = "Training-free subspace weight surgery CLI (tenet) & quantization-safe GGUF / FP8 / NVFP4 foundry for <think>, Sparse MoE & Dense LLMs."
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -58,6 +58,7 @@ eval = [
 
 [project.urls]
 Homepage = "https://github.com/mrAndreyIsachenko/tenet-lab"
+Foundry = "https://foundry.tenet-lab.org"
 Repository = "https://github.com/mrAndreyIsachenko/tenet-lab"
 PyPI = "https://pypi.org/project/tenet-lab/"
 
