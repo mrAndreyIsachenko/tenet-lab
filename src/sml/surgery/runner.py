@@ -8,19 +8,25 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import sys
+import tempfile
+import time
 import tomllib
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import torch
-from huggingface_hub import HfApi, snapshot_download
+from huggingface_hub import HfApi, hf_hub_download, snapshot_download
 from rich.markup import escape as escape_markup
+from rich.table import Table
 from safetensors import safe_open
 
+from sml import __version__ as _SML_VERSION
 from sml.hub.model_card import generate_community_tenet_model_card
 from sml.hub.release import build_cka_quant_recipe
+from sml.hub.report_schema import build_tenet_surgery_report
 from sml.hub.strata_bundle import build_strata_tier_profile, render_strata_toml
 from sml.hub.validator import resolve_text_config, strip_layer_prefix
 from sml.presets import load_custom_prompt_overrides, load_preset
@@ -253,7 +259,9 @@ def inspect_checkpoint_topology(model_dir: Path | str) -> dict[str, Any]:
     }
 
 
-def _resolve_source(model_id_or_path: str | Path) -> tuple[Path, str]:
+def _resolve_source(
+    model_id_or_path: str | Path, *, revision: str | None = None
+) -> tuple[Path, str, str | None]:
     src_path = Path(model_id_or_path).expanduser()
     if src_path.is_dir():
         src_dir = src_path
@@ -263,15 +271,201 @@ def _resolve_source(model_id_or_path: str | Path) -> tuple[Path, str]:
             base_model = name_or_path
         else:
             base_model = src_dir.name
-        return src_dir, base_model
+        return src_dir, base_model, revision
     base_model = str(model_id_or_path)
-    src_dir = Path(
-        snapshot_download(
-            repo_id=base_model,
-            ignore_patterns=["*.gguf", "*.bin", "*.pth", "*.h5", "*.msgpack", "original/*"],
+    if "/" not in base_model:
+        raise TenetConfigError(
+            f"Checkpoint {base_model!r} is not an existing local directory or a Hugging Face "
+            "'namespace/repo' ID. When reproducing a local checkpoint report, pass the local "
+            "directory explicitly: tenet /path/to/checkpoint --reproduce tenet_report.json"
         )
+    dl_kwargs: dict[str, Any] = {
+        "repo_id": base_model,
+        "ignore_patterns": ["*.gguf", "*.bin", "*.pth", "*.h5", "*.msgpack", "original/*"],
+    }
+    if revision:
+        dl_kwargs["revision"] = revision
+    src_dir = Path(snapshot_download(**dl_kwargs))
+    resolved_rev = revision
+    if resolved_rev is None and len(src_dir.name) == 40:
+        resolved_rev = src_dir.name
+    return src_dir, base_model, resolved_rev
+
+
+def _tokenizer_sha256(src_dir: Path) -> str | None:
+    hasher = hashlib.sha256()
+    found = False
+    for name in ("tokenizer_config.json", "tokenizer.json", "chat_template.jinja"):
+        p = src_dir / name
+        if p.is_file():
+            hasher.update(name.encode("utf-8") + b"\0" + p.read_bytes() + b"\0")
+            found = True
+    return hasher.hexdigest() if found else None
+
+
+def _bundle_bytes(dest: Path) -> int:
+    if not dest.exists():
+        return 0
+    total = 0
+    for p in dest.rglob("*"):
+        if p.is_file() and p.name != "tenet_report.json":
+            total += p.stat().st_size
+    return total
+
+
+def _run_preflight_check(
+    model_id_or_path: str | Path,
+    *,
+    revision: str | None,
+    export_mode: str,
+    requested_4bit: bool | None,
+    dest_dir: Path,
+    console: Any,
+) -> dict[str, Any]:
+    """Zero-weight-download hardware, disk, and topology preflight check."""
+    src_path = Path(model_id_or_path).expanduser()
+    download_bytes = 0
+    resolved_rev = revision
+
+    with tempfile.TemporaryDirectory() as tmp:
+        if src_path.is_dir():
+            probe_dir = src_path
+            base_model = src_path.name
+        else:
+            base_model = str(model_id_or_path)
+            probe_dir = Path(tmp)
+            try:
+                api = HfApi()
+                info = api.model_info(base_model, revision=revision, files_metadata=True)
+                resolved_rev = getattr(info, "sha", None) or revision
+                sibling_names: set[str] = set()
+                for sib in getattr(info, "siblings", None) or []:
+                    rfn = str(getattr(sib, "rfilename", ""))
+                    sibling_names.add(rfn)
+                    sz = getattr(sib, "size", None)
+                    if (
+                        isinstance(sz, int)
+                        and sz > 0
+                        and not rfn.endswith((".gguf", ".bin", ".pth", ".h5", ".msgpack"))
+                        and not rfn.startswith("original/")
+                    ):
+                        download_bytes += sz
+                for meta_file in (
+                    "config.json",
+                    "model.safetensors.index.json",
+                    "hf_quant_config.json",
+                ):
+                    if meta_file in sibling_names:
+                        downloaded = hf_hub_download(
+                            repo_id=base_model,
+                            filename=meta_file,
+                            revision=revision,
+                        )
+                        shutil.copyfile(downloaded, probe_dir / meta_file)
+            except Exception as exc:  # noqa: BLE001
+                raise TenetConfigError(
+                    f"Preflight failed to inspect {base_model!r}: {exc}"
+                ) from exc
+
+        topology = inspect_checkpoint_topology(probe_dir)
+        hw_plan = probe_hardware_budget(probe_dir, topology, requested_4bit=requested_4bit)
+        if not src_path.is_dir() and download_bytes == 0 and hw_plan.on_disk_bytes > 0:
+            download_bytes = hw_plan.on_disk_bytes
+        if not src_path.is_dir() and hw_plan.on_disk_bytes == 0 and download_bytes > 0:
+            # Single-file remote model.safetensors without index.json
+            idx_stub = {"metadata": {"total_size": download_bytes}, "weight_map": {}}
+            (probe_dir / "model.safetensors.index.json").write_text(
+                json.dumps(idx_stub), encoding="utf-8"
+            )
+            hw_plan = probe_hardware_budget(probe_dir, topology, requested_4bit=requested_4bit)
+
+    if export_mode == "lora":
+        export_overhead = 128 << 20
+    elif export_mode == "full":
+        export_overhead = hw_plan.on_disk_bytes + (256 << 20)
+    else:
+        export_overhead = hw_plan.on_disk_bytes + (384 << 20)
+    required_disk_bytes = download_bytes + export_overhead
+
+    disk_probe_target = dest_dir
+    while not disk_probe_target.exists() and disk_probe_target.parent != disk_probe_target:
+        disk_probe_target = disk_probe_target.parent
+    free_disk_bytes = shutil.disk_usage(disk_probe_target).free
+
+    if hw_plan.device_kind == "cuda" and hw_plan.free_vram_bytes > 0:
+        mem_budget_bytes = hw_plan.free_vram_bytes
+        mem_label = f"CUDA VRAM ({hw_plan.device_name})"
+    elif hw_plan.host_ram_bytes > 0:
+        mem_budget_bytes = int(hw_plan.host_ram_bytes * 0.85)
+        mem_label = f"{hw_plan.device_kind.upper()} Host RAM (85% usable)"
+    else:
+        mem_budget_bytes = hw_plan.loaded_bytes + (1 << 30)
+        mem_label = hw_plan.device_kind.upper()
+
+    blockers: list[str] = []
+    if free_disk_bytes < required_disk_bytes:
+        blockers.append(
+            f"Insufficient free disk at {disk_probe_target}: need "
+            f"{required_disk_bytes / (1024**3):.2f} GiB (download + {export_mode} export), "
+            f"have {free_disk_bytes / (1024**3):.2f} GiB. "
+            "Tip: pass --export-lora --lora-format gguf to write a ~35 MB adapter "
+            "instead of full weights."
+        )
+    if hw_plan.loaded_bytes > mem_budget_bytes:
+        blockers.append(
+            f"Calibration memory {hw_plan.loaded_bytes / (1024**3):.2f} GiB exceeds available "
+            f"{mem_label} ({mem_budget_bytes / (1024**3):.2f} GiB). "
+            "Tip: run on Linux CUDA with --load-in-4bit (pip install 'tenet-lab[bnb]') "
+            "or a larger GPU."
+        )
+
+    compatible = len(blockers) == 0
+    prec_tag = "4-bit" if hw_plan.effective_4bit else "BF16/native"
+    table = Table(title=f"Tenet Preflight Check ({base_model})", show_header=True)
+    table.add_column("Check", style="cyan")
+    table.add_column("Estimate / Requirement", justify="right")
+    table.add_column("Available / Status", justify="right")
+    table.add_row(
+        "Architecture",
+        f"{topology['arch_kind']} (layers={topology['num_hidden_layers']})",
+        f"MoE={topology['num_experts'] or 0}, MTP={topology['has_mtp']}, VLM={topology['is_vlm']}",
     )
-    return src_dir, base_model
+    table.add_row(
+        "Download Size",
+        f"{download_bytes / (1024**3):.2f} GiB",
+        "local directory" if src_path.is_dir() else "Hugging Face Hub",
+    )
+    table.add_row(
+        f"Disk ({export_mode})",
+        f"{required_disk_bytes / (1024**3):.2f} GiB",
+        f"{free_disk_bytes / (1024**3):.2f} GiB free",
+    )
+    table.add_row(
+        "Calibration Memory",
+        f"{hw_plan.loaded_bytes / (1024**3):.2f} GiB ({prec_tag})",
+        f"{mem_budget_bytes / (1024**3):.2f} GiB ({mem_label})",
+    )
+    table.add_row(
+        "Verdict",
+        export_mode.upper(),
+        "[bold green]READY[/bold green]" if compatible else "[bold red]BLOCKED[/bold red]",
+    )
+    console.print(table)
+
+    return {
+        "base_model": base_model,
+        "base_revision": resolved_rev,
+        "compatible": compatible,
+        "blockers": blockers,
+        "download_bytes": int(download_bytes),
+        "required_disk_bytes": int(required_disk_bytes),
+        "free_disk_bytes": int(free_disk_bytes),
+        "calibration_memory_bytes": int(hw_plan.loaded_bytes),
+        "available_memory_bytes": int(mem_budget_bytes),
+        "export_mode": export_mode,
+        "topology": {k: v for k, v in topology.items() if k != "key_to_shard"},
+        "hardware": hw_plan.to_dict(),
+    }
 
 
 def _release_vram() -> None:
@@ -358,9 +552,12 @@ def run_tenet_surgery(
     yes: bool = False,
     json_output: bool = False,
     report_html: str | Path | None = None,
+    revision: str | None = None,
+    dry_run: bool = False,
     tui_input_fn: Any = None,
 ) -> dict[str, Any]:
     """Run the full Tenet surgery pipeline and bundle launchable artifacts."""
+    t_run_start = time.monotonic()
     effective_interactive = (
         bool(interactive)
         if interactive is not None
@@ -452,11 +649,36 @@ def run_tenet_surgery(
     if not preset_cfg["anchor_texts"]:
         raise TenetConfigError("Prompt overrides resolved zero anchor texts")
 
+    if dry_run:
+        target_dest = (
+            Path(lora_dir).expanduser()
+            if (lora_dir and resolved_export_mode == "lora")
+            else (Path(output_dir).expanduser() if output_dir else Path.cwd())
+        )
+        preflight = _run_preflight_check(
+            model_id_or_path,
+            revision=revision,
+            export_mode=resolved_export_mode,
+            requested_4bit=load_in_4bit,
+            dest_dir=target_dest,
+            console=console,
+        )
+        if not preflight["compatible"]:
+            raise TenetConfigError(" ".join(preflight["blockers"]))
+        return {
+            "dry_run": True,
+            "compatible": True,
+            "export_mode": resolved_export_mode,
+            "preflight": preflight,
+        }
+
     console.print(
         "[bold cyan][1/4][/bold cyan] Resolving checkpoint "
         f"[bold]{escape_markup(str(model_id_or_path))}[/bold]..."
     )
-    src_dir, base_model = _resolve_source(model_id_or_path)
+    t_resolve_0 = time.monotonic()
+    src_dir, base_model, resolved_revision = _resolve_source(model_id_or_path, revision=revision)
+    resolve_sec = time.monotonic() - t_resolve_0
 
     base_stem = base_model.split("/")[-1]
     resolved_model_id = push_to_hub or f"{base_stem}-Tenet"
@@ -691,7 +913,7 @@ def run_tenet_surgery(
 
     probes_sha = recipe.probes_sha256
 
-    def _write_full_bundle(dest: Path) -> None:
+    def _write_full_bundle(dest: Path) -> dict[str, Any]:
         console.print(
             f"[bold cyan][4/4][/bold cyan] Streaming full checkpoint surgery -> "
             f"[bold]{escape_markup(str(dest))}[/bold]"
@@ -815,6 +1037,48 @@ def run_tenet_surgery(
             is_vlm=bool(topology["is_vlm"]),
         )
         (dest / "README.md").write_text(readme_text, encoding="utf-8")
+        return apply_result if isinstance(apply_result, dict) else {}
+
+    tok_sha = _tokenizer_sha256(src_dir)
+    calib_done_mono = time.monotonic()
+
+    def _write_json_report(
+        dest: Path,
+        variant_name: str,
+        exp_mode: str,
+        apply_metrics: dict[str, Any] | None,
+        export_sec: float,
+    ) -> Path:
+        report_payload = build_tenet_surgery_report(
+            base_id=base_model,
+            base_revision=resolved_revision,
+            variant_id=variant_name,
+            method_version=_SML_VERSION,
+            preset=str(preset_cfg.get("name") or "default"),
+            scale=effective_scale,
+            column_gating=effective_column_gating,
+            selected_layers=list(final_selected),
+            arch_kind=str(topology["arch_kind"]),
+            probes_sha256=probes_sha,
+            tokenizer_sha256=tok_sha,
+            export_mode=exp_mode,
+            lora_format=resolved_lora_format if exp_mode in ("lora", "both") else None,
+            hardware=hw_plan.to_dict(),
+            artifact_bytes=_bundle_bytes(dest),
+            stage_durations_sec={
+                "resolve": resolve_sec,
+                "calibrate": max(0.0, calib_done_mono - t_run_start - resolve_sec),
+                "export": export_sec,
+                "total": time.monotonic() - t_run_start,
+            },
+            pareto_trial=report_trial if isinstance(report_trial, dict) else None,
+            apply_metrics=apply_metrics,
+        )
+        rpath = dest / "tenet_report.json"
+        rpath.write_text(
+            json.dumps(report_payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+        return rpath
 
     def _resolve_report_path(dest: Path) -> Path:
         if report_html is None:
@@ -871,16 +1135,26 @@ def run_tenet_surgery(
         )
 
     if resolved_export_mode == "full":
-        _write_full_bundle(full_output_path)
+        t_exp0 = time.monotonic()
+        full_metrics = _write_full_bundle(full_output_path)
         _maybe_write_report(full_output_path)
+        report_json_path = _write_json_report(
+            full_output_path,
+            resolved_model_id,
+            "full",
+            full_metrics,
+            time.monotonic() - t_exp0,
+        )
         if push_to_hub:
             _upload_bundle(full_output_path, push_to_hub)
         return {
             "output_dir": str(full_output_path),
             "lora_output_dir": None,
+            "report_json_path": str(report_json_path),
             "export_mode": "full",
             "model_id": resolved_model_id,
             "base_model": base_model,
+            "base_revision": resolved_revision,
             "selected_layers": final_selected,
             "arch_kind": topology["arch_kind"],
             "is_moe": is_moe,
@@ -903,17 +1177,27 @@ def run_tenet_surgery(
             )
         )
         effective_lora_hub_id = lora_hub_id or push_to_hub
+        t_exp0 = time.monotonic()
         lora_res = _export_lora(lora_output_path, effective_lora_hub_id)
         _maybe_write_report(lora_output_path)
+        report_json_path = _write_json_report(
+            lora_output_path,
+            effective_lora_hub_id or resolved_model_id,
+            "lora",
+            lora_res,
+            time.monotonic() - t_exp0,
+        )
         if effective_lora_hub_id:
             _upload_bundle(lora_output_path, effective_lora_hub_id)
         return {
             "output_dir": str(lora_output_path),
             "lora_output_dir": str(lora_output_path),
             "gguf_lora_path": lora_res.get("gguf_lora_path"),
+            "report_json_path": str(report_json_path),
             "export_mode": "lora",
             "model_id": effective_lora_hub_id or resolved_model_id,
             "base_model": base_model,
+            "base_revision": resolved_revision,
             "selected_layers": final_selected,
             "arch_kind": topology["arch_kind"],
             "is_moe": is_moe,
@@ -937,11 +1221,23 @@ def run_tenet_surgery(
             "--push-to-hub and --lora-hub-id must differ when exporting both artifacts."
         )
 
-    _write_full_bundle(full_output_path)
+    t_exp0 = time.monotonic()
+    full_metrics = _write_full_bundle(full_output_path)
     lora_res = _export_lora(lora_output_path, effective_lora_hub_id)
+    exp_elapsed = time.monotonic() - t_exp0
     _maybe_write_report(full_output_path)
     if report_html is None:
         _maybe_write_report(lora_output_path)
+    report_json_path = _write_json_report(
+        full_output_path, resolved_model_id, "both", full_metrics, exp_elapsed
+    )
+    _write_json_report(
+        lora_output_path,
+        effective_lora_hub_id or lora_output_path.name,
+        "lora",
+        lora_res,
+        exp_elapsed,
+    )
     if push_to_hub:
         _upload_bundle(full_output_path, push_to_hub)
     if effective_lora_hub_id:
@@ -951,10 +1247,12 @@ def run_tenet_surgery(
         "output_dir": str(full_output_path),
         "lora_output_dir": str(lora_output_path),
         "gguf_lora_path": lora_res.get("gguf_lora_path"),
+        "report_json_path": str(report_json_path),
         "lora_model_id": effective_lora_hub_id or lora_output_path.name,
         "export_mode": "both",
         "model_id": resolved_model_id,
         "base_model": base_model,
+        "base_revision": resolved_revision,
         "selected_layers": final_selected,
         "arch_kind": topology["arch_kind"],
         "is_moe": is_moe,
