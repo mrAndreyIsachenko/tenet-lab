@@ -49,8 +49,12 @@ def get_transformer_layers(model: torch.nn.Module) -> torch.nn.ModuleList:
 _ROUTER_WEIGHT_KEY_RE = re.compile(
     r"\.(?:"
     r"(?:mlp\.|feed_forward\.)?(?:gate|router|routing_weights)(?:\.proj)?"
-    r"|block_sparse_moe\.gate"
-    r")\.(?:weight|bias|e_score_correction_bias)$"
+    r"\.(?:weight|bias|e_score_correction_bias)"
+    r"|block_sparse_moe\.gate\.(?:weight|weight_\d+|bias|e_score_correction_bias|routed_scaling_factor_param)"
+    r"|(?:mlp|feed_forward|block_sparse_moe)\.e_score_correction_bias"
+    r"|feed_forward\.(?:gate_kernel|router_bias)"
+    r"|mlp\.gate_weight"
+    r")$"
 )
 
 # Structural controller/memory tables that must be hard-frozen (exactly 0.0
@@ -209,6 +213,7 @@ def get_moe_layer_components(layer: torch.nn.Module) -> dict[str, Any]:
                 "index_pool.o_proj",
                 "swa.o_proj",
                 "attn.wo_ud",
+                "attention.wo",
             )
         )
         if module is not None
@@ -222,6 +227,7 @@ def get_moe_layer_components(layer: torch.nn.Module) -> dict[str, Any]:
         "mlp.router",
         "feed_forward.router",
         "feed_forward.gate",
+        "feed_forward.gate_kernel",
         "router",
         "block_sparse_moe.gate",
     ):
@@ -246,6 +252,10 @@ def get_moe_layer_components(layer: torch.nn.Module) -> dict[str, Any]:
             packed = getattr(experts_container, "w2_weight", None)
         if isinstance(packed, (torch.nn.Parameter, torch.Tensor)) and packed.ndim == 3:
             routed_experts_packed = packed
+    if routed_experts_packed is None:
+        ff_packed = _resolve_module_path(layer, "feed_forward.down_proj")
+        if isinstance(ff_packed, (torch.nn.Parameter, torch.Tensor)) and ff_packed.ndim == 3:
+            routed_experts_packed = ff_packed
 
     has_routed_experts = bool(routed_experts_unpacked) or routed_experts_packed is not None
 
@@ -255,6 +265,10 @@ def get_moe_layer_components(layer: torch.nn.Module) -> dict[str, Any]:
         "mlp.shared_experts.down_proj",
         "feed_forward.shared_expert.down_proj",
         "feed_forward.shared_experts.down_proj",
+        "feed_forward.shared_down_proj",
+        "block_sparse_moe.shared_expert.w2",
+        "block_sparse_moe.shared_experts.w2",
+        "block_sparse_moe.fc2_latent_proj",
     ):
         candidate = _resolve_module_path(layer, path)
         if candidate is not None:
@@ -264,7 +278,7 @@ def get_moe_layer_components(layer: torch.nn.Module) -> dict[str, Any]:
         mlp_down = _resolve_module_path(layer, "mlp.down_proj") or _resolve_module_path(
             layer, "feed_forward.down_proj"
         )
-        if mlp_down is not None:
+        if isinstance(mlp_down, torch.nn.Module):
             shared_down_proj = mlp_down
 
     # LatentMoE: dedicated latent expert pool with its own down/up projections.

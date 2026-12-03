@@ -3090,9 +3090,10 @@ def apply_lancet_recipe(
 _TARGET_WEIGHT_KEY_RE = re.compile(
     r"^(?:model\.language_model\.model\.|model\.language_model\.|language_model\.model\."
     r"|language_model\.|model\.llm\.|llm\.|model\.)?"
-    r"layers\.(\d+)\.(self_attn\.linear_attn\.out_proj|self_attn\.o_proj"
+    r"layers\.(\d+)\.(self_attn\.linear_attn\.out_proj|self_attn\.o_proj|attention\.wo"
     r"|linear_attn\.out_proj|gdn\.out_proj|deltanet\.o_proj|qsa\.o_proj"
-    r"|index_pool\.o_proj|swa\.o_proj|mlp\.down_proj|feed_forward\.down_proj)\.weight$"
+    r"|index_pool\.o_proj|swa\.o_proj|mlp\.down_proj|feed_forward\.down_proj"
+    r"|feed_forward\.down)\.weight$"
 )
 
 
@@ -3154,7 +3155,7 @@ def _copy_writable_file(src: Path, dst: Path) -> None:
 
 
 def _copy_aux_files(src_dir: Path, dst_dir: Path, *, copy_index: bool) -> None:
-    """Copy the safetensors index (optionally) and all non-shard files."""
+    """Copy the safetensors index (optionally), non-shard files, and aux subdirs."""
     if copy_index:
         index_src = src_dir / "model.safetensors.index.json"
         if index_src.is_file():
@@ -3162,6 +3163,18 @@ def _copy_aux_files(src_dir: Path, dst_dir: Path, *, copy_index: bool) -> None:
     for aux_path in sorted(src_dir.glob("*")):
         name = aux_path.name
         if name in NON_WEIGHT_SAFETENSORS:
+            continue
+        if aux_path.is_dir():
+            # Preserve auxiliary tokenizer/processor subdirectories such as
+            # Qwen 4's ``tokenizer-compat/`` (which holds ``tokenizer.json``
+            # when no root ``tokenizer.json`` is shipped).
+            if not name.startswith(".") and name != "__pycache__":
+                shutil.copytree(
+                    aux_path,
+                    dst_dir / name,
+                    dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns("*.safetensors", "__pycache__", ".*"),
+                )
             continue
         if not aux_path.is_file() or name.endswith(".safetensors"):
             # Embedded drafter/MTP weights must survive the streaming copy so
@@ -4349,7 +4362,8 @@ _MOE_ROUTED_EXPERT_KEY_RE = re.compile(
     r"\.(\d+)\.(?:down_proj|w2)\.weight"
 )
 _MOE_ROUTED_EXPERT_PACKED_KEY_RE = re.compile(
-    r"(?:mlp\.experts|feed_forward\.experts|experts)\.(?:down_proj(?:\.weight)?|w2_weight)"
+    r"(?:(?:mlp\.experts|feed_forward\.experts|experts)\.(?:down_proj(?:\.weight)?|w2_weight)"
+    r"|feed_forward\.down_proj)$"
 )
 _MOE_SHARED_DOWN_PROJ_SUFFIXES = frozenset(
     {
@@ -4357,12 +4371,18 @@ _MOE_SHARED_DOWN_PROJ_SUFFIXES = frozenset(
         "mlp.shared_experts.down_proj.weight",
         "feed_forward.shared_expert.down_proj.weight",
         "feed_forward.shared_experts.down_proj.weight",
-        # Dense layers (and Gemma4/Llama4-style shared MLPs) get the full scale.
+        "feed_forward.shared_down_proj",
+        "feed_forward.shared_down_proj.weight",
+        "block_sparse_moe.shared_expert.w2.weight",
+        "block_sparse_moe.shared_experts.w2.weight",
+        # Dense layers (and Gemma4/Llama4/Ergo-style shared MLPs) get the full scale.
         "mlp.down_proj.weight",
         "feed_forward.down_proj.weight",
+        "feed_forward.down.weight",
         # LatentMoE compressed routed-expert up projection (pullback target).
         "mlp.routed_expert_up_proj.weight",
         "feed_forward.routed_expert_up_proj.weight",
+        "block_sparse_moe.fc2_latent_proj.weight",
     }
 )
 
@@ -4397,6 +4417,7 @@ def _parse_moe_weight_key(key: str, tensor_ndim: int = 2) -> tuple[str, int, int
     if suffix in (
         "self_attn.o_proj.weight",
         "attn.wo_ud.weight",
+        "attention.wo.weight",
         "linear_attn.out_proj.weight",
         "self_attn.linear_attn.out_proj.weight",
         "gdn.out_proj.weight",
@@ -4446,8 +4467,13 @@ def _is_moe_layer_indicator_key(key: str) -> bool:
             "mlp.shared_experts.down_proj.weight",
             "feed_forward.shared_expert.down_proj.weight",
             "feed_forward.shared_experts.down_proj.weight",
+            "feed_forward.shared_down_proj",
+            "feed_forward.shared_down_proj.weight",
+            "block_sparse_moe.shared_expert.w2.weight",
+            "block_sparse_moe.shared_experts.w2.weight",
             "mlp.routed_expert_up_proj.weight",
             "feed_forward.routed_expert_up_proj.weight",
+            "block_sparse_moe.fc2_latent_proj.weight",
         )
     ):
         return not _is_frozen_structure_key(key)
@@ -4486,10 +4512,7 @@ def _edit_quantized_routed_expert_packed(
     missing, the layout is unrecognized, or anything goes wrong mid-way — the
     caller then leaves the quantized ``w2_weight`` untouched (safe skip).
     """
-    base = key[: -len("w2_weight")] if key.endswith("w2_weight") else None
-    if base is None:
-        return None
-    scale = shard_tensors.get(base + "w2_weight_scale")
+    scale = shard_tensors.get(key + "_scale")
     if scale is None:
         return None
     try:
@@ -4658,10 +4681,13 @@ def apply_moe_lancet_recipe_streaming(
     routed_up_key_by_layer: dict[int, tuple[str, str]] = {}
     routed_up_cache: dict[int, torch.Tensor] = {}
     weight_map = index_data.get("weight_map", {}) if isinstance(index_data, dict) else {}
+    _latent_up_suffixes = (
+        "mlp.routed_expert_up_proj.weight",
+        "feed_forward.routed_expert_up_proj.weight",
+        "block_sparse_moe.fc2_latent_proj.weight",
+    )
     for key, filename in weight_map.items():
-        if isinstance(key, str) and key.endswith(
-            ("mlp.routed_expert_up_proj.weight", "feed_forward.routed_expert_up_proj.weight")
-        ):
+        if isinstance(key, str) and key.endswith(_latent_up_suffixes):
             match = _MOE_WEIGHT_PREFIX_RE.match(key)
             if match is not None:
                 routed_up_key_by_layer[int(match.group(1))] = (str(filename), key)
@@ -4669,12 +4695,7 @@ def apply_moe_lancet_recipe_streaming(
         for shard_name in shards:
             with safe_open(str(src_dir / shard_name), framework="pt", device="cpu") as handle:
                 for k in list(handle.keys()):
-                    if k.endswith(
-                        (
-                            "mlp.routed_expert_up_proj.weight",
-                            "feed_forward.routed_expert_up_proj.weight",
-                        )
-                    ):
+                    if k.endswith(_latent_up_suffixes):
                         match = _MOE_WEIGHT_PREFIX_RE.match(k)
                         if match is not None:
                             routed_up_key_by_layer[int(match.group(1))] = (shard_name, k)
@@ -4761,12 +4782,7 @@ def apply_moe_lancet_recipe_streaming(
                     )
 
                 if kind in ("o_proj", "shared_down_proj"):
-                    if kind == "shared_down_proj" and key.endswith(
-                        (
-                            "mlp.routed_expert_up_proj.weight",
-                            "feed_forward.routed_expert_up_proj.weight",
-                        )
-                    ):
+                    if kind == "shared_down_proj" and key.endswith(_latent_up_suffixes):
                         # Snapshot the pre-surgery routed-expert up projection
                         # so the routed-expert pullback below always uses the
                         # ORIGINAL weights even when editing in place.
@@ -4792,12 +4808,7 @@ def apply_moe_lancet_recipe_streaming(
                             )
                         else:
                             is_moe_layer = layer_idx in moe_layer_indices
-                            if key.endswith(
-                                (
-                                    "mlp.routed_expert_up_proj.weight",
-                                    "feed_forward.routed_expert_up_proj.weight",
-                                )
-                            ):
+                            if key.endswith(_latent_up_suffixes):
                                 m_key = "routed_expert_up_proj"
                                 sf, sm, fb = 0.25, 0.95, scale * shared_expert_damping
                                 is_hot = True
