@@ -64,6 +64,12 @@ _ROUTER_WEIGHT_KEY_RE = re.compile(
 _FROZEN_STRUCTURE_TOKENS = (
     "engram",
     "ngram_table",
+    "ngram_embedding",
+    "ple_embedding",
+    "ple_conv1d",
+    "ple_norm",
+    "ple_key",
+    "ple_value",
     "memory_table",
     "gated_residual",
     "residual_gate",
@@ -85,9 +91,10 @@ _FROZEN_STRUCTURE_TOKENS = (
 
 def _is_frozen_structure_key(key: str) -> bool:
     """Return True when ``key`` names a frozen structural controller/memory table."""
-    return any(
-        token in segment for segment in key.lower().split(".") for token in _FROZEN_STRUCTURE_TOKENS
-    )
+    segments = key.lower().split(".")
+    if "ple" in segments:
+        return True
+    return any(token in segment for segment in segments for token in _FROZEN_STRUCTURE_TOKENS)
 
 
 def is_router_weight_key(key: str) -> bool:

@@ -441,7 +441,7 @@ def inspect_gguf_header(gguf_path: Path | str) -> dict[str, Any]:
         kv_ratio = len(non_zero) / len(kv_heads) if non_zero else 1.0
         kv_heads = max(non_zero) if non_zero else 8
     else:
-        kv_ratio = 0.25 if arch in ("qwen35", "qwen35moe", "qwen4exp") else 1.0
+        kv_ratio = 0.25 if arch in ("qwen35", "qwen35moe", "qwen4exp", "qwen4", "qwen4moe") else 1.0
 
     num_layers = (
         int(block_count)

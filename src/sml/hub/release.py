@@ -324,6 +324,7 @@ def build_cka_quant_recipe(
     *,
     is_moe: bool = False,
     has_linear_attn: bool = False,
+    has_ple: bool = False,
 ) -> dict[str, Any]:
     """Build a CKA-aware mixed-precision quant recipe for llama.cpp / MLX.
 
@@ -465,10 +466,16 @@ def build_cka_quant_recipe(
     # Single source of truth: the llama.cpp tensor-type flags and the average
     # bits-per-weight estimate come from sml.surgery.quantization instead of
     # being re-derived here.
+    if has_ple:
+        recipe["has_ple"] = True
     if is_moe:
         recipe["is_moe"] = True
         recipe["llama_cpp_tensor_type_args"] = list(
             build_tensor_type_args(recipe, str(recipe.get("default_quant", "Q4_K_M")), is_moe=True)
+        )
+    elif has_ple:
+        recipe["llama_cpp_tensor_type_args"] = list(
+            build_tensor_type_args(recipe, str(recipe.get("default_quant", "Q4_K_M")), is_moe=False)
         )
     else:
         recipe["llama_cpp_tensor_type_args"] = list(generate_llama_cpp_tensor_type_args(recipe))

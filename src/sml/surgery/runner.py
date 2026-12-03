@@ -233,6 +233,11 @@ def inspect_checkpoint_topology(model_dir: Path | str) -> dict[str, Any]:
         )
     )
 
+    has_ple = bool(
+        (text_cfg.get("ple_layer_ids") or ())
+        or any(".ple." in key.lower() or "ngram_embedding" in key.lower() for key in key_to_shard)
+    )
+
     return {
         "num_hidden_layers": num_hidden_layers,
         "hidden_size": hidden_size,
@@ -243,6 +248,7 @@ def inspect_checkpoint_topology(model_dir: Path | str) -> dict[str, Any]:
         "is_vlm": is_vlm,
         "has_mtp": has_mtp,
         "has_linear_attn": has_linear_attn,
+        "has_ple": has_ple,
         "key_to_shard": key_to_shard,
     }
 
@@ -764,6 +770,7 @@ def run_tenet_surgery(
             int(num_hidden_layers or 0),
             is_moe=is_moe,
             has_linear_attn=bool(topology.get("has_linear_attn", False)),
+            has_ple=bool(topology.get("has_ple", False)),
         )
         quant_recipe_path = dest / "cka_quant_recipe.json"
         quant_recipe_path.write_text(

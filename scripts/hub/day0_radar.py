@@ -77,8 +77,16 @@ def _launch_commands(spec: dict[str, Any]) -> str:
         f"llama.cpp: python convert_hf_to_gguf.py -> {spec['gguf_repo_name']}",
         f"MLX: python -m mlx_lm convert -> {spec['mlx_repo_name']}",
     ]
+    stack = ["H21"]
     if spec.get("looped") or spec.get("has_drafter"):
-        lines.append("foundry: python scripts/run_tenet_v3_foundry.py (H21+H22 stack)")
+        stack.append("H22")
+    if spec.get("column_gating") or spec.get("has_linear_attn") or spec.get("is_moe"):
+        stack.append("H23")
+    if len(stack) > 1 or spec.get("column_gating"):
+        col_flag = " --column-gating" if "H23" in stack else ""
+        lines.append(
+            f"foundry: python scripts/run_tenet_v3_foundry.py{col_flag} ({'+'.join(stack)} stack)"
+        )
     return "\n".join(lines)
 
 

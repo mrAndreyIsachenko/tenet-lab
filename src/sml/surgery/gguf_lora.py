@@ -41,7 +41,7 @@ __all__ = [
 
 # Arch strings that use grouped GDN layouts in llama.cpp. Explicitly
 # excludes 'qwen3next', which keeps the unpacked layout.
-_GDN_PERMUTE_ARCHES = frozenset({"qwen35", "qwen35moe", "qwen4exp"})
+_GDN_PERMUTE_ARCHES = frozenset({"qwen35", "qwen35moe", "qwen4exp", "qwen4", "qwen4moe"})
 
 # model_type / architectures -> (arch_str, gguf MODEL_ARCH enum name)
 _ARCH_MAP: dict[str, tuple[str, str]] = {
@@ -51,8 +51,18 @@ _ARCH_MAP: dict[str, tuple[str, str]] = {
     "qwen3_5_moe_text": ("qwen35moe", "QWEN35MOE"),
     "qwen3_6_moe": ("qwen35moe", "QWEN35MOE"),
     "qwen3_6_moe_text": ("qwen35moe", "QWEN35MOE"),
+    "qwen4": ("qwen4exp", "QWEN4EXP"),
+    "qwen4_text": ("qwen4exp", "QWEN4EXP"),
+    "qwen4_moe": ("qwen4exp", "QWEN4EXP"),
+    "qwen4_moe_text": ("qwen4exp", "QWEN4EXP"),
     "qwen4_exp": ("qwen4exp", "QWEN4EXP"),
     "qwen4_exp_text": ("qwen4exp", "QWEN4EXP"),
+    "Qwen4ForCausalLM": ("qwen4exp", "QWEN4EXP"),
+    "Qwen4ForConditionalGeneration": ("qwen4exp", "QWEN4EXP"),
+    "Qwen4MoeForCausalLM": ("qwen4exp", "QWEN4EXP"),
+    "Qwen4MoeForConditionalGeneration": ("qwen4exp", "QWEN4EXP"),
+    "Qwen4ExpForCausalLM": ("qwen4exp", "QWEN4EXP"),
+    "Qwen4ExpForConditionalGeneration": ("qwen4exp", "QWEN4EXP"),
     "qwen3": ("qwen3", "QWEN3"),
     "qwen3_moe": ("qwen3moe", "QWEN3MOE"),
     "qwen3_next": ("qwen3next", "QWEN3NEXT"),

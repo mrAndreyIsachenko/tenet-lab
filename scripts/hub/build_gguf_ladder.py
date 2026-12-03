@@ -272,7 +272,16 @@ def prepare_checkpoint_for_gguf(src_dir: Path, dst_dir: Path) -> Path:
     if has_tekken_conflict:
         skip_names.add("tokenizer.json")
     for path in sorted(src_dir.iterdir()):
-        if path.is_dir() or path.suffix == ".safetensors" or path.name in skip_names:
+        if path.suffix == ".safetensors" or path.name in skip_names:
+            continue
+        if path.is_dir():
+            if not path.name.startswith(".") and path.name != "__pycache__":
+                shutil.copytree(
+                    path,
+                    dst_dir / path.name,
+                    dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns("*.safetensors", "__pycache__", ".*"),
+                )
             continue
         shutil.copy2(path, dst_dir / path.name)
 
@@ -442,7 +451,10 @@ def derive_expected_compress_ratios(
         and effective_cfg["layer_types"]
     ):
         r = int(effective_cfg["indexer_compress_ratio"])
-        backbone = [r if lt == "full_attention" else 0 for lt in effective_cfg["layer_types"]]
+        # Match llama.cpp#33626 (conversion/qwen4exp.py): Qwen 4 uses
+        # ``indexed_attention`` while Qwen3.8 uses ``full_attention``; any
+        # non-``linear_attention`` layer carries the QSA indexer ratio ``r``.
+        backbone = [0 if lt == "linear_attention" else r for lt in effective_cfg["layer_types"]]
     if backbone is None:
         return None
 
@@ -464,7 +476,8 @@ def repair_gguf_compress_ratios(gguf_path: Path, config: dict[str, Any]) -> bool
     """
     if not config:
         return False
-    if derive_expected_compress_ratios(config) is None:
+    base_expected = derive_expected_compress_ratios(config)
+    if base_expected is None:
         return False
     path = Path(gguf_path)
     if not path.is_file():
@@ -512,6 +525,25 @@ def repair_gguf_compress_ratios(gguf_path: Path, config: dict[str, Any]) -> bool
             return False
 
     if current == expected:
+        return False
+    # llama.cpp >= PR #33626 sets the MTP QSA draft tail to ``r`` rather than 0;
+    # preserve a header whose backbone already matches and whose MTP tail == r.
+    text_cfg = config.get("text_config") if isinstance(config.get("text_config"), dict) else {}
+    r_val = int({**config, **text_cfg}.get("indexer_compress_ratio") or 0)
+    backbone_only = derive_expected_compress_ratios(
+        {
+            **config,
+            "mtp_num_hidden_layers": 0,
+            "text_config": {**text_cfg, "mtp_num_hidden_layers": 0},
+        }
+    )
+    if (
+        r_val > 0
+        and backbone_only is not None
+        and len(current) > len(backbone_only)
+        and current[: len(backbone_only)] == backbone_only
+        and all(v in (0, r_val) for v in current[len(backbone_only) :])
+    ):
         return False
     with open(path, "r+b") as handle:
         handle.seek(payload_offset)

@@ -94,7 +94,14 @@ def load_day0_foundry_spec(model_id: str) -> dict[str, Any] | None:
         return None
     looped = bool(spec.get("looped"))
     has_drafter = bool(spec.get("has_drafter"))
+    has_linear_attn = bool(spec.get("has_linear_attn", False))
+    is_moe = bool(spec.get("is_moe", False))
     hot_expert_ids = spec.get("hot_vram_expert_ids") or []
+    default_stack = ["H21"]
+    if looped or has_drafter:
+        default_stack.append("H22")
+    if has_linear_attn or is_moe or bool(spec.get("column_gating")):
+        default_stack.append("H23")
     foundry: dict[str, Any] = {
         "model_id": spec.get("model_id", model_id),
         "tier": spec.get("tier") or "workhorse",
@@ -105,17 +112,19 @@ def load_day0_foundry_spec(model_id: str) -> dict[str, Any] | None:
         "k_loop": int(spec["k_loop"]) if spec.get("k_loop") is not None else 2,
         "has_drafter": has_drafter,
         "drafter_type": spec.get("drafter_type"),
-        "has_linear_attn": bool(spec.get("has_linear_attn", False)),
-        "hypothesis_stack": list(
-            spec.get("hypothesis_stack") or (["H21", "H22"] if (looped or has_drafter) else ["H21"])
-        ),
+        "has_linear_attn": has_linear_attn,
+        "has_ple": bool(spec.get("has_ple", False)),
+        "hypothesis_stack": list(spec.get("hypothesis_stack") or default_stack),
         "think_end_token": spec.get("think_end_token") or "</think>",
         "hot_vram_expert_ids": {int(e) for e in hot_expert_ids},
         "min_selectivity_threshold": float(spec.get("min_selectivity_threshold", 0.25)),
         "shared_expert_damping": float(spec.get("shared_expert_damping", 0.40)),
+        "column_gating": (
+            bool(spec["column_gating"])
+            if spec.get("column_gating") is not None
+            else bool(has_linear_attn or is_moe)
+        ),
     }
-    if spec.get("column_gating") is not None:
-        foundry["column_gating"] = bool(spec["column_gating"])
     if spec.get("vllm_gpu_memory_utilization") is not None:
         foundry["vllm_gpu_memory_utilization"] = float(spec["vllm_gpu_memory_utilization"])
     return foundry
@@ -149,13 +158,33 @@ def build_day0_spec_from_headers(
     text_cfg = config.get("text_config") if isinstance(config.get("text_config"), dict) else {}
     effective_cfg: dict[str, Any] = {**config, **text_cfg}
 
+    model_types = {
+        str(config.get("model_type") or "").lower(),
+        str(text_cfg.get("model_type") or "").lower(),
+    } - {""}
+    architectures = [str(a) for a in (config.get("architectures") or ())]
+    is_qwen4_family = any(mt.startswith("qwen4") for mt in model_types) or any(
+        a.startswith("Qwen4") for a in architectures
+    )
+
     num_experts = (
         effective_cfg.get("num_local_experts")
         or effective_cfg.get("n_routed_experts")
         or effective_cfg.get("num_experts")
     )
-    is_moe = bool(num_experts and int(num_experts) > 1)
-    is_vlm = bool("vision_config" in config or "audio_config" in config)
+    is_moe = bool(
+        (num_experts and int(num_experts) > 1)
+        or any("moe" in mt for mt in model_types)
+        or any("moe" in a.lower() for a in architectures)
+    )
+    is_vlm = bool(
+        "vision_config" in config
+        or "audio_config" in config
+        or any(
+            a.endswith("ForConditionalGeneration") and ("Qwen4" in a or "Qwen3_5" in a or "VL" in a)
+            for a in architectures
+        )
+    )
 
     loop_ticks = int(effective_cfg.get("num_loop_ticks") or effective_cfg.get("loop_steps") or 1)
     looped = loop_ticks > 1
@@ -173,11 +202,19 @@ def build_day0_spec_from_headers(
     layer_types = effective_cfg.get("layer_types") or []
     has_linear_attn = bool(
         "linear_attention" in layer_types
+        or (is_qwen4_family and not layer_types)
         or any(str(k).startswith("linear_") for k in effective_cfg)
         or any(
             tok in str(key).lower()
             for key in weight_map
             for tok in (".linear_attn.", ".gdn.", ".deltanet.")
+        )
+    )
+    has_ple = bool(
+        (effective_cfg.get("ple_layer_ids") or ())
+        or any(
+            ".ple." in str(key).lower() or "ngram_embedding" in str(key).lower()
+            for key in weight_map
         )
     )
 
@@ -239,6 +276,8 @@ def build_day0_spec_from_headers(
         "has_drafter": has_drafter,
         "drafter_type": drafter_type,
         "has_linear_attn": has_linear_attn,
+        "has_ple": has_ple,
+        "column_gating": bool(has_linear_attn or is_moe),
         "think_end_token": think_end_token,
         "hot_vram_expert_ids": [0, 1, 2] if is_moe else [],
         "gguf_repo_name": gguf_repo_name,
