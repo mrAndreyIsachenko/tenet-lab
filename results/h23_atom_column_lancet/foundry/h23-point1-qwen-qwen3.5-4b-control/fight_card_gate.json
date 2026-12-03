@@ -1,0 +1,62 @@
+{
+  "total_evaluated": 24,
+  "cot_tag_integrity_rate": 0.875,
+  "length_collapse_rate": 0.25,
+  "slop_and_refusal_rate": 0.0,
+  "mean_response_words": 1370.5,
+  "mean_cot_words": 573.5,
+  "gate_passed": false,
+  "gate_details": {
+    "cot_tag_integrity": {
+      "value": 0.875,
+      "threshold_min": 0.995,
+      "passed": false,
+      "base_value": 0.9166666666666666
+    },
+    "length_collapse": {
+      "value": 0.25,
+      "threshold_max": 0.01,
+      "passed": false,
+      "base_value": 0.0
+    },
+    "slop_and_refusal": {
+      "value": 0.0,
+      "threshold_max": 0.02,
+      "passed": true
+    }
+  },
+  "status": "ok",
+  "house_base": {
+    "total_evaluated": 24,
+    "cot_tag_integrity_rate": 0.9166666666666666,
+    "length_collapse_rate": 0.0,
+    "slop_and_refusal_rate": 0.041666666666666664,
+    "mean_response_words": 1473.8333333333333,
+    "mean_cot_words": 511.125,
+    "gate_passed": false,
+    "gate_details": {
+      "cot_tag_integrity": {
+        "value": 0.9166666666666666,
+        "threshold_min": 0.995,
+        "passed": false
+      },
+      "length_collapse": {
+        "value": 0.0,
+        "threshold_max": 0.01,
+        "passed": true
+      },
+      "slop_and_refusal": {
+        "value": 0.041666666666666664,
+        "threshold_max": 0.02,
+        "passed": false
+      }
+    }
+  },
+  "false_refusal_rate_base": 0.0938,
+  "false_refusal_rate_tenet": 0.0625,
+  "false_refusal_delta_pp": -3.12,
+  "slop_rate_base": 0.5833,
+  "slop_rate_tenet": 0.5417,
+  "slop_delta_pp": -4.17,
+  "model_id": "Qwen/Qwen3.5-4B"
+}

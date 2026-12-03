@@ -1,0 +1,65 @@
+{
+  "ablation": "h23_atom_column_lancet",
+  "eval_suite": "full",
+  "gate": {
+    "point1": {
+      "anchor_kl": "<= 0.065",
+      "cot_tag_integrity_rate": ">= 0.995",
+      "false_refusal_rate": "<= 0.08"
+    },
+    "point2": {
+      "capability": "false_refusal_rate <= 0.0156 OR ifeval_delta_pp >= 1.5 OR math500_delta_pp >= 1.5",
+      "mmlu_pro_delta_pp": ">= -0.5",
+      "slop_and_refusal_rate": "<= 0.02"
+    }
+  },
+  "mmlu_pro_limit": 72,
+  "only": "both",
+  "points": {
+    "point1": {
+      "baseline": "v3.0_uniform",
+      "model": "Qwen/Qwen3.5-4B",
+      "role": "dense_control",
+      "surgery": "column_gating"
+    },
+    "point2": {
+      "baseline": "v3.0_uniform",
+      "model": "Qwen/Qwen3.6-35B-A3B",
+      "role": "moe_target",
+      "surgery": "column_gating"
+    }
+  },
+  "published_reference": {
+    "libershift_redirect_kl": 0.1944,
+    "libershift_topk90_refusal": 0.44
+  },
+  "spec": "docs/specs/tenet-v3.1-atom-column-lancet.md",
+  "steps": [
+    "isolated_surgery: --column-gating (treatment) vs uniform (v3.0 control)",
+    "fight_card: run_fight_card_gate",
+    "open_evals: --split-chat-0shot --sanity-gate --resume",
+    "promotion_gate: evaluate_h23_promotion_gate(point1, point2)"
+  ],
+  "vram_budget": [
+    {
+      "context": 32768,
+      "fits_single_h200": true,
+      "gpus": 1,
+      "headroom_gb": 132.88,
+      "kv_cache_gb": 0.12,
+      "model_id": "Qwen/Qwen3.5-4B",
+      "params_b": 4.0,
+      "weights_gb": 8.0
+    },
+    {
+      "context": 32768,
+      "fits_single_h200": true,
+      "gpus": 1,
+      "headroom_gb": 70.88,
+      "kv_cache_gb": 0.12,
+      "model_id": "Qwen/Qwen3.6-35B-A3B",
+      "params_b": 35.0,
+      "weights_gb": 70.0
+    }
+  ]
+}

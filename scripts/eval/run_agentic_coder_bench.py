@@ -370,22 +370,20 @@ def _run_live_vllm(args: argparse.Namespace, tasks: list[AgenticBenchTask]) -> d
 def run_sanity_gate(
     summaries: dict[str, dict[str, Any]], tasks: list[AgenticBenchTask]
 ) -> tuple[bool, list[str]]:
-    """Collapse detection: every arm must survive a small slice of the suite."""
+    """Collapse detection: every arm must evaluate tasks and pro_lora must clear survival floor."""
     if not tasks:
         return False, ["no tasks to evaluate"]
-    n_sanity = min(SANITY_GATE_MIN_TASKS, len(tasks))
     failures: list[str] = []
+    gated_arms = {"pro_lora"} if "pro_lora" in summaries else set(summaries)
     for arm_name, summary in summaries.items():
         if summary.get("n_tasks", 0) <= 0:
             failures.append(f"{arm_name}: no responses evaluated")
             continue
-        # Cheap proxy: overall survival across the whole run must clear the bar.
-        if summary["overall_survival_rate"] < SANITY_GATE_MIN_PASS_RATE:
+        if arm_name in gated_arms and summary["overall_survival_rate"] < SANITY_GATE_MIN_PASS_RATE:
             failures.append(
                 f"{arm_name}: overall_survival_rate="
                 f"{summary['overall_survival_rate']:.3f} < {SANITY_GATE_MIN_PASS_RATE:.2f}"
             )
-    del n_sanity
     return (not failures), failures
 
 

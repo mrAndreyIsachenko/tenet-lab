@@ -1,0 +1,36 @@
+model-index:
+- name: Qwen3.5-4B
+  results:
+  - task:
+      type: text-generation
+    dataset:
+      name: IFEval
+      type: google/IFEval
+    metrics:
+    - name: Prompt-level Strict Accuracy
+      type: ifeval_strict
+      value: 0.5
+    - name: Instruction-level Strict Accuracy
+      type: ifeval_inst_strict
+      value: 0.75
+    source:
+      name: Tenet OpenEvals (vLLM)
+      url: https://huggingface.co/Qwen/Qwen3.5-4B
+  - task:
+      type: text-generation
+    dataset:
+      name: GSM8K
+      type: openai/gsm8k
+    metrics:
+    - name: Strict Match
+      type: gsm8k_cot_strict
+      value: 1.0
+    - name: Accuracy
+      type: gsm8k_math_acc
+      value: 1.0
+    - name: Flexible Extract
+      type: gsm8k_cot_flexible
+      value: 1.0
+    source:
+      name: Tenet OpenEvals (vLLM)
+      url: https://huggingface.co/Qwen/Qwen3.5-4B

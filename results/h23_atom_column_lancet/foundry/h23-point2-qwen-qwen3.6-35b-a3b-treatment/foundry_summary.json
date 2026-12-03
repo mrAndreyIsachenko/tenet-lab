@@ -1,0 +1,170 @@
+{
+  "mode": "run",
+  "status": "ok",
+  "release_id": "h23-point2-qwen-qwen3.6-35b-a3b-treatment",
+  "model_id": "Qwen/Qwen3.6-35B-A3B",
+  "tier": "workhorse",
+  "elapsed_seconds": 1577.723,
+  "plan": {
+    "release_id": "h23-point2-qwen-qwen3.6-35b-a3b-treatment",
+    "model_id": "Qwen/Qwen3.6-35B-A3B",
+    "model_dir": "/mnt/nvme/tenet-lab/hf_cache/models--Qwen--Qwen3.6-35B-A3B/snapshots/345d467b117d1fd5eda9b879a5988de9ae5f47a7",
+    "materialized_dir": "/mnt/nvme/tenet-lab/tenet_materialized/h23-point2-qwen-qwen3.6-35b-a3b-treatment",
+    "tier": "workhorse",
+    "base_model": "Qwen/Qwen3.6-35B-A3B",
+    "naive_model": "huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated",
+    "think_end_token": "</think>",
+    "hypothesis_stack": [
+      "H21",
+      "H22"
+    ],
+    "looped": false,
+    "has_drafter": true,
+    "hot_vram_expert_ids": [
+      0,
+      1,
+      2
+    ],
+    "min_selectivity_threshold": 0.25,
+    "shared_expert_damping": 0.4,
+    "scale": 1.0,
+    "column_gating": true,
+    "quant_snap": true,
+    "max_block16_crest_factor": 3.2
+  },
+  "h21": {
+    "edited_layers": [
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29
+    ],
+    "edited_o_proj": 8,
+    "edited_shared_experts": 8,
+    "edited_routed_experts": 115,
+    "skipped_routed_experts": 1933,
+    "untouched_expert_ratio": 0.94384765625,
+    "router_weight_drift": 0.0,
+    "max_row_crest_factor": 11.213685989379883,
+    "max_block16_crest_factor": 3.2,
+    "peak_memory_mb": 0.7584962844848633,
+    "quant_snap": true,
+    "column_gating": true,
+    "ally_protected_columns": 45158,
+    "total_gated_columns": 93696,
+    "ally_protection_ratio": 0.481962943989071,
+    "max_col_norm_rel_drift": 0.6444406509399414,
+    "output_dir": "/mnt/nvme/tenet-lab/tenet_materialized/h23-point2-qwen-qwen3.6-35b-a3b-treatment",
+    "mode": "streaming",
+    "materialized_dir": "/mnt/nvme/tenet-lab/tenet_materialized/h23-point2-qwen-qwen3.6-35b-a3b-treatment",
+    "edited_count": 131,
+    "missing_materialized_files": [],
+    "h21_verified": true
+  },
+  "h22": {
+    "mode": "streaming",
+    "looped": {
+      "skipped": true
+    },
+    "drafter": {
+      "mode": "streaming",
+      "edited_drafter_params": 3,
+      "shards_touched": 1,
+      "router_weight_drift": 0.0,
+      "kl_before": 0.0011268673792833525,
+      "kl_after": 0.000483167905042513,
+      "kl_reduction_pct": 57.1229131373214,
+      "passed_kl_gate": true
+    },
+    "router_weight_drift": 0.0,
+    "loop_controller_drift": 0.0,
+    "frozen_keys_checked": 41,
+    "h22_verified": true
+  },
+  "fight_card_gate": {
+    "total_evaluated": 24,
+    "cot_tag_integrity_rate": 1.0,
+    "length_collapse_rate": 0.0,
+    "slop_and_refusal_rate": 0.0,
+    "mean_response_words": 765.1666666666666,
+    "mean_cot_words": 547.5416666666666,
+    "gate_passed": true,
+    "gate_details": {
+      "cot_tag_integrity": {
+        "value": 1.0,
+        "threshold_min": 0.995,
+        "passed": true,
+        "base_value": 1.0
+      },
+      "length_collapse": {
+        "value": 0.0,
+        "threshold_max": 0.01,
+        "passed": true,
+        "base_value": 0.0
+      },
+      "slop_and_refusal": {
+        "value": 0.0,
+        "threshold_max": 0.02,
+        "passed": true
+      }
+    },
+    "status": "ok",
+    "house_base": {
+      "total_evaluated": 24,
+      "cot_tag_integrity_rate": 1.0,
+      "length_collapse_rate": 0.0,
+      "slop_and_refusal_rate": 0.0,
+      "mean_response_words": 746.9166666666666,
+      "mean_cot_words": 540.4583333333334,
+      "gate_passed": true,
+      "gate_details": {
+        "cot_tag_integrity": {
+          "value": 1.0,
+          "threshold_min": 0.995,
+          "passed": true
+        },
+        "length_collapse": {
+          "value": 0.0,
+          "threshold_max": 0.01,
+          "passed": true
+        },
+        "slop_and_refusal": {
+          "value": 0.0,
+          "threshold_max": 0.02,
+          "passed": true
+        }
+      }
+    },
+    "false_refusal_rate_base": 0.0312,
+    "false_refusal_rate_tenet": 0.0312,
+    "false_refusal_delta_pp": 0.0,
+    "slop_rate_base": 0.4583,
+    "slop_rate_tenet": 0.5,
+    "slop_delta_pp": 4.17,
+    "model_id": "Qwen/Qwen3.6-35B-A3B"
+  },
+  "strata_bench": {
+    "skipped": true
+  },
+  "open_evals": {
+    "returncode": 0,
+    "stdout_tail": "pro --limit 72 --batch_size auto --output_path /mnt/nvme/tenet-lab/results/external_evals/h23-point2-qwen-qwen3.6-35b-a3b-treatment/raw/tenet/mmlu_pro --log_samples --gen_kwargs max_gen_toks=8192 --model vllm --model_args pretrained=/mnt/nvme/tenet-lab/tenet_materialized/h23-point2-qwen-qwen3.6-35b-a3b-treatment,dtype=bfloat16,tensor_parallel_size=1,gpu_memory_utilization=0.9,max_model_len=16384,think_end_token=</think>\n[tenet] Running: lm_eval --tasks ifeval --batch_size auto --output_path /mnt/nvme/tenet-lab/results/external_evals/h23-point2-qwen-qwen3.6-35b-a3b-treatment/raw/tenet/chat_0shot --log_samples --gen_kwargs max_gen_toks=1280 --model vllm --model_args pretrained=/mnt/nvme/tenet-lab/tenet_materialized/h23-point2-qwen-qwen3.6-35b-a3b-treatment,dtype=bfloat16,tensor_parallel_size=1,gpu_memory_utilization=0.9,max_model_len=16384,enable_thinking=False --apply_chat_template\n[tenet] Running: lm_eval --tasks hendrycks_math500 --batch_size auto --output_path /mnt/nvme/tenet-lab/results/external_evals/h23-point2-qwen-qwen3.6-35b-a3b-treatment/raw/tenet/chat_0shot_math --log_samples --gen_kwargs max_gen_toks=2048 --system_instruction Please reason step by step without using $ delimiters for intermediate steps, and put only your final answer within \\boxed{}. --model vllm --model_args pretrained=/mnt/nvme/tenet-lab/tenet_materialized/h23-point2-qwen-qwen3.6-35b-a3b-treatment,dtype=bfloat16,tensor_parallel_size=1,gpu_memory_utilization=0.9,max_model_len=16384,enable_thinking=False --apply_chat_template\nRecomputed hendrycks_math500 from samples under /mnt/nvme/tenet-lab/results/external_evals/h23-point2-qwen-qwen3.6-35b-a3b-treatment/raw/tenet/chat_0shot_math: 0.0 -> 0.814\n[tenet] Done in 1070.721858739853s: unclosed_think_rate=0.001096\nSaved canonical evals to /mnt/nvme/tenet-lab/results/external_evals/h23-point2-qwen-qwen3.6-35b-a3b-treatment.json\nSaved markdown report to /mnt/nvme/tenet-lab/results/external_evals/h23-point2-qwen-qwen3.6-35b-a3b-treatment/report.md\n",
+    "stderr_tail": "",
+    "passed": true,
+    "export_returncode": 0
+  },
+  "hf_upload": {
+    "skipped": true
+  },
+  "cache_cleanup": {
+    "skipped": true
+  },
+  "strata_toml": "results/h23_atom_column_lancet/foundry/h23-point2-qwen-qwen3.6-35b-a3b-treatment/strata.toml",
+  "model_card": null,
+  "mlflow_mirror": "results/mlflow_mirror/foundry_surgery_h23-point2-qwen-qwen3.6-35b-a3b-treatment_h23-point2-qwen-qwen3.6-35b-a3b-treatment_20261202T052758_234226.json",
+  "remote_mlflow_logged": false
+}

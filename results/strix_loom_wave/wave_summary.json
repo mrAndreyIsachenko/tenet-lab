@@ -1,0 +1,49 @@
+{
+  "Tenet-35B-A3B-Qwen3.6-Unslop-v3": {
+    "status": "ok",
+    "model_id": "Tenet-35B-A3B-Qwen3.6-Unslop-v3",
+    "gguf_repo_id": "mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-GGUF",
+    "gguf_revision": "fea2048c38233de2861f15f76142191ec7dc1f51",
+    "loom_repo_id": "mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Unslop-v3-loom",
+    "parity": {
+      "ok": true,
+      "tensor_count": 733
+    }
+  },
+  "Tenet-26B-A3B-Inkling2-Unslop-v3": {
+    "status": "ok",
+    "model_id": "Tenet-26B-A3B-Inkling2-Unslop-v3",
+    "gguf_repo_id": "mr-andrey-isachenko/Tenet-Inkling-2-Mini-26B-A3B-Abliterated-Unslop-v3-GGUF",
+    "gguf_revision": "1a49400bbd605ce02d56cba171058272e7ebaf5b",
+    "loom_repo_id": "mr-andrey-isachenko/Tenet-Inkling-2-Mini-26B-A3B-Unslop-v3-loom",
+    "parity": {
+      "ok": true,
+      "tensor_count": 744
+    }
+  },
+  "Tenet-125B-A6B-Qwen3.8-Unslop-v3": {
+    "status": "ok",
+    "model_id": "Tenet-125B-A6B-Qwen3.8-Unslop-v3",
+    "gguf_repo_id": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Abliterated-Unslop-v3-GGUF",
+    "gguf_revision": "5d1221ef64e3351580df5dc297ea25d3a89b399c",
+    "loom_repo_id": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
+    "parity": {
+      "ok": true,
+      "tensor_count": 1224
+    }
+  },
+  "Tenet-106B-A12B-GLM4.5-Unslop-v3": {
+    "status": "ok",
+    "model_id": "Tenet-106B-A12B-GLM4.5-Unslop-v3",
+    "gguf_repo_id": "mr-andrey-isachenko/Tenet-GLM-4.5-Air-106B-A12B-Abliterated-Unslop-v3-GGUF",
+    "gguf_revision": "6dfa30bb6c39f023af5af418b456b3dc7239e5fb",
+    "already_published_quants": [
+      "IQ2_XS",
+      "IQ3_M",
+      "IQ4_XS",
+      "Q4_K_M",
+      "Q5_K_M",
+      "Q6_K"
+    ]
+  }
+}

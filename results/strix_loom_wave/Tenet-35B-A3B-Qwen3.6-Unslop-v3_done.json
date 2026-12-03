@@ -1,0 +1,11 @@
+{
+  "status": "ok",
+  "model_id": "Tenet-35B-A3B-Qwen3.6-Unslop-v3",
+  "gguf_repo_id": "mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-GGUF",
+  "gguf_revision": "fea2048c38233de2861f15f76142191ec7dc1f51",
+  "loom_repo_id": "mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Unslop-v3-loom",
+  "parity": {
+    "ok": true,
+    "tensor_count": 733
+  }
+}

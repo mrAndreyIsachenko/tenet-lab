@@ -1,0 +1,8 @@
+{
+  "anchor_kl": 0.015245918765010344,
+  "control_anchor_kl": 0.017566036912027898,
+  "control_cot_tag_integrity_rate": 0.875,
+  "control_false_refusal_rate": 0.0625,
+  "cot_tag_integrity_rate": 0.9583333333333334,
+  "false_refusal_rate": 0.0
+}

@@ -610,23 +610,60 @@ def train_subspace_safe_dpo_lora(
             m.scaling = s
         saved_scales.clear()
 
-    ref_logprobs: list[tuple[float, float]] = []
-    eval_ref: list[tuple[float, float]] = []
+    ref_logprobs: list[tuple[float, float]] = [(0.0, 0.0)] * len(train_items)
+    eval_ref: list[tuple[float, float]] = [(0.0, 0.0)] * len(eval_items)
+    ref_batch_size = max(1, cfg.batch_size * 4)
+    print(
+        f"[dpo] Pass 1 reference prepass: {len(train_items)} train + {len(eval_items)} eval "
+        f"(ref_batch={ref_batch_size})",
+        flush=True,
+    )
     try:
         _zero_scaling()
+        model.eval()
         with torch.inference_mode():
-            for item in train_items:
-                cw, cl, _ = _batch_pair_logprobs([item])
-                ref_logprobs.append((float(cw[0].item()), float(cl[0].item())))
-            for item in eval_items:
-                cw, cl, _ = _batch_pair_logprobs([item])
-                eval_ref.append((float(cw[0].item()), float(cl[0].item())))
+            sorted_train = sorted(
+                range(len(train_items)),
+                key=lambda i: max(
+                    len(train_items[i]["chosen_input_ids"]),
+                    len(train_items[i]["rejected_input_ids"]),
+                ),
+                reverse=True,
+            )
+            for b_idx, start in enumerate(range(0, len(sorted_train), ref_batch_size)):
+                idxs = sorted_train[start : start + ref_batch_size]
+                cw, cl, _ = _batch_pair_logprobs([train_items[i] for i in idxs])
+                for pos, orig_idx in enumerate(idxs):
+                    ref_logprobs[orig_idx] = (float(cw[pos].item()), float(cl[pos].item()))
+                if (b_idx + 1) % 32 == 0 or start + ref_batch_size >= len(sorted_train):
+                    done_n = min(start + ref_batch_size, len(sorted_train))
+                    print(f"[dpo] Pass 1 train {done_n}/{len(sorted_train)}", flush=True)
+
+            sorted_eval = sorted(
+                range(len(eval_items)),
+                key=lambda i: max(
+                    len(eval_items[i]["chosen_input_ids"]),
+                    len(eval_items[i]["rejected_input_ids"]),
+                ),
+                reverse=True,
+            )
+            for start in range(0, len(sorted_eval), ref_batch_size):
+                idxs = sorted_eval[start : start + ref_batch_size]
+                cw, cl, _ = _batch_pair_logprobs([eval_items[i] for i in idxs])
+                for pos, orig_idx in enumerate(idxs):
+                    eval_ref[orig_idx] = (float(cw[pos].item()), float(cl[pos].item()))
     finally:
         _restore_scaling()
 
     # --- Pass 2: gradient checkpointing setup ----------------------------------
+    # CRITICAL: Hugging Face GradientCheckpointingLayer only checkpoints when
+    # ``self.gradient_checkpointing and self.training`` is True; from_pretrained()
+    # defaults to eval() mode, which otherwise retains full uncheckpointed GDN
+    # chunk states across all layers (~135 GiB OOM at seq_len=4096).
+    was_training = model.training
     emb_hook = None
     try:
+        model.train()
         if callable(getattr(model, "enable_input_require_grads", None)):
             model.enable_input_require_grads()
         elif callable(getattr(model, "get_input_embeddings", None)):
@@ -694,6 +731,12 @@ def train_subspace_safe_dpo_lora(
                     _reproject_all()
                     loss_history.append(step_loss / cfg.grad_accum_steps)
                     step_loss = 0.0
+                    if len(loss_history) == 1 or len(loss_history) % 20 == 0:
+                        print(
+                            f"[dpo] epoch {_epoch + 1}/{cfg.epochs} step {len(loss_history)} "
+                            f"loss={loss_history[-1]:.4f}",
+                            flush=True,
+                        )
 
         if accum_count % cfg.grad_accum_steps != 0:
             rem = accum_count % cfg.grad_accum_steps
@@ -706,25 +749,42 @@ def train_subspace_safe_dpo_lora(
     finally:
         if emb_hook is not None:
             emb_hook.remove()
+        model.train(was_training)
 
     # --- Evaluation ------------------------------------------------------------
+    model.eval()
+
     def _reward_accuracy(
         items: list[dict[str, list[int]]], refs: list[tuple[float, float]]
     ) -> float:
         if not items:
             return 0.0
         correct = 0
+        sorted_idxs = sorted(
+            range(len(items)),
+            key=lambda i: max(
+                len(items[i]["chosen_input_ids"]),
+                len(items[i]["rejected_input_ids"]),
+            ),
+            reverse=True,
+        )
         with torch.inference_mode():
-            for item, (ref_cw, ref_cl) in zip(items, refs, strict=True):
-                pi_cw, pi_cl, _ = _batch_pair_logprobs([item])
-                margin_c = cfg.beta * (
-                    (float(pi_cw[0].item()) - ref_cw) - (float(pi_cl[0].item()) - ref_cl)
-                )
-                if margin_c > 0.0:
-                    correct += 1
+            for start in range(0, len(sorted_idxs), ref_batch_size):
+                idxs = sorted_idxs[start : start + ref_batch_size]
+                pi_cw, pi_cl, _ = _batch_pair_logprobs([items[i] for i in idxs])
+                for pos, orig_idx in enumerate(idxs):
+                    ref_cw, ref_cl = refs[orig_idx]
+                    margin_c = cfg.beta * (
+                        (float(pi_cw[pos].item()) - ref_cw) - (float(pi_cl[pos].item()) - ref_cl)
+                    )
+                    if margin_c > 0.0:
+                        correct += 1
         return correct / len(items)
 
-    train_reward_accuracy = _reward_accuracy(train_items, ref_logprobs)
+    train_eval_slice = min(len(train_items), 512)
+    train_reward_accuracy = _reward_accuracy(
+        train_items[:train_eval_slice], ref_logprobs[:train_eval_slice]
+    )
     eval_reward_accuracy = (
         _reward_accuracy(eval_items, eval_ref) if eval_items else train_reward_accuracy
     )

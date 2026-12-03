@@ -27,12 +27,17 @@
   "router_weight_drift": 0.0,
   "quant_snap": true,
   "max_block16_crest_factor": 3.2,
+  "column_gating": false,
+  "ally_protected_columns": 0,
+  "total_gated_columns": 0,
+  "ally_protection_ratio": 0.0,
+  "max_col_norm_rel_drift": 0.0,
   "router_freeze_ok": true,
   "checked_router_tensors": 3,
   "untouched_expert_weight_drift": 0.0,
   "engram_drift": 0.0,
   "gated_residual_drift": 0.0,
   "h21_acceptance_passed": true,
-  "elapsed_seconds": 0.002,
+  "elapsed_seconds": 0.003,
   "run_path": "results/h21_strata_tier_aware_moe/h21_strata_tier_aware_moe"
 }

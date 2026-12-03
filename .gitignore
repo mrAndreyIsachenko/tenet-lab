@@ -37,10 +37,22 @@ results/*/models/
 wandb/
 
 # Keep dry-run scratch out of git while tracking official experiment JSONs in results/
+/artifacts/
 results/dry_run_*/
 results/smoke_*/
+results/*smoke*/
+results/*.sh
 reports/release_kit/
 results/external_evals/*/raw/
+results/agentic_coder_bench/*/raw/
+results/**/chosen/
+results/**/rejected/
+results/synthetic_foundry/showcase/
+results/pro_bundles/dist/
+results/pro_bundles/*/*_peft/
+results/pro_bundles/stage1_peft/
+results/synthetic_foundry_agentic/private_pro/
+results/**/_*.json
 results/.pod_status.json
 results/.pod_stop_reason.json
 results/worker.log
@@ -59,6 +71,7 @@ results/*/*-smoke*
 .env.*
 !.env.example
 .harness/
+.pods/
 
 # Terraform & generated Ansible inventory
 .terraform/

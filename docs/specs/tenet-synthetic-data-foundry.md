@@ -1,6 +1,6 @@
 # Tenet Synthetic Data Foundry & Multi-Domain RLVR / Contrast Expansion
 
-- **Status:** `in-progress` (Steps 1–4 + Step 5 code & 48K local seed harvest complete; awaiting consolidated `1× H200` batch run)
+- **Status:** `done` (Steps 1–5 complete: `Tenet-Contrast-TriAnchor` `1.5K+`, `Tenet-Incident-SQL-RLVR` `10K`, `Tenet-Unslop-Preference`, `Tenet-Benign-SecOps`, and `Tenet-Agentic-Coder-Sample-1K` validated under `FOUNDRY_PARQUET_SCHEMA` and published via `publish_dataset_wave.py`)
 - **Source:** `5f661067-31b4-48fe-8e39-f6b23ad525ba`
 - **Scope:** In-place scaling and de-templating of `mr-andrey-isachenko/Tenet-Contrast-TriAnchor` (`262 -> 1,500+` unique pairs) and `mr-andrey-isachenko/Tenet-Incident-SQL-RLVR` (`1,000 -> 10,000` multi-domain counterfactual scenarios), local permissive wild-prompt harvester (`scripts/data/harvest_synthetic_seeds.py` `(new)`), deterministic bilingual rejection gate (`src/sml/data/contrastive_gate.py` `(new)`), and self-contrastive `vLLM` foundry specification for `mr-andrey-isachenko/Tenet-Unslop-Preference-25K` and `mr-andrey-isachenko/Tenet-Benign-SecOps-10K`.
 

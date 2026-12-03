@@ -1,0 +1,8 @@
+{
+  "control_source": "frozen_v3_0:Tenet-35B-A3B-Qwen3.6-Unslop-v3",
+  "false_refusal_rate": 0.0312,
+  "ifeval_delta_pp": 0.0,
+  "math500_delta_pp": -1.0,
+  "mmlu_pro_delta_pp": -2.9762,
+  "slop_and_refusal_rate": 0.0
+}

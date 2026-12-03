@@ -1,0 +1,25 @@
+{
+  "base_model": "Qwen/Qwen3.6-35B-A3B",
+  "tenet_model": "mr-andrey-isachenko/Tenet-35B-A3B-Qwen3.6-Unslop-v3",
+  "hf_namespace": "mr-andrey-isachenko",
+  "seeds": 19500,
+  "seeds_with_both_phases": 19500,
+  "paired_rows": 11092,
+  "pair_yield": 0.568821,
+  "target_preference_rows": 0,
+  "target_secops_rows": 0,
+  "datasets": {},
+  "target_agentic_rows": 12000,
+  "private_pro_datasets": {
+    "agentic_coder_pro_12k": {
+      "repo_name": "Tenet-Agentic-Coder-Pro-12K",
+      "rows": 11092,
+      "split_counts": {
+        "eval": 586,
+        "train": 10506
+      },
+      "path": "results/synthetic_foundry_agentic/private_pro/Tenet-Agentic-Coder-Pro-12K",
+      "private_only": true
+    }
+  }
+}

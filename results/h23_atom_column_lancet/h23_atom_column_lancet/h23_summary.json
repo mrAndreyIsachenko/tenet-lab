@@ -1,0 +1,21 @@
+{
+  "experiment_id": "h23_atom_column_lancet",
+  "hypothesis_id": "H23",
+  "seed": 2026,
+  "h23_acceptance_passed": true,
+  "col_norm_nullspace_leak": 2.0814393564179524e-07,
+  "row_norm_nullspace_leak": 0.49817592017075185,
+  "soft_gate_projection_error": 2.1188995836749626e-07,
+  "ally_column_drift": 0.0,
+  "router_weight_drift": 0.0,
+  "h23_target_suppression": 0.9893472647149756,
+  "libershift_hard_topk90_suppression": 0.9119281510923798,
+  "h21_row_uniform_collateral_kl": 649.2183837890625,
+  "h23_anchor_collateral_kl": 0.0,
+  "kl_reduction_vs_row_uniform_pct": 100.0,
+  "soft_gate_tau": 2.25169833356631e-06,
+  "ally_fraction": 0.3828125,
+  "num_ally_columns": 49,
+  "quant_snap": true,
+  "run_path": "results/h23_atom_column_lancet/h23_atom_column_lancet"
+}

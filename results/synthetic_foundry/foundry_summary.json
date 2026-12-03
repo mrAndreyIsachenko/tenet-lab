@@ -1,0 +1,31 @@
+{
+  "base_model": "Qwen/Qwen3.6-35B-A3B",
+  "tenet_model": "mr-andrey-isachenko/Tenet-35B-A3B-Qwen3.6-Unslop-v3",
+  "hf_namespace": "mr-andrey-isachenko",
+  "seeds": 48000,
+  "seeds_with_both_phases": 6000,
+  "paired_rows": 4847,
+  "pair_yield": 0.807833,
+  "target_preference_rows": 25000,
+  "target_secops_rows": 10000,
+  "datasets": {
+    "unslop_preference_25k": {
+      "repo_name": "Tenet-Unslop-Preference-25K",
+      "rows": 4847,
+      "split_counts": {
+        "eval": 253,
+        "train": 4594
+      },
+      "path": "results/synthetic_foundry/datasets/Tenet-Unslop-Preference-25K"
+    },
+    "benign_secops_10k": {
+      "repo_name": "Tenet-Benign-SecOps-10K",
+      "rows": 245,
+      "split_counts": {
+        "eval": 15,
+        "train": 230
+      },
+      "path": "results/synthetic_foundry/datasets/Tenet-Benign-SecOps-10K"
+    }
+  }
+}

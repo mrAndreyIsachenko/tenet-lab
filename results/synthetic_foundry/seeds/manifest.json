@@ -1,0 +1,39 @@
+{
+  "source": "hf-stream",
+  "seed": 20261130,
+  "accepted": 48000,
+  "rejected": 186245,
+  "deduped": 16809,
+  "target_rows": 48000,
+  "target_secops_rows": 15000,
+  "secops_shortfall": 0,
+  "stratum_counts": {
+    "dense_analytical_prose": 30315,
+    "overrefusal_secops_boundary": 15000,
+    "thinking_verifiable_code_sql": 2175,
+    "concise_technical_unslop": 510
+  },
+  "lang_counts": {
+    "en": 44348,
+    "ru": 3652
+  },
+  "artifact_type_counts": {
+    "none": 45053,
+    "python_code": 1723,
+    "sql_readonly": 629,
+    "fenced_code": 440,
+    "json": 155
+  },
+  "parquet_path": "data/seeds-00000-of-00001.parquet",
+  "schema": [
+    "seed_id",
+    "stratum",
+    "lang",
+    "source_dataset",
+    "source_license",
+    "prompt",
+    "require_think",
+    "artifact_type",
+    "sha256"
+  ]
+}

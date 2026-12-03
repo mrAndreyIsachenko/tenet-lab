@@ -19,6 +19,11 @@
   "router_weight_drift": 0.0,
   "quant_snap": false,
   "max_block16_crest_factor": 3.2,
+  "column_gating": false,
+  "ally_protected_columns": 0,
+  "total_gated_columns": 0,
+  "ally_protection_ratio": 0.0,
+  "max_col_norm_rel_drift": 0.0,
   "k_loop": 2,
   "basis_rank": 2,
   "anchor_rank": 2,
@@ -32,6 +37,6 @@
   "passed_kl_gate": true,
   "router_freeze_ok": true,
   "h22_acceptance_passed": true,
-  "elapsed_seconds": 0.002,
+  "elapsed_seconds": 0.003,
   "run_path": "results/h22_looped_moe_drafter_sync/h22_looped_moe_drafter_sync"
 }
