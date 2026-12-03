@@ -4363,7 +4363,7 @@ _MOE_ROUTED_EXPERT_KEY_RE = re.compile(
 )
 _MOE_ROUTED_EXPERT_PACKED_KEY_RE = re.compile(
     r"(?:(?:mlp\.experts|feed_forward\.experts|experts)\.(?:down_proj(?:\.weight)?|w2_weight)"
-    r"|feed_forward\.down_proj)"
+    r"|feed_forward\.down_proj)$"
 )
 _MOE_SHARED_DOWN_PROJ_SUFFIXES = frozenset(
     {
