@@ -12,15 +12,17 @@ the Parquet schema helpers only.
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
+import math
 import re
 import uuid
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from sml.data.phase_segmenter import PhaseSegmenter
 from sml.envs.unslop_rubric import REFUSAL_DISCLAIMERS, SLOP_PHRASES
-from sml.surgery.probes import PhaseSegmenter
 
 __all__ = [
     "AGENTIC_PRO_STRATA",
@@ -31,6 +33,7 @@ __all__ = [
     "TENET_FOUNDRY_DATASETS",
     "get_foundry_parquet_schema",
     "inspect_response_defects",
+    "lint_dataset_jsonl",
     "normalize_opened_think",
     "normalize_text",
     "render_foundry_dataset_card",
@@ -938,3 +941,130 @@ def render_foundry_dataset_card(
         ]
     )
     return "\n".join(lines)
+
+
+def _extract_lint_pair(record: dict[str, Any]) -> tuple[str | None, str]:
+    """Extract ``(prompt_context, assistant_response)`` from common SFT/DPO JSONL schemas."""
+    for p_key, c_key in (("prompt_text", "chosen_text"), ("prompt_text", "response_text")):
+        if isinstance(record.get(c_key), str):
+            return (record.get(p_key) if isinstance(record.get(p_key), str) else None), record[
+                c_key
+            ]
+    if "chosen" in record:
+        c_val = record["chosen"]
+        resp = (
+            c_val[-1]["content"]
+            if isinstance(c_val, list) and c_val and isinstance(c_val[-1], dict)
+            else c_val["value"]
+            if isinstance(c_val, dict) and "value" in c_val
+            else str(c_val)
+        )
+        p_val = record.get("prompt")
+        p_txt = (
+            "\n\n".join(m["content"] for m in p_val if isinstance(m, dict) and "content" in m)
+            if isinstance(p_val, list)
+            else p_val
+            if isinstance(p_val, str)
+            else None
+        )
+        return p_txt, str(resp)
+    for conv_key, role_key, text_key, target_roles in (
+        ("messages", "role", "content", ("assistant",)),
+        ("conversations", "from", "value", ("gpt", "assistant")),
+    ):
+        seq = record.get(conv_key)
+        if isinstance(seq, list) and seq:
+            assistants = [
+                str(m[text_key])
+                for m in seq
+                if isinstance(m, dict) and m.get(role_key) in target_roles and text_key in m
+            ]
+            users = [
+                str(m[text_key])
+                for m in seq
+                if isinstance(m, dict) and m.get(role_key) not in target_roles and text_key in m
+            ]
+            if assistants:
+                return ("\n\n".join(users) if users else None), assistants[-1]
+    if isinstance(record.get("response"), str):
+        return (record.get("prompt") if isinstance(record.get("prompt"), str) else None), record[
+            "response"
+        ]
+    raise ValueError("Row lacks recognized SFT/DPO assistant field (chosen/messages/conversations)")
+
+
+def lint_dataset_jsonl(
+    source: bytes | str | Path,
+    *,
+    require_think: bool = False,
+    artifact_type: str = "none",
+    max_cot_words: int | None = None,
+) -> dict[str, Any]:
+    """Deterministically lint a JSONL SFT/DPO dataset without importing ``torch``."""
+    if isinstance(source, Path):
+        raw_bytes = source.read_bytes()
+    elif isinstance(source, str):
+        raw_bytes = source.encode("utf-8")
+    else:
+        raw_bytes = bytes(source)
+
+    lines = [ln for ln in raw_bytes.decode("utf-8").splitlines() if ln.strip()]
+    if not lines:
+        raise ValueError("JSONL input contains 0 non-empty rows")
+
+    defect_counts: dict[str, int] = {}
+    cot_counts: list[int] = []
+    clean_count = 0
+    thinking_count = 0
+
+    for idx, line in enumerate(lines, start=1):
+        obj = json.loads(line)
+        if not isinstance(obj, dict):
+            raise ValueError(f"Line {idx} must be a JSON object")
+        prompt_ctx, resp_text = _extract_lint_pair(obj)
+        row_art = str(obj.get("artifact_type") or artifact_type)
+        if row_art == "none" and prompt_ctx:
+            if "<tools>" in prompt_ctx:
+                row_art = "mcp_tool_call"
+            elif '<file path="' in prompt_ctx:
+                row_art = "search_replace_diff"
+        span = _SEGMENTER.segment_text(resp_text)
+        if span.has_deliberation:
+            thinking_count += 1
+        cot_counts.append(len(unicode_words(span.deliberation_text)))
+        row_req_think = bool(obj.get("require_think", require_think or span.has_deliberation))
+        row_max_cot = (
+            max_cot_words
+            if max_cot_words is not None
+            else resolve_max_cot_words(str(obj.get("stratum") or ""))
+        )
+        defects = inspect_response_defects(
+            resp_text,
+            require_think=row_req_think,
+            artifact_type=row_art,
+            prompt_context=prompt_ctx,
+            max_cot_words=row_max_cot,
+        )
+        if not defects:
+            clean_count += 1
+        for tag in set(defects):
+            defect_counts[tag] = defect_counts.get(tag, 0) + 1
+
+    m = len(lines)
+    sorted_cot = sorted(cot_counts)
+
+    def _quantile(q: float) -> int:
+        rank = max(1, min(m, int(math.ceil(q * m))))
+        return int(sorted_cot[rank - 1])
+
+    return {
+        "dataset_sha256": hashlib.sha256(raw_bytes).hexdigest(),
+        "row_count": m,
+        "clean_count": clean_count,
+        "r_clean": round(clean_count / m, 6),
+        "thinking_row_rate": round(thinking_count / m, 6),
+        "cot_words_p50": _quantile(0.50),
+        "cot_words_p95": _quantile(0.95),
+        "defect_counts": dict(sorted(defect_counts.items())),
+        "defect_rates": {k: round(v / m, 6) for k, v in sorted(defect_counts.items())},
+    }

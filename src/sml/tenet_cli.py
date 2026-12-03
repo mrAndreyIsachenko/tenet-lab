@@ -16,10 +16,27 @@ from sml.sator_square import (
     play_sator_square,
     should_animate_tty,
 )
-from sml.surgery.llama_args import build_llama_offload_plan, render_llama_plan_table
-from sml.surgery.quantization import build_tensor_type_args
-from sml.surgery.runner import EX_CONFIG, TenetConfigError, run_tenet_surgery
-from sml.tui import make_progress_console
+
+EX_CONFIG = 78
+
+
+def _build_lint_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="tenet lint",
+        description="Deterministically lint a JSONL SFT/DPO dataset (zero-torch CPU gate).",
+    )
+    parser.add_argument("path", help="Path to JSONL dataset file")
+    parser.add_argument("--require-think", action="store_true")
+    parser.add_argument("--artifact-type", default="none")
+    parser.add_argument("--max-cot-words", type=int, default=None)
+    parser.add_argument(
+        "--fail-below",
+        type=float,
+        default=None,
+        help="Exit non-zero (code 1) if clean row rate r_clean < threshold (0.0..1.0)",
+    )
+    parser.add_argument("--json", action="store_true")
+    return parser
 
 
 def _build_print_gguf_parser() -> argparse.ArgumentParser:
@@ -125,6 +142,8 @@ def _build_about_parser() -> argparse.ArgumentParser:
 
 def build_parser() -> argparse.ArgumentParser:
     """Build the top-level ``tenet`` argument parser (subcommand-aware)."""
+    if sys.argv[1:2] == ["lint"]:
+        return _build_lint_parser()
     if sys.argv[1:2] == ["print-gguf-args"]:
         return _build_print_gguf_parser()
     if sys.argv[1:2] == ["llama-args"]:
@@ -132,6 +151,39 @@ def build_parser() -> argparse.ArgumentParser:
     if sys.argv[1:2] in (["about"], ["square"]):
         return _build_about_parser()
     return _build_main_parser()
+
+
+def _run_lint(argv: Sequence[str]) -> int:
+    from sml.data.contrastive_gate import lint_dataset_jsonl
+
+    args = _build_lint_parser().parse_args(list(argv))
+    try:
+        report = lint_dataset_jsonl(
+            Path(args.path),
+            require_think=args.require_think,
+            artifact_type=args.artifact_type,
+            max_cot_words=args.max_cot_words,
+        )
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return EX_CONFIG
+
+    if args.json:
+        print(json.dumps(report, indent=2, sort_keys=True))
+    else:
+        pct = report["r_clean"] * 100.0
+        print(
+            f"rows={report['row_count']}  clean={report['clean_count']} ({pct:.1f}%)  "
+            f"cot_p50={report['cot_words_p50']}  cot_p95={report['cot_words_p95']}  "
+            f"sha256={report['dataset_sha256'][:16]}"
+        )
+        if report["defect_counts"]:
+            defects_str = ", ".join(f"{k}={v}" for k, v in report["defect_counts"].items())
+            print(f"defects: {defects_str}")
+
+    if args.fail_below is not None and float(report["r_clean"]) < float(args.fail_below):
+        return 1
+    return 0
 
 
 def _run_about(argv: Sequence[str]) -> int:
@@ -160,6 +212,8 @@ def _run_about(argv: Sequence[str]) -> int:
 
 
 def _run_print_gguf_args(argv: Sequence[str]) -> int:
+    from sml.surgery.quantization import build_tensor_type_args
+
     args = _build_print_gguf_parser().parse_args(list(argv))
     recipe = json.loads(Path(args.recipe).read_text(encoding="utf-8"))
     is_moe = bool(args.moe or recipe.get("is_moe"))
@@ -170,6 +224,9 @@ def _run_print_gguf_args(argv: Sequence[str]) -> int:
 
 
 def _run_llama_args(argv: Sequence[str]) -> int:
+    from sml.surgery.llama_args import build_llama_offload_plan, render_llama_plan_table
+    from sml.tui import make_progress_console
+
     args = _build_llama_args_parser().parse_args(list(argv))
     try:
         plan = build_llama_offload_plan(
@@ -203,16 +260,21 @@ def _run_llama_args(argv: Sequence[str]) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """CLI entry for ``tenet``, ``about``, ``llama-args``, and ``print-gguf-args``."""
+    """CLI entry for ``tenet``, ``lint``, ``about``, ``llama-args``, and ``print-gguf-args``."""
     args_list = list(sys.argv[1:] if argv is None else argv)
     if not args_list:
         return _run_about([])
+    if args_list[0] == "lint":
+        return _run_lint(args_list[1:])
     if args_list[0] in ("about", "square"):
         return _run_about(args_list[1:])
     if args_list[0] == "print-gguf-args":
         return _run_print_gguf_args(args_list[1:])
     if args_list[0] == "llama-args":
         return _run_llama_args(args_list[1:])
+
+    from sml.surgery.runner import TenetConfigError, run_tenet_surgery
+    from sml.tui import make_progress_console
 
     args = _build_main_parser().parse_args(args_list)
     if not args.no_banner:
