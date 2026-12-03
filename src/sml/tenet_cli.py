@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -44,6 +45,44 @@ def _build_print_gguf_parser() -> argparse.ArgumentParser:
     parser.add_argument("--recipe", required=True)
     parser.add_argument("--target-quant", default="Q4_K_M")
     parser.add_argument("--moe", action="store_true")
+    return parser
+
+
+def _build_quant_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="tenet quant",
+        description=(
+            "Build or execute CKA-GGUF (--tensor-type) & Strata-MLX (quant_predicate) quantization."
+        ),
+    )
+    parser.add_argument(
+        "path_or_recipe",
+        help="Checkpoint directory, cka_quant_recipe.json, or strata.toml",
+    )
+    parser.add_argument("--backend", choices=("gguf", "mlx"), default="gguf")
+    parser.add_argument("--target-quant", default="Q4_K_M", help="Target GGUF quant (e.g. Q4_K_M)")
+    parser.add_argument("--bits", type=int, choices=(4, 6, 8), default=4, help="Default MLX bits")
+    parser.add_argument("--group-size", type=int, default=64, help="MLX quantization group size")
+    parser.add_argument(
+        "--input-gguf", default=None, help="Source F16/BF16 GGUF path for --backend gguf"
+    )
+    parser.add_argument("--output", "-o", default=None, help="Output GGUF file or MLX directory")
+    parser.add_argument("--imatrix", default=None, help="Optional llama.cpp imatrix file")
+    parser.add_argument("--quantize-bin", default="llama-quantize", help="llama-quantize binary")
+    parser.add_argument("--moe", action=argparse.BooleanOptionalAction, default=None)
+    parser.add_argument("--vlm", action=argparse.BooleanOptionalAction, default=None)
+    parser.add_argument(
+        "--export-manifest",
+        default=None,
+        help="Write declarative Strata-MLX quant_predicate JSON manifest to this path",
+    )
+    parser.add_argument(
+        "--raw-args",
+        action="store_true",
+        help="Print newline-delimited --tensor-type flags only (GGUF mode)",
+    )
+    parser.add_argument("--execute", action="store_true", help="Execute quantization immediately")
+    parser.add_argument("--json", action="store_true")
     return parser
 
 
@@ -144,6 +183,8 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the top-level ``tenet`` argument parser (subcommand-aware)."""
     if sys.argv[1:2] == ["lint"]:
         return _build_lint_parser()
+    if sys.argv[1:2] == ["quant"]:
+        return _build_quant_parser()
     if sys.argv[1:2] == ["print-gguf-args"]:
         return _build_print_gguf_parser()
     if sys.argv[1:2] == ["llama-args"]:
@@ -212,7 +253,7 @@ def _run_about(argv: Sequence[str]) -> int:
 
 
 def _run_print_gguf_args(argv: Sequence[str]) -> int:
-    from sml.surgery.quantization import build_tensor_type_args
+    from sml.quant_cli import build_tensor_type_args
 
     args = _build_print_gguf_parser().parse_args(list(argv))
     recipe = json.loads(Path(args.recipe).read_text(encoding="utf-8"))
@@ -220,6 +261,69 @@ def _run_print_gguf_args(argv: Sequence[str]) -> int:
     tensor_args = build_tensor_type_args(recipe, args.target_quant, is_moe=is_moe)
     for arg in tensor_args:
         print(arg)
+    return 0
+
+
+def _run_quant(argv: Sequence[str]) -> int:
+    from sml.quant_cli import (
+        build_mlx_quant_manifest,
+        build_quant_plan,
+        execute_quant_plan,
+        resolve_quant_bundle,
+    )
+
+    args = _build_quant_parser().parse_args(list(argv))
+    try:
+        plan = build_quant_plan(
+            args.path_or_recipe,
+            backend=args.backend,
+            target_quant=args.target_quant,
+            bits=args.bits,
+            group_size=args.group_size,
+            input_gguf=args.input_gguf,
+            output_path=args.output,
+            imatrix_path=args.imatrix,
+            moe_override=args.moe,
+            vlm_override=args.vlm,
+            quantize_bin=args.quantize_bin,
+        )
+        if args.export_manifest is not None:
+            manifest_payload = plan.mlx_manifest
+            if manifest_payload is None:
+                bundle = resolve_quant_bundle(args.path_or_recipe)
+                manifest_payload = build_mlx_quant_manifest(
+                    bundle["cka_recipe"],
+                    bundle["strata_config"],
+                    default_bits=args.bits,
+                    group_size=args.group_size,
+                    is_moe=plan.is_moe,
+                    is_vlm=plan.is_vlm,
+                )
+            out_manifest = Path(args.export_manifest).expanduser()
+            out_manifest.parent.mkdir(parents=True, exist_ok=True)
+            out_manifest.write_text(
+                json.dumps(manifest_payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+            )
+        if args.execute:
+            execute_quant_plan(plan)
+    except (
+        FileNotFoundError,
+        ValueError,
+        OSError,
+        RuntimeError,
+        subprocess.CalledProcessError,
+    ) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return EX_CONFIG
+
+    if args.json:
+        print(json.dumps(plan.to_dict(), indent=2, sort_keys=True))
+        return 0
+    if args.raw_args:
+        for tok in plan.tensor_type_args:
+            print(tok)
+        return 0
+    print(plan.shell_command)
     return 0
 
 
@@ -268,6 +372,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _run_lint(args_list[1:])
     if args_list[0] in ("about", "square"):
         return _run_about(args_list[1:])
+    if args_list[0] == "quant":
+        return _run_quant(args_list[1:])
     if args_list[0] == "print-gguf-args":
         return _run_print_gguf_args(args_list[1:])
     if args_list[0] == "llama-args":

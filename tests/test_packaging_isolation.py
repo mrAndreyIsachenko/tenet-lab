@@ -20,12 +20,14 @@ import importlib
 mods = [
     'sml.cli',
     'sml.tenet_cli',
+    'sml.quant_cli',
     'sml.tui',
     'sml.data',
     'sml.data.contrastive_gate',
     'sml.surgery',
     'sml.surgery.hardware',
     'sml.surgery.llama_args',
+    'sml.surgery.quant_cli',
     'sml.surgery.live_hooks',
     'sml.surgery.lora_export',
     'sml.surgery.subspace',
@@ -101,6 +103,15 @@ def test_zero_torch_and_numpy_isolation_for_data_gate_and_tenet_lint(tmp_path: P
         'sessions probe peers predictably."}\n',
         encoding="utf-8",
     )
+    ckpt = tmp_path / "ckpt"
+    ckpt.mkdir()
+    (ckpt / "config.json").write_text(
+        '{"model_type":"qwen4_moe","num_hidden_layers":8,"num_experts":16,'
+        '"layer_types":["linear_attention","indexed_attention","linear_attention",'
+        '"indexed_attention","linear_attention","indexed_attention","linear_attention",'
+        '"indexed_attention"],"ple_layer_ids":[1,3]}',
+        encoding="utf-8",
+    )
     code = f"""
 import json, sys
 sys.modules['torch'] = None
@@ -111,12 +122,15 @@ sys.modules['sqlglot'] = None
 import sml.data
 import sml.data.phase_segmenter as ps
 import sml.data.contrastive_gate as cg
+import sml.quant_cli as qcli
 import sml.tenet_cli as cli
 
 span = ps.PhaseSegmenter.for_format("think").segment_text("<think>a b</think>answer")
 assert span.is_balanced and span.deliberation_text == "a b"
 rc = cli.main(["lint", {str(sample)!r}, "--json", "--fail-below", "0.95"])
 assert rc == 0, rc
+rc_q = cli.main(["quant", {str(ckpt)!r}, "--backend", "gguf", "--json"])
+assert rc_q == 0, rc_q
 print("ZERO_TORCH_LINT_OK")
 """
     result = subprocess.run(
