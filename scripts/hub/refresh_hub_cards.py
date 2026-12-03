@@ -478,9 +478,9 @@ def _patch_base_readme(
                 flags=re.DOTALL,
             )
 
-    # 6.4b. Inject the solo-lab Like/Follow support callout above the fold.
+    # 6.4b. Inject or upgrade the solo-lab Like/Follow + Colab callout above the fold.
+    support = _solo_lab_support_callout(HF_NAMESPACE).strip()
     if "Independent 1-person research lab" not in body:
-        support = _solo_lab_support_callout(HF_NAMESPACE).strip()
         insert_at = -1
         for marker in ("\n> **Official GGUF", "\n## "):
             index = body.find(marker)
@@ -491,6 +491,13 @@ def _patch_base_readme(
             body = f"{body.rstrip()}\n\n{support}\n"
         else:
             body = body[:insert_at] + "\n" + support + "\n\n" + body[insert_at:].lstrip("\n")
+    elif "Free 16 GB Colab T4" not in body:
+        body = re.sub(
+            r"> ❤️ \*\*Independent 1-person research lab:\*\*[^\n]*(?:\n> [^\n]*)*",
+            lambda _m: support,
+            body,
+            count=1,
+        )
 
     # 6.5. Inject or upgrade Official GGUF + anti-bot banner on parent repo
     banner = _gguf_callout_section(model_id, HF_NAMESPACE).strip()

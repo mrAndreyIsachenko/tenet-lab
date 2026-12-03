@@ -1825,14 +1825,17 @@ def _hf_url(repo_id: str) -> str:
 
 
 def _solo_lab_support_callout(hf_namespace: str = DEFAULT_HF_NAMESPACE) -> str:
-    """Above-the-fold Like/Follow support callout for the solo research lab."""
+    """Above-the-fold Like/Follow + 1-Click Colab/GitHub callout for Screen #1."""
     return (
         f"> ❤️ **Independent 1-person research lab:** every checkpoint and "
         f"CKA-GGUF ladder is calibrated and benchmarked on full `vLLM` "
         f"OpenEvals (`3,566` prompts). If this model kept your reasoning/JSON "
         f"intact or saved VRAM, **please click Like above and [follow "
         f"@{hf_namespace}]({_hf_url(hf_namespace)})** — community likes "
-        f"directly decide which models get quantized next!\n\n"
+        f"directly decide which models get quantized next!\n"
+        f"> ⚡ **Run Tenet on your own model or merge (Free 16 GB Colab T4 `.gguf` LoRA Studio):** "
+        f"{COLAB_BADGE_MD} · `pip install -U tenet-lab` · "
+        f"[⭐ Star on GitHub](https://github.com/mrAndreyIsachenko/tenet-lab)\n\n"
     )
 
 
