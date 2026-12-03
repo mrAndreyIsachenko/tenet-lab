@@ -277,17 +277,57 @@ def build_mlx_quant_manifest(
         )
         - set(q8_layers)
     )
+    eff_moe = bool(is_moe or cka.get("is_moe") or strata.get("is_moe"))
+    router_bits = strata.get("router_bits")
+    bits_int = int(default_bits)
+    grp_int = int(group_size)
+
+    # Emit ordered glob rules directly consumable by ``mlx_lm.convert --quant-predicate``.
+    rules: list[dict[str, Any]] = [
+        {"pattern": f"*{tok}*", "quantize": False} for tok in FROZEN_MLX_PATH_TOKENS
+    ]
+    router_rule_spec: dict[str, Any] = (
+        {"bits": 8, "group_size": grp_int} if router_bits == 8 else {"quantize": False}
+    )
+    for sfx in _ROUTER_PATH_SUFFIXES:
+        rules.append({"pattern": f"*{sfx}", **router_rule_spec})
+    rules.append({"pattern": "*ffn_gate_inp*", **router_rule_spec})
+
+    q6_or_selected = sorted(set(q6_layers) | _as_int_set(cka.get("selected_layers")))
+    for l_idx in q8_layers:
+        surg_stems = ["o_proj", "out_proj", "shared_expert", "mtp"]
+        if not eff_moe:
+            surg_stems.append("down_proj")
+        for stem in surg_stems:
+            rules.append({"pattern": f"*layers.{l_idx}.*{stem}*", "bits": 8, "group_size": grp_int})
+        for cold_tok in _COLD_EXPERT_TOKENS:
+            cold_bits = 6 if l_idx in q6_or_selected else bits_int
+            rules.append(
+                {
+                    "pattern": f"*layers.{l_idx}.*{cold_tok}*",
+                    "bits": cold_bits,
+                    "group_size": grp_int,
+                }
+            )
+
+    for l_idx in q6_or_selected:
+        rules.append({"pattern": f"*layers.{l_idx}.*", "bits": 6, "group_size": grp_int})
+    for hp_tok in _HIGH_PRECISION_TOKENS:
+        rules.append({"pattern": f"*{hp_tok}*", "bits": 6, "group_size": grp_int})
+
     return {
         "schema": MLX_MANIFEST_SCHEMA,
         "mode": "affine",
-        "default_bits": int(default_bits),
-        "group_size": int(group_size),
-        "is_moe": bool(is_moe or cka.get("is_moe") or strata.get("is_moe")),
+        "bits": bits_int,
+        "default_bits": bits_int,
+        "group_size": grp_int,
+        "is_moe": eff_moe,
         "is_vlm": bool(is_vlm),
         "has_ple": bool(cka.get("has_ple", False)),
-        "router_bits": strata.get("router_bits"),
+        "router_bits": router_bits,
         "q8_layers": q8_layers,
         "q6_layers": q6_layers,
+        "rules": rules,
         "frozen_path_tokens": list(FROZEN_MLX_PATH_TOKENS),
         "router_path_suffixes": list(_ROUTER_PATH_SUFFIXES),
         "high_precision_tokens": list(_HIGH_PRECISION_TOKENS),
