@@ -8,6 +8,7 @@
 [![ORCID](https://img.shields.io/badge/ORCID-0009--0008--0461--4954-a6ce39.svg)](https://orcid.org/0009-0008-0461-4954)
 [![Software DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24705522.svg)](https://doi.org/10.5281/zenodo.24705522)
 [![PyPI](https://img.shields.io/pypi/v/tenet-lab.svg)](https://pypi.org/project/tenet-lab/)
+[![Tenet Foundry](https://img.shields.io/badge/Tenet_Foundry-Dataset_Linter_%26_SFT%2FDPO-DF7C59)](https://foundry.tenet-lab.org)
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB.svg)](pyproject.toml)
 [![CI](https://github.com/mrAndreyIsachenko/tenet-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/mrAndreyIsachenko/tenet-lab/actions/workflows/ci.yml)
 [![Hypotheses H1–H19](https://img.shields.io/badge/Hypotheses_H1--H19-18%2F19_Verified-success.svg)](reports/sprint1/summary.md)
@@ -44,6 +45,9 @@ tenet Qwen/Qwen3-8B --export-lora --lora-format gguf --lora-dir ./Qwen3-8B-Tenet
 # Strata hybrid VRAM/RAM launcher: compute exact --override-tensor flags for 16-32 GB GPUs & Macs
 tenet llama-args 35b-a3b --vram 24 --ctx-size 8192
 
+# Zero-torch SFT/DPO dataset linter (<think> phase boundary, slop density, MCP/diff checks)
+tenet lint ./my_dataset.jsonl --json
+
 # Consumer GPU 4-bit calibration pass (Linux CUDA: pip install "tenet-lab[bnb]")
 tenet Qwen/Qwen3.6-35B-A3B --load-in-4bit
 
@@ -70,6 +74,7 @@ Every `tenet` output bundle automatically emits:
 ## Hugging Face Showcase (`Tenet v1`, `v2` & `v3` Collections + Inspector Space)
 
 * **Hugging Face Profile:** [`mr-andrey-isachenko`](https://huggingface.co/mr-andrey-isachenko)
+* **Tenet Foundry (Web Dataset Linter, Public Ivory Receipts & SFT/DPO Synthesis):** [`foundry.tenet-lab.org`](https://foundry.tenet-lab.org)
 * **Hugging Face Research Article:** [Tenet v2: Weight Surgery Without Breaking Reasoning](https://huggingface.co/blog/mr-andrey-isachenko/tenet-v2-thinking-safe-weight-surgery)
 * **Tenet v1 Collection:** [Tenet v1 — Bi-Projected Unslop & FP8-Safe LLM Family](https://huggingface.co/collections/mr-andrey-isachenko/tenet-v1-bi-projected-unslop-and-fp8-safe-llm-family-6afed2048ba13a74fb7e0fac)
 * **Tenet v2 Collection:** [Tenet v2 — Thinking-Safe Tri-Anchor Unslop & Domain CKA-GGUF](https://huggingface.co/collections/mr-andrey-isachenko/tenet-v2-thinking-safe-tri-anchor-unslop-and-domain-cka-gguf-6b00aec98d01429c224654d4)
