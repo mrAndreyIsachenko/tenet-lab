@@ -50,11 +50,12 @@ pinned: false
 - **[Tenet v1 Collection](https://huggingface.co/collections/mr-andrey-isachenko/tenet-v1-bi-projected-unslop-and-fp8-safe-llm-family-6afed2048ba13a74fb7e0fac)** — Bi-Projected Unslop & FP8-Safe LLM Family
 - **Open Datasets:** [Tenet-Unslop-Arena-Bench](https://huggingface.co/datasets/mr-andrey-isachenko/Tenet-Unslop-Arena-Bench) · [Tenet-Contrast-TriAnchor](https://huggingface.co/datasets/mr-andrey-isachenko/Tenet-Contrast-TriAnchor) · [Tenet-Incident-SQL-RLVR](https://huggingface.co/datasets/mr-andrey-isachenko/Tenet-Incident-SQL-RLVR)
 - **[FP8 & Abliteration Inspector Space](https://huggingface.co/spaces/mr-andrey-isachenko/fp8-abliteration-inspector)** — Interactive layer-wise refusal projection, crest factor & surgical telemetry
-- **[PyPI: `pip install tenet-lab`](https://pypi.org/project/tenet-lab/)** · **[GitHub: mrAndreyIsachenko/tenet-lab](https://github.com/mrAndreyIsachenko/tenet-lab)** — Open-source surgery CLI, OpenEvals harness, CKA-GGUF & Strata-MLX builders
+- **[PyPI: `pip install tenet-lab`](https://pypi.org/project/tenet-lab/)** · **[GitHub: mrAndreyIsachenko/tenet-lab](https://github.com/mrAndreyIsachenko/tenet-lab)** · **[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/mrAndreyIsachenko/tenet-lab/blob/main/notebooks/tenet_1click_colab_t4.ipynb)** — Open-source surgery CLI (MoE-safe & `<think>`-safe successor to archived `heretic`), free 16 GB T4 `.gguf` LoRA studio, OpenEvals harness, CKA-GGUF & Strata-MLX builders
 
 ```bash
 pip install tenet-lab
 tenet Qwen/Qwen3.6-35B-A3B --preset default
+tenet Qwen/Qwen3-8B --load-in-4bit --export-lora --lora-format gguf
 ```
 """
 
