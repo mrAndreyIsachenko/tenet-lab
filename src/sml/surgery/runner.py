@@ -53,7 +53,9 @@ from sml.tui import (
 EX_CONFIG = 78
 
 _EXPERT_ID_RE = re.compile(r"\.experts\.(\d+)\.(?:down_proj|w2)\.weight$")
-_PACKED_EXPERT_RE = re.compile(r"experts\.(?:down_proj(?:\.weight)?|w2_weight)$")
+_PACKED_EXPERT_RE = re.compile(
+    r"(?:experts\.(?:down_proj(?:\.weight)?|w2_weight)|feed_forward\.down_proj)$"
+)
 _EXPERT_CFG_KEYS = (
     "num_local_experts",
     "num_experts",
@@ -63,13 +65,18 @@ _EXPERT_CFG_KEYS = (
 _HIDDEN_SIZE_PROBES = (
     "self_attn.o_proj.weight",
     "attn.wo_ud.weight",
+    "attention.wo.weight",
     "mlp.down_proj.weight",
+    "feed_forward.down.weight",
     "linear_attn.out_proj.weight",
     "self_attn.linear_attn.out_proj.weight",
     "gdn.out_proj.weight",
     "mlp.shared_expert.down_proj.weight",
     "feed_forward.down_proj.weight",
+    "feed_forward.shared_down_proj",
     "feed_forward.shared_expert.down_proj.weight",
+    "block_sparse_moe.shared_experts.w2.weight",
+    "block_sparse_moe.fc2_latent_proj.weight",
 )
 _VLM_MARKERS = (
     "vision_tower",
@@ -200,9 +207,20 @@ def inspect_checkpoint_topology(model_dir: Path | str) -> dict[str, Any]:
         or any(marker in key.lower() for key in key_to_shard for marker in _VLM_MARKERS)
     )
 
-    has_mtp = (root / "mtp.safetensors").is_file() or any(
-        is_drafter_weight_key(key, num_hidden_layers=num_hidden_layers or None)
-        for key in key_to_shard
+    mtp_cfg = text_cfg.get("mtp_config") or raw_cfg.get("mtp_config")
+    has_cfg_mtp = bool(
+        (isinstance(mtp_cfg, dict) and (mtp_cfg.get("num_hidden_layers") or 0) > 0)
+        or (int(text_cfg.get("mtp_num_hidden_layers") or 0) > 0)
+        or (int(text_cfg.get("num_nextn_predict_layers") or 0) > 0)
+        or bool(text_cfg.get("mtp_shared_last_layer"))
+    )
+    has_mtp = (
+        has_cfg_mtp
+        or (root / "mtp.safetensors").is_file()
+        or any(
+            is_drafter_weight_key(key, num_hidden_layers=num_hidden_layers or None)
+            for key in key_to_shard
+        )
     )
 
     has_linear_attn = bool(
