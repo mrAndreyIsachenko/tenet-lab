@@ -1,6 +1,6 @@
 # Tenet Lab (`tenet-lab`)
 
-**Training-free subspace weight surgery (`tenet` CLI) and quantization-safe `GGUF` / `FP8` / `NVFP4` foundry for `<think>`, Sparse MoE, Looped MoE, and Dense LLMs (`3B`–`125B`) — removes refusals and sycophantic filler without the `-9 pt` reasoning drop.**
+**Capability-verified customization (`tenet` CLI) and quantization-safe `GGUF` / `FP8` / `NVFP4` export for `<think>`, Sparse MoE, Looped MoE, and Dense LLMs (`3B`–`125B`) — tune style, terseness, and false-refusal boundaries with a reproducible `tenet_report.json` (`tenet.inspector.v1`) audit instead of the `-9.03 pt` MMLU-Pro drop observed on uniform rank-1 abliteration (`huihui-ai` baseline).**
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Preprint DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24705758.svg)](https://doi.org/10.5281/zenodo.24705758)
@@ -25,13 +25,23 @@
 
 ## Quickstart — Standalone `tenet` CLI (`pip install tenet-lab`)
 
-Run training-free **Lancet** bi-projected subspace surgery (`< 5 min`, zero RL infrastructure, `< 2 MB` streaming shard buffer in Stage 2) on any local or Hugging Face Dense, Sparse MoE, Looped MoE, or Multimodal VLM checkpoint:
+Run training-free **Lancet** bi-projected subspace surgery on local or Hugging Face Dense, Sparse MoE, Looped MoE, or Multimodal VLM checkpoints (Stage 1 calibrates subspace bases in `~2–8 min` once weights are cached; Stage 2 streams shards on CPU with `< 2 MB` per-tensor buffer; cold download time depends on network speed — run `--dry-run` first to verify disk & VRAM before downloading):
 
 ```bash
 pip install tenet-lab
 
-# 1-command default surgery (post-</think> Tri-Anchor Math/Code/SQL protection + differential MoE router gating)
+# 0. Preflight hardware & disk check (~50 KB metadata fetch, 0 weight download)
+tenet Qwen/Qwen3-8B --export-lora --lora-format gguf --dry-run
+
+# 1. Recommended low-disk start (16 GB GPU 4-bit -> ~35 MB native llama.cpp .gguf LoRA + tenet_report.json)
+pip install "tenet-lab[bnb]"
+tenet Qwen/Qwen3-8B --load-in-4bit --export-lora --lora-format gguf --lora-dir ./Qwen3-8B-Tenet-LoRA
+
+# 2. Full checkpoint surgery (post-</think> Tri-Anchor protection + differential MoE router gating)
 tenet Qwen/Qwen3.6-35B-A3B
+
+# 3. Reproduce any published build deterministically from its tenet_report.json manifest
+tenet --reproduce ./Qwen3-8B-Tenet-LoRA/tenet_report.json --output-dir ./reproduced
 
 # Built-in presets: default | refusal-only | unslop-only | terse-think
 tenet Qwen/Qwen3-8B --preset terse-think --output-dir ./Qwen3-8B-Tenet
@@ -60,14 +70,24 @@ tenet Qwen/Qwen3.6-35B-A3B --load-in-4bit
 ollama run hf.co/mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-GGUF:Q4_K_M
 ```
 
-| `Qwen3.6-35B-A3B` Full `vLLM` OpenEvals (`3,566` prompts/model) | Experts Edited | MMLU-Pro (`n=1,008`) | MATH-500 | GSM8K | IFEval Strict |
+| `Qwen3.6-35B-A3B` Full `vLLM` OpenEvals (`3,566` prompts/model, *author-reported*, `2026-11-28`) | Experts Edited | MMLU-Pro (`n=1,008`) | MATH-500 | GSM8K | IFEval Strict |
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | `Qwen/Qwen3.6-35B-A3B` (Base) | `0%` | `72.92%` | `81.00%` | `94.84%` | `82.07%` |
-| Standard Uniform Abliteration (`huihui-ai`) | `100.0%` | `63.89%` (`-9.03`) | `76.00%` (`-5.00`) | `94.31%` | `82.44%` |
+| Standard Uniform Abliteration (`huihui-ai`, rank-1 baseline) | `100.0%` | `63.89%` (`-9.03`) | `76.00%` (`-5.00`) | `94.31%` | `82.44%` |
 | **`Tenet v3` (Router-Selective + MTP Sync + FP16 Router GGUF)** | **`9.86%`** (`90.14%` `0`-drift) | **`74.60%` (`+10.71` vs naive)** | **`82.40%` (`+6.40` vs naive)** | **`94.31%`** | **`82.81%`** |
 
+> **Scope & evidence note:** Scores above are *author-reported* on the `3,566`-prompt `vLLM` OpenEvals suite comparing `Tenet v3` against the unmodified `Qwen/Qwen3.6-35B-A3B` base and `huihui-ai` uniform rank-1 abliteration (not `Heretic 2.x`, which uses distinct multi-trial/ARA algorithms and is evaluated separately under `tenet.inspector.v1`). Diagnostic CLI Pareto sweeps report fast probe KL only; full task-level retention requires running the held-out evaluation harness.
+
+| Verified Hardware Profile | Recommended Command / Mode | Peak Device Memory | Output Artifact |
+| :--- | :--- | :---: | :--- |
+| **Free Colab T4 / 16 GB CUDA GPU** | `--load-in-4bit --export-lora --lora-format gguf` (`4B–14B` Dense, `26B–35B` MoE) | `~6–15 GiB` VRAM | `~35 MB` `.gguf` + PEFT LoRA |
+| **24 GB Workstation GPU (`RTX 3090/4090`)** | `--load-in-4bit` (`30B–35B` MoE) or `BF16` (`4B–8B` Dense) | `~14–22 GiB` VRAM | Full `safetensors` or `.gguf` LoRA |
+| **Apple Silicon (`16–64 GB` Unified RAM)** | `tenet <model>` (`MPS` calibration + CPU shard stream) + `Strata-MLX` | `~75%` Unified RAM | Full `safetensors` / `MLX` / LoRA |
+| **Cloud `H100 / H200` (`80–141 GB`)** | Native `BF16/FP8` calibration (`30B–125B` Sparse & Looped MoE) | `~65–130 GiB` VRAM | Full `BF16/FP8` + `CKA-GGUF` ladder |
+
 Every `tenet` output bundle automatically emits:
-- Edited `safetensors` shards (`90.1%–96.5%` cold MoE experts & routers untouched at `0.0` drift; speculative `MTP` drafter heads co-projected `-57.5%` KL when present);
+- Edited `safetensors` shards (`90.1%–96.5%` cold MoE experts & routers untouched at `0.0` drift; speculative `MTP` drafter heads co-projected `-57.5%` KL when present) or `.gguf` / PEFT LoRA;
+- `tenet_report.json` (`tenet.inspector.v1` tamper-evident report with Base revision, stage timings, explicit `measured` vs `not_run` metrics, and 1-command `tenet --reproduce` provenance);
 - `lancet_recipe.json` + `lancet_basis.safetensors` (`ADR-006` deterministic provenance);
 - `cka_quant_recipe.json` + rank-dynamic `./quantize_tenet.sh` (`FP16` MoE router gates + `CKA-Q8_0`/`Q6_K` surgical layer protection for `llama-quantize`);
 - `strata.toml` (`VRAM-hot` / `NVMe-cold` expert tiering passport for MoE checkpoints) + ready-to-publish Hugging Face `README.md` model card (`--push-to-hub your-handle/Model-Tenet`).

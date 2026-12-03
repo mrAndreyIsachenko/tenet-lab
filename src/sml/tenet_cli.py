@@ -123,7 +123,27 @@ def _build_main_parser() -> argparse.ArgumentParser:
         prog="tenet",
         description="Run Tenet subspace surgery on a dense or MoE checkpoint.",
     )
-    parser.add_argument("model_id_or_path", help="HF repo id or local checkpoint directory")
+    parser.add_argument(
+        "model_id_or_path",
+        nargs="?",
+        default=None,
+        help="HF repo id or local checkpoint directory (optional when --reproduce is set)",
+    )
+    parser.add_argument(
+        "--reproduce",
+        default=None,
+        help="Reproduce a surgical build from a tenet_report.json (tenet.inspector.v1) manifest",
+    )
+    parser.add_argument(
+        "--revision",
+        default=None,
+        help="Pinned git commit SHA or branch revision on Hugging Face Hub",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Run zero-weight-download hardware, disk, and topology preflight check",
+    )
     parser.add_argument("--output-dir", default=None)
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--preset", default=None)
@@ -379,10 +399,45 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args_list[0] == "llama-args":
         return _run_llama_args(args_list[1:])
 
+    from sml.hub.report_schema import ReportValidationError, extract_reproduce_kwargs
     from sml.surgery.runner import TenetConfigError, run_tenet_surgery
     from sml.tui import make_progress_console
 
-    args = _build_main_parser().parse_args(args_list)
+    parser = _build_main_parser()
+    args = parser.parse_args(args_list)
+    if args.model_id_or_path is None and args.reproduce is None:
+        parser.error("the following arguments are required: model_id_or_path (or --reproduce)")
+
+    repro: dict[str, object] = {}
+    if args.reproduce is not None:
+        try:
+            repro = extract_reproduce_kwargs(args.reproduce)
+        except (OSError, ValueError, ReportValidationError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return EX_CONFIG
+
+    resolved_model = args.model_id_or_path or str(repro["model_id_or_path"])
+    resolved_revision = args.revision if args.revision is not None else repro.get("revision")
+    resolved_preset = (
+        (args.preset if args.config is None else None)
+        if (args.preset is not None or args.config is not None)
+        else repro.get("preset")
+    )
+    resolved_scale = args.scale if args.scale is not None else repro.get("scale")
+    resolved_cg = (
+        args.column_gating if args.column_gating is not None else repro.get("column_gating")
+    )
+    resolved_export_mode = (
+        args.export_mode
+        if args.export_mode is not None
+        else (None if args.export_lora else repro.get("export_mode"))
+    )
+    resolved_lora_format = (
+        args.lora_format
+        if args.lora_format is not None
+        else (None if args.lora_2d_only else repro.get("lora_format"))
+    )
+
     if not args.no_banner:
         banner_console = make_progress_console(json_output=args.json)
         if should_animate_tty(
@@ -399,12 +454,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
     try:
         result = run_tenet_surgery(
-            args.model_id_or_path,
+            resolved_model,
             output_dir=args.output_dir,
-            preset=args.preset if args.config is None else None,
+            preset=resolved_preset if args.config is None else None,
             config_path=args.config,
-            scale=args.scale,
-            column_gating=args.column_gating,
+            scale=resolved_scale,
+            selected_layers=repro.get("selected_layers"),
+            column_gating=resolved_cg,
             load_in_4bit=args.load_in_4bit,
             prompts_path=args.prompts,
             append_prompts=args.append_prompts,
@@ -413,23 +469,27 @@ def main(argv: Sequence[str] | None = None) -> int:
             trust_remote_code=args.trust_remote_code,
             push_to_hub=args.push_to_hub,
             public=args.public,
-            export_mode=args.export_mode,
+            export_mode=resolved_export_mode,
             export_lora=args.export_lora,
             lora_dir=args.lora_dir,
             lora_hub_id=args.lora_hub_id,
-            lora_format=args.lora_format,
+            lora_format=resolved_lora_format,
             lora_2d_only=args.lora_2d_only,
             pareto=args.pareto,
             non_interactive=args.non_interactive,
             yes=args.yes,
             json_output=args.json,
             report_html=args.report_html,
+            revision=resolved_revision,
+            dry_run=args.dry_run,
         )
     except TenetConfigError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return exc.exit_code
     if args.json:
         print(json.dumps(result, indent=2, sort_keys=True))
+    elif result.get("dry_run"):
+        print(f"Preflight READY for {result['preflight']['base_model']} ({result['export_mode']}).")
     elif result.get("aborted"):
         print("Tenet surgery aborted (no files written).")
     elif result.get("export_mode") == "both":
