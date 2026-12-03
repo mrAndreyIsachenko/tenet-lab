@@ -175,6 +175,12 @@ def test_tenet_quant_cli_gguf_and_mlx_manifest_roundtrip(
     assert rc_mlx == 0
     mlx_payload = json.loads(capsys.readouterr().out)
     assert mlx_payload["mlx_manifest"]["schema"] == MLX_MANIFEST_SCHEMA
+    assert mlx_payload["mlx_manifest"]["bits"] == 4
+    assert isinstance(mlx_payload["mlx_manifest"]["rules"], list)
+    assert any(
+        r.get("pattern") == "*.ple.*" and r.get("quantize") is False
+        for r in mlx_payload["mlx_manifest"]["rules"]
+    )
     assert 5 in mlx_payload["mlx_manifest"]["q6_layers"]
 
     rebuilt_pred = predicate_from_mlx_manifest(manifest_file)
