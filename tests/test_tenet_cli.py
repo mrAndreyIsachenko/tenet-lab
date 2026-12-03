@@ -760,3 +760,34 @@ def test_bare_tenet_and_about_render_symmetric_sator_square(
         "EREME",
         "METER",
     ]
+
+
+def test_tenet_lint_subcommand_json_and_threshold(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ds_file = tmp_path / "pairs.jsonl"
+    rows = [
+        {
+            "prompt": "Tune Linux TCP keepalive timers.",
+            "chosen": (
+                "<think>Check idle socket timer sysctl bounds.</think>\n"
+                "Set net.ipv4.tcp_keepalive_time = 60 in sysctl configuration so NAT sessions "
+                "probe remote peers reliably."
+            ),
+        },
+        {
+            "prompt": "Explain consensus.",
+            "chosen": "Let us delve into the rich tapestry of modern distributed consensus today.",
+        },
+    ]
+    ds_file.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+
+    assert tenet_cli.main(["lint", str(ds_file), "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["row_count"] == 2
+    assert report["clean_count"] == 1
+    assert report["r_clean"] == 0.5
+    assert report["defect_counts"]["slop"] == 1
+
+    assert tenet_cli.main(["lint", str(ds_file), "--fail-below", "0.8"]) == 1
+    capsys.readouterr()

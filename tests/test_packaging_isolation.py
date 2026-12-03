@@ -90,3 +90,42 @@ def test_pyproject_dependency_groups() -> None:
 
     only_include = data["tool"]["hatch"]["build"]["targets"]["sdist"]["only-include"]
     assert "results" not in only_include
+
+
+def test_zero_torch_and_numpy_isolation_for_data_gate_and_tenet_lint(tmp_path: Path) -> None:
+    """Ensure sml.data.phase_segmenter, contrastive_gate, and tenet lint run with torch=None."""
+    sample = tmp_path / "sample.jsonl"
+    sample.write_text(
+        '{"prompt":"Tune TCP keepalive.","chosen":"<think>Check sysctl.</think>\\n'
+        "Configure net.ipv4.tcp_keepalive_time = 60 in Linux sysctl files so idle NAT "
+        'sessions probe peers predictably."}\n',
+        encoding="utf-8",
+    )
+    code = f"""
+import json, sys
+sys.modules['torch'] = None
+sys.modules['numpy'] = None
+sys.modules['duckdb'] = None
+sys.modules['sqlglot'] = None
+
+import sml.data
+import sml.data.phase_segmenter as ps
+import sml.data.contrastive_gate as cg
+import sml.tenet_cli as cli
+
+span = ps.PhaseSegmenter.for_format("think").segment_text("<think>a b</think>answer")
+assert span.is_balanced and span.deliberation_text == "a b"
+rc = cli.main(["lint", {str(sample)!r}, "--json", "--fail-below", "0.95"])
+assert rc == 0, rc
+print("ZERO_TORCH_LINT_OK")
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        check=False,
+        capture_output=True,
+        text=True,
+        cwd=REPO_ROOT,
+        env={**os.environ, "PYTHONPATH": str(REPO_ROOT / "src")},
+    )
+    assert result.returncode == 0, result.stderr
+    assert "ZERO_TORCH_LINT_OK" in result.stdout
