@@ -27,7 +27,7 @@
   <circle cx="22" cy="19" r="5.5" fill="#E06C75"/>
   <circle cx="40" cy="19" r="5.5" fill="#DF7C59"/>
   <circle cx="58" cy="19" r="5.5" fill="#98C379"/>
-  <text x="460" y="24" fill="#A1A1AA" font-size="13" text-anchor="middle">zsh — tenet-lab v0.2.0 (Apple M-Series / CUDA)</text>
+  <text x="460" y="24" fill="#A1A1AA" font-size="13" text-anchor="middle">zsh — tenet-lab v0.3.1 (Apple M-Series / CUDA)</text>
   <text x="34" y="70" fill="#8E8E98" font-size="13"><tspan fill="#A1A1AA" font-weight="700">WEIGHTS, AGENTS &amp; METAL</tspan>  ·  Symmetric 5×5 Tooling Square (G = Gᵀ)</text>
   <text x="58" y="104" fill="#A1A1AA" font-weight="500" class="d0">R</text>
   <text x="84" y="104" fill="#52525B" font-weight="500" class="d1">E</text>
