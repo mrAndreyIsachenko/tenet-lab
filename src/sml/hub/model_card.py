@@ -1779,6 +1779,16 @@ def _is_moe_for_card(model_id: str) -> bool:
         return False
 
 
+COLAB_1CLICK_URL = (
+    "https://colab.research.google.com/github/mrAndreyIsachenko/tenet-lab/"
+    "blob/main/notebooks/tenet_1click_colab_t4.ipynb"
+)
+COLAB_BADGE_MD = (
+    f"[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)]"
+    f"({COLAB_1CLICK_URL})"
+)
+
+
 def _tenet_cli_callout_section(base_model: str, *, is_moe: bool = False) -> str:
     """Render the Apache-2.0 CLI callout for running Tenet on custom models."""
     moe_note = (
@@ -1789,12 +1799,17 @@ def _tenet_cli_callout_section(base_model: str, *, is_moe: bool = False) -> str:
     )
     return f"""## Run Tenet on Custom Models & Merges (Apache-2.0 CLI)
 
+{COLAB_BADGE_MD}
+
 You can reproduce this surgery on any compatible checkpoint — your own
-models and merges included — with the open-source Tenet CLI:
+models and merges included — in 1 click on a free 16 GB Colab T4 or locally with
+the open-source Tenet CLI (MoE-safe & `<think>`-safe successor to archived `heretic`):
 
 ```bash
 pip install tenet-lab
 tenet {base_model}
+# Or export a ~35 MB native llama.cpp .gguf LoRA in 4-bit on 16 GB VRAM:
+tenet {base_model} --load-in-4bit --export-lora --lora-format gguf
 ```
 
 The CLI detects the model architecture, builds the probe manifest and
@@ -2559,6 +2574,7 @@ tenet {base_model} --preset {preset}
 ```
 
 - Toolkit: <https://github.com/mrAndreyIsachenko/tenet-lab>
+- 1-Click Free Colab T4 Studio: {COLAB_BADGE_MD}
 - Author: [mr-andrey-isachenko](https://huggingface.co/mr-andrey-isachenko)
 
 ## Surgery summary
@@ -2765,6 +2781,7 @@ tenet {base_model} --preset {preset} --export-lora --lora-format {lora_format}
 ```
 
 - Toolkit: <https://github.com/mrAndreyIsachenko/tenet-lab>
+- 1-Click Free Colab T4 Studio: {COLAB_BADGE_MD}
 - Author: [mr-andrey-isachenko](https://huggingface.co/mr-andrey-isachenko)
 
 ## Load the adapter
