@@ -72,7 +72,7 @@ ECOSYSTEM: list[dict[str, str]] = [
 
 DEFAULT_TERMINAL_SCENES: dict[str, dict[str, Any]] = {
     "tenet": {
-        "title": "zsh — tenet-lab v0.2.0 (Apple M-Series / CUDA)",
+        "title": "zsh — tenet-lab v0.3.1 (Apple M-Series / CUDA)",
         "cmd_bin": "tenet",
         "cmd_args": "Qwen/Qwen3.6-35B-A3B --export-lora --lora-format gguf --pareto",
         "lines": [
