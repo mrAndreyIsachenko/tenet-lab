@@ -1,7 +1,8 @@
-# Tenet Lab (`tenet-lab`)
+# Tenet Lab (`tenet-lab`) — MoE & `<think>` LLM Abliteration, Unslop & GGUF LoRA CLI
 
-**Capability-verified customization (`tenet` CLI) and quantization-safe `GGUF` / `FP8` / `NVFP4` export for `<think>`, Sparse MoE, Looped MoE, and Dense LLMs (`3B`–`125B`) — tune style, terseness, and false-refusal boundaries with a reproducible `tenet_report.json` (`tenet.inspector.v1`) audit instead of the `-9.03 pt` MMLU-Pro drop observed on uniform rank-1 abliteration (`huihui-ai` baseline).**
+**Open-source Python LLM abliteration & unslop CLI (`pip install tenet-lab`, `Apache-2.0`) and quantization-safe `GGUF` / `FP8` / `NVFP4` export for `<think>`, Sparse MoE, Looped MoE, and Dense models (`3B`–`125B`). Remove false refusals and sycophantic filler or export a `~35 MB` native `llama.cpp` `.gguf` LoRA in `~60s` with a reproducible `tenet_report.json` (`tenet.inspector.v1`) audit — an MoE-safe alternative to uniform rank-1 abliteration (`-9.03 pt` MMLU-Pro drop) and `heretic-llm` (`IndexError` on packed 3D-MoE).**
 
+[![Website](https://img.shields.io/badge/Website-tenet--lab.org-0F172A.svg)](https://tenet-lab.org)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Preprint DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24705758.svg)](https://doi.org/10.5281/zenodo.24705758)
 [![HAL Preprint](https://img.shields.io/badge/HAL-hal--05889094-1f4e79.svg)](https://hal.science/hal-05889094)
@@ -10,7 +11,7 @@
 [![PyPI](https://img.shields.io/pypi/v/tenet-lab.svg)](https://pypi.org/project/tenet-lab/)
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/mrAndreyIsachenko/tenet-lab/blob/main/notebooks/tenet_1click_colab_t4.ipynb)
 [![Tenet Foundry](https://img.shields.io/badge/Tenet_Foundry-Dataset_Linter_%26_SFT%2FDPO-DF7C59)](https://foundry.tenet-lab.org)
-[![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB.svg)](pyproject.toml)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](pyproject.toml)
 [![CI](https://github.com/mrAndreyIsachenko/tenet-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/mrAndreyIsachenko/tenet-lab/actions/workflows/ci.yml)
 [![Hypotheses H1–H19](https://img.shields.io/badge/Hypotheses_H1--H19-18%2F19_Verified-success.svg)](reports/sprint1/summary.md)
 [![Hugging Face Space](https://img.shields.io/badge/HF_Space-FP8_Abliteration_Inspector-yellow.svg)](https://huggingface.co/spaces/mr-andrey-isachenko/fp8-abliteration-inspector)

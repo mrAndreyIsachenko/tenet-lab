@@ -31,9 +31,14 @@ pinned: false
 
 # Tenet Lab — Surgical De-Refusal, Unslop & CKA-Protected Quantization
 
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/mrAndreyIsachenko/tenet-lab/blob/main/notebooks/tenet_1click_colab_t4.ipynb) [![PyPI](https://img.shields.io/pypi/v/tenet-lab.svg)](https://pypi.org/project/tenet-lab/) [![GitHub Stars](https://img.shields.io/github/stars/mrAndreyIsachenko/tenet-lab?style=social)](https://github.com/mrAndreyIsachenko/tenet-lab) [![Tenet Foundry](https://img.shields.io/badge/Tenet_Foundry-Dataset_Linter_%26_SFT%2FDPO-DF7C59)](https://foundry.tenet-lab.org)
+[![Website](https://img.shields.io/badge/Website-tenet--lab.org-0F172A.svg)](https://tenet-lab.org) [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/mrAndreyIsachenko/tenet-lab/blob/main/notebooks/tenet_1click_colab_t4.ipynb) [![PyPI](https://img.shields.io/pypi/v/tenet-lab.svg)](https://pypi.org/project/tenet-lab/) [![GitHub Stars](https://img.shields.io/github/stars/mrAndreyIsachenko/tenet-lab?style=social)](https://github.com/mrAndreyIsachenko/tenet-lab) [![Tenet Foundry](https://img.shields.io/badge/Tenet_Foundry-Dataset_Linter_%26_SFT%2FDPO-DF7C59)](https://foundry.tenet-lab.org)
 
-> ⚡ **Run Tenet on any custom model or merge (`Apache-2.0` successor to archived `heretic`):** launch the **[1-Click Free 16 GB Colab T4 `.gguf` LoRA Studio](https://colab.research.google.com/github/mrAndreyIsachenko/tenet-lab/blob/main/notebooks/tenet_1click_colab_t4.ipynb)** or run `pip install -U tenet-lab && tenet <model_id>` locally.
+> ⚡ **Run Tenet on any custom model or merge (`Apache-2.0` successor to archived `heretic`):** launch the **[1-Click Free 16 GB Colab T4 `.gguf` LoRA Studio](https://colab.research.google.com/github/mrAndreyIsachenko/tenet-lab/blob/main/notebooks/tenet_1click_colab_t4.ipynb)**, explore **[tenet-lab.org](https://tenet-lab.org)** & **[Tenet Foundry](https://foundry.tenet-lab.org)**, or run the CLI locally:
+
+```bash
+pip install -U tenet-lab
+tenet Qwen/Qwen3.6-35B-A3B --load-in-4bit --export-lora --lora-format gguf
+```
 
 **Tenet** models are built with **Lancet** (norm-preserving, strata- & tier-aware subspace surgery) + **Gated Unslop GRPO** + **CKA-Protected Mixed-Precision GGUF & Strata-MLX** (router-frozen for MoE, CKA-protected sensitive layers kept at `Q6_K`/`Q8_0` or 6-bit MLX). No `trust_remote_code`, no `auto_map` — drop-in for `llama.cpp`, `ollama`, `LM Studio`, `mlx-lm` / `mlx-vlm` (Apple Silicon), `vLLM`, and `SGLang`.
 

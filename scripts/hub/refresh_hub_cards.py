@@ -478,8 +478,26 @@ def _patch_base_readme(
                 flags=re.DOTALL,
             )
 
-    # 6.4b. Inject or upgrade the solo-lab Like/Follow + Colab callout above the fold.
-    support = _solo_lab_support_callout(HF_NAMESPACE).strip()
+    # 6.4a. Resolve the upstream base model early for Screen #1 + CLI callouts.
+    try:
+        parsed_fm = yaml.safe_load(fm_raw) or {}
+    except yaml.YAMLError:
+        parsed_fm = {}
+    raw_bm = parsed_fm.get("base_model") if isinstance(parsed_fm, dict) else None
+    if isinstance(raw_bm, list):
+        raw_bm = raw_bm[0] if raw_bm else None
+    resolved_bm = (
+        str(raw_bm)
+        if isinstance(raw_bm, str) and raw_bm
+        else (
+            BASE_MODELS.get(model_id)
+            or _load_day0_specs_safe().get(model_id, {}).get("base_model")
+            or f"{HF_NAMESPACE}/{model_id}"
+        )
+    )
+
+    # 6.4b. Inject or upgrade the solo-lab Like/Follow + CLI/Foundry CTA above the fold.
+    support = _solo_lab_support_callout(HF_NAMESPACE, base_model=resolved_bm).strip()
     if "Independent 1-person research lab" not in body:
         insert_at = -1
         for marker in ("\n> **Official GGUF", "\n## "):
@@ -491,13 +509,13 @@ def _patch_base_readme(
             body = f"{body.rstrip()}\n\n{support}\n"
         else:
             body = body[:insert_at] + "\n" + support + "\n\n" + body[insert_at:].lstrip("\n")
-    elif "Free 16 GB Colab T4" not in body:
-        body = re.sub(
-            r"> ❤️ \*\*Independent 1-person research lab:\*\*[^\n]*(?:\n> [^\n]*)*",
-            lambda _m: support,
-            body,
-            count=1,
+    elif "https://tenet-lab.org" not in body[:3500]:
+        old_support_pat = (
+            r"> ❤️ \*\*Independent 1-person research lab:\*\*[^\n]*"
+            r"(?:\n> [^\n]*)*"
+            r"(?:\n\n```bash\npip install (?:-U )?tenet-lab\n[^\n]+\n```)?"
         )
+        body = re.sub(old_support_pat, lambda _m: support, body, count=1)
 
     # 6.5. Inject or upgrade Official GGUF + anti-bot banner on parent repo
     banner = _gguf_callout_section(model_id, HF_NAMESPACE).strip()
@@ -550,24 +568,6 @@ def _patch_base_readme(
             )
         else:
             body = f"{body.rstrip()}\n\n{basalt_sec}\n"
-
-    # 7. Resolve the upstream base model for the CLI callout.
-    try:
-        parsed_fm = yaml.safe_load(fm_raw) or {}
-    except yaml.YAMLError:
-        parsed_fm = {}
-    raw_bm = parsed_fm.get("base_model") if isinstance(parsed_fm, dict) else None
-    if isinstance(raw_bm, list):
-        raw_bm = raw_bm[0] if raw_bm else None
-    resolved_bm = (
-        str(raw_bm)
-        if isinstance(raw_bm, str) and raw_bm
-        else (
-            BASE_MODELS.get(model_id)
-            or _load_day0_specs_safe().get(model_id, {}).get("base_model")
-            or f"{HF_NAMESPACE}/{model_id}"
-        )
-    )
 
     # 8. Inject or refresh the Tenet CLI callout section.
     cli_sec = _tenet_cli_callout_section(resolved_bm, is_moe=_is_moe_for_card(model_id)).strip()

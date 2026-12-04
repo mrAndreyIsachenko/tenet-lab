@@ -4,14 +4,52 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tenet-lab"
-version = "0.3.4"
-description = "Training-free subspace weight surgery CLI (tenet) & quantization-safe GGUF / FP8 / NVFP4 foundry for <think>, Sparse MoE & Dense LLMs."
+version = "0.3.5"
+description = "LLM abliteration & unslop CLI (tenet): training-free MoE & <think> weight surgery, native llama.cpp GGUF LoRA, FP8 & NVFP4 export."
 readme = "README.md"
 license = { file = "LICENSE" }
 authors = [
     { name = "Andrey Isachenko" },
 ]
-requires-python = ">=3.12,<3.14"
+requires-python = ">=3.11,<3.14"
+keywords = [
+    "abliteration",
+    "llm",
+    "uncensored-llm",
+    "heretic",
+    "weight-surgery",
+    "unslop",
+    "moe",
+    "mixture-of-experts",
+    "gguf",
+    "llama-cpp",
+    "lora",
+    "fp8",
+    "nvfp4",
+    "qwen",
+    "vllm",
+    "mlx",
+    "ollama",
+    "quantization",
+    "mechanistic-interpretability",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Environment :: GPU :: NVIDIA CUDA",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
 dependencies = [
     "numpy>=2.0.0,<3.0.0",
     "pyyaml>=6.0.2,<7.0.0",
@@ -57,9 +95,13 @@ eval = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/mrAndreyIsachenko/tenet-lab"
+Homepage = "https://tenet-lab.org"
+Documentation = "https://github.com/mrAndreyIsachenko/tenet-lab#readme"
 Foundry = "https://foundry.tenet-lab.org"
 Repository = "https://github.com/mrAndreyIsachenko/tenet-lab"
+Issues = "https://github.com/mrAndreyIsachenko/tenet-lab/issues"
+Changelog = "https://github.com/mrAndreyIsachenko/tenet-lab/releases"
+"Hugging Face" = "https://huggingface.co/mr-andrey-isachenko"
 PyPI = "https://pypi.org/project/tenet-lab/"
 
 [project.scripts]
@@ -86,7 +128,7 @@ addopts = "-q --strict-markers"
 
 [tool.ruff]
 line-length = 100
-target-version = "py312"
+target-version = "py311"
 src = ["src", "tests"]
 extend-exclude = ["results"]
 

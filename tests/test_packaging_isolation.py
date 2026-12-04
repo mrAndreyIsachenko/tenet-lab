@@ -94,6 +94,14 @@ def test_pyproject_dependency_groups() -> None:
     only_include = data["tool"]["hatch"]["build"]["targets"]["sdist"]["only-include"]
     assert "results" not in only_include
 
+    assert project["requires-python"] == ">=3.11,<3.14"
+    assert {"abliteration", "heretic", "moe", "gguf", "lora", "unslop"}.issubset(
+        set(project["keywords"])
+    )
+    assert len(project["classifiers"]) >= 12
+    assert project["urls"]["Homepage"] == "https://tenet-lab.org"
+    assert {"Documentation", "Issues", "Changelog", "Foundry"}.issubset(project["urls"].keys())
+
 
 def test_zero_torch_and_numpy_isolation_for_data_gate_and_tenet_lint(tmp_path: Path) -> None:
     """Ensure sml.data.phase_segmenter, contrastive_gate, and tenet lint run with torch=None."""
