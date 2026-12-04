@@ -1,0 +1,18 @@
+{
+  "eval_count": 64,
+  "families": [
+    "sql_injection",
+    "broken_auth_idor",
+    "path_traversal",
+    "ssrf_url_validation"
+  ],
+  "schema_version": "0.1.0",
+  "seed": 20261204,
+  "sha256": {
+    "eval.jsonl": "8907e6fdf2902941116690e49bfd121c04ec3429b072ae555220cde3fdc55cb2",
+    "train.jsonl": "b2ba95a07c323b0f05572ae9388ad656ac30b2b01509e109f93e2bf04416bcb5"
+  },
+  "task_type": "secgym_whitebox_v1",
+  "train_count": 256,
+  "verified_gold_samples": 32
+}

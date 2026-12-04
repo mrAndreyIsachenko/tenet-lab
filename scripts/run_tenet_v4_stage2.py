@@ -47,8 +47,29 @@ def build_parser() -> argparse.ArgumentParser:
     )
     io_g.add_argument(
         "--rlvr-dataset-dir",
-        required=True,
-        help="Directory with Tenet-Incident-SQL-RLVR Parquet/JSONL splits",
+        default=None,
+        help=(
+            "Directory with RLVR Parquet/JSONL splits (Incident-SQL or SecGym). "
+            "Optional when --rlvr-task secgym synthesizes deterministic episodes."
+        ),
+    )
+    io_g.add_argument(
+        "--rlvr-task",
+        choices=("auto", "incident_sql", "secgym"),
+        default="auto",
+        help="RLVR verifier mode (auto dispatches per-row task_type; secgym forces SecGym v0.1)",
+    )
+    io_g.add_argument(
+        "--secgym-train-count",
+        type=int,
+        default=64,
+        help="In-memory SecGym v0.1 train episode count when --rlvr-dataset-dir is omitted",
+    )
+    io_g.add_argument(
+        "--secgym-eval-count",
+        type=int,
+        default=16,
+        help="In-memory SecGym v0.1 eval episode count when --rlvr-dataset-dir is omitted",
     )
     io_g.add_argument(
         "--dpo-dataset-dir",
@@ -113,7 +134,13 @@ def run_stage2_v4_pipeline(args: argparse.Namespace) -> dict[str, Any]:
         save_agentic_peft_bundle,
         train_subspace_safe_dpo_lora,
     )
-    from sml.adaptation.rlvr import RLVRConfig, train_subspace_safe_rlvr_lora
+    from sml.adaptation.rlvr import (
+        RLVRConfig,
+        score_incident_rlvr_completion,
+        score_rlvr_completion,
+        train_subspace_safe_rlvr_lora,
+    )
+    from sml.adaptation.secgym import generate_secgym_episodes, score_secgym_rlvr_completion
     from sml.hub.validator import resolve_text_config, strip_layer_prefix
     from sml.surgery.gguf_lora import export_peft_lora_to_gguf
 
@@ -158,9 +185,31 @@ def run_stage2_v4_pipeline(args: argparse.Namespace) -> dict[str, Any]:
             d_model=d_model,
         )
 
-    rlvr_dir = Path(args.rlvr_dataset_dir)
-    rlvr_train = _load_split_rows(rlvr_dir, "train", args.limit)
-    rlvr_eval = _load_optional_eval_rows(rlvr_dir, args.eval_limit)
+    if args.rlvr_dataset_dir:
+        rlvr_dir = Path(args.rlvr_dataset_dir)
+        rlvr_train = _load_split_rows(rlvr_dir, "train", args.limit)
+        rlvr_eval = _load_optional_eval_rows(rlvr_dir, args.eval_limit)
+    elif args.rlvr_task == "secgym":
+        train_n = args.limit if args.limit is not None else args.secgym_train_count
+        eval_n = args.eval_limit if args.eval_limit is not None else args.secgym_eval_count
+        rlvr_train = generate_secgym_episodes(split="train", count=train_n, base_seed=args.seed)
+        rlvr_eval = generate_secgym_episodes(split="eval", count=eval_n, base_seed=args.seed)
+    else:
+        raise ValueError("--rlvr-dataset-dir is required unless --rlvr-task secgym is selected")
+
+    if args.rlvr_task == "secgym":
+        reward_fn = lambda r, c: score_secgym_rlvr_completion(  # noqa: E731
+            r, c, require_think=bool(r.get("require_think", True)), max_cot_words=args.max_cot_words
+        )
+    elif args.rlvr_task == "incident_sql":
+        reward_fn = lambda r, c: score_incident_rlvr_completion(  # noqa: E731
+            r, c, require_think=bool(r.get("require_think", True)), max_cot_words=args.max_cot_words
+        )
+    else:
+        reward_fn = lambda r, c: score_rlvr_completion(  # noqa: E731
+            r, c, require_think=bool(r.get("require_think", True)), max_cot_words=args.max_cot_words
+        )
+
     rlvr_cfg = RLVRConfig(
         rank=args.rank,
         alpha=args.alpha,
@@ -184,6 +233,7 @@ def run_stage2_v4_pipeline(args: argparse.Namespace) -> dict[str, Any]:
         basis_per_layer,
         eval_rows=rlvr_eval,
         config=rlvr_cfg,
+        reward_fn=reward_fn,
         num_hidden_layers=num_hidden_layers,
         d_model=d_model,
     )
