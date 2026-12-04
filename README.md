@@ -4,7 +4,7 @@
 
 [![Website](https://img.shields.io/badge/Website-tenet--lab.org-0F172A.svg)](https://tenet-lab.org)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Preprint DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24705758.svg)](https://doi.org/10.5281/zenodo.24705758)
+[![Preprint DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24845085.svg)](https://doi.org/10.5281/zenodo.24845085)
 [![HAL Preprint](https://img.shields.io/badge/HAL-hal--05889094-1f4e79.svg)](https://hal.science/hal-05889094)
 [![ORCID](https://img.shields.io/badge/ORCID-0009--0008--0461--4954-a6ce39.svg)](https://orcid.org/0009-0008-0461-4954)
 [![Software DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24705522.svg)](https://doi.org/10.5281/zenodo.24705522)
