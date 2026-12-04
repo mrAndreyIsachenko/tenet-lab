@@ -1,4 +1,4 @@
-.PHONY: help sync test lint format verify-h1 verify-env compare-adaptation run-surgery verify-h9 verify-h10 verify-h11 verify-h12 build-tenet train-smoke profile-h2-local gpu-smoke smoke report clean pod-preflight pod-sync-daemon pod-sync-stop pod-launch pod-wait pod-logs nebius-preflight nebius-start nebius-stop nebius-reconfigure-wave1 nebius-reconfigure-wave2 nebius-status nebius-logs nebius-logs-follow nebius-s3-pull nebius-mlflow-backfill nebius-up nebius-down nebius-iac-validate nebius-wait-and-stop
+.PHONY: help sync test lint format verify-h1 verify-env compare-adaptation run-surgery verify-h9 verify-h10 verify-h11 verify-h12 build-tenet train-smoke profile-h2-local gpu-smoke smoke report clean pod-preflight pod-sync-daemon pod-sync-stop pod-launch pod-wait pod-logs nebius-preflight nebius-start nebius-stop nebius-reconfigure-wave1 nebius-reconfigure-wave2 nebius-status nebius-logs nebius-logs-follow nebius-s3-pull h2h-pull nebius-mlflow-backfill nebius-up nebius-down nebius-iac-validate nebius-wait-and-stop
 
 HARNESS ?= harness
 POD_HOST ?=
@@ -200,6 +200,10 @@ nebius-reconfigure-wave2:
 nebius-s3-pull:
 	@bash -c 'set -a; [ -f .env.nebius ] && source .env.nebius; set +a; \
 	NEBIUS_LOCAL_RESULTS_DIR="$(CURDIR)/results" bash scripts/remote/nebius_ctl.sh s3-sync-down'
+
+h2h-pull:
+	@bash -c 'set -a; [ -f .env ] && source .env; [ -f .env.nebius ] && source .env.nebius; set +a; \
+	UV_NO_SYNC=1 uv run --no-sync python scripts/eval/sync_h2h_staging.py pull --results-root "$(CURDIR)/results" --ssh-host "$${POD_HOST:-$${NEBIUS_SSH_HOST}}"'
 
 nebius-mlflow-backfill:
 	@bash -c 'set -a; [ -f .env.nebius ] && source .env.nebius; set +a; uv run python scripts/hub/backfill_mlflow_history.py'

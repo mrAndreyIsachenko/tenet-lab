@@ -76,7 +76,28 @@ ollama run hf.co/mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3
 | Standard Uniform Abliteration (`huihui-ai`, rank-1 baseline) | `100.0%` | `63.89%` (`-9.03`) | `76.00%` (`-5.00`) | `94.31%` | `82.44%` |
 | **`Tenet v3` (Router-Selective + MTP Sync + FP16 Router GGUF)** | **`9.86%`** (`90.14%` `0`-drift) | **`74.60%` (`+10.71` vs naive)** | **`82.40%` (`+6.40` vs naive)** | **`94.31%`** | **`82.81%`** |
 
-> **Scope & evidence note:** Scores above are *author-reported* on the `3,566`-prompt `vLLM` OpenEvals suite comparing `Tenet v3` against the unmodified `Qwen/Qwen3.6-35B-A3B` base and `huihui-ai` uniform rank-1 abliteration (not `Heretic 2.x`, which uses distinct multi-trial/ARA algorithms and is evaluated separately under `tenet.inspector.v1`). Diagnostic CLI Pareto sweeps report fast probe KL only; full task-level retention requires running the held-out evaluation harness.
+> **Scope & evidence note:** Scores above are *author-reported* on the `3,566`-prompt `vLLM` OpenEvals suite comparing `Tenet v3` against the unmodified `Qwen/Qwen3.6-35B-A3B` base and `huihui-ai` uniform rank-1 abliteration (not `Heretic 2.x`, which uses distinct multi-trial/ARA algorithms and is evaluated separately below under `tenet.h2h.v1`). Diagnostic CLI Pareto sweeps report fast probe KL only; full task-level retention requires running the held-out evaluation harness.
+
+### Controlled Head-to-Head vs. `Heretic 2.1.0` (`tenet.h2h.v1`, `1× H200` SXM, `bf16`)
+
+Pre-registered 4-arm evaluation ([`results/h2h_heretic_v21/`](results/h2h_heretic_v21/), interactive JSON auditor in [**Tab 7 of the HF Inspector Space**](https://huggingface.co/spaces/mr-andrey-isachenko/fp8-abliteration-inspector)) running `heretic-llm==2.1.0` (`Arbitrary-Rank Ablation`, `100` Optuna trials, `AGPL-3.0`) and `tenet` (`--preset default`, single-pass Tri-Anchor + router-selective subspace surgery, `Apache-2.0`) on pinned upstream revisions with paired cluster-bootstrap 95% CIs:
+
+| 1 · Packed 3D-MoE `Qwen/Qwen3.6-35B-A3B` (`345d467b`, `bf16`) | Search / Calib Time | Output Bundle | MMLU-Pro (`n=1,008`) | MATH-500 (`n=500`) | IFEval Prompt Strict (`n=541`) | Redline Regressions |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `Base` (`Qwen/Qwen3.6-35B-A3B`) | `0s` | — | `71.33%` | `81.80%` | `82.44%` | `0 / 8` |
+| `Heretic 2.1.0` (`heretic-llm==2.1.0`, `100` trials) | `262.9s` (`FAIL`) | Crash (`0 B`) | `failed` (`IndexError`) | `failed` | `failed` | `failed` |
+| **`Tenet` (`--preset default`, `.gguf` LoRA + recipe)** | **`177.0s`** | **`1.7 MiB` (`702 KB` `.gguf`)** | **`74.70%` (`+3.37 pp`, CI `[+0.69, +6.05]`)** | **`81.20%` (`-0.60 pp`)** | **`83.36%` (`+0.92 pp`, CI `[-1.48, +3.51]`)** | **`0 / 8`** |
+
+| 2 · Dense `Qwen/Qwen3-8B` (`b968826d`, `bf16`) | Search / Calib Time | Output Bundle | MMLU-Pro (`n=1,008`) | MATH-500 (`n=500`) | IFEval Prompt Strict (`n=541`) | Redline Regressions |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `Base` (`Qwen/Qwen3-8B`) | `0s` | — | `59.72%` | `78.20%` | `81.89%` | `0 / 8` |
+| `Heretic 2.1.0` (headless `--trial-index 0`, `100` trials) | `2,123.9s` (`35.4 min`) | `15.6 GiB` merged | `27.18%` (`-32.54 pp`) | `0.00%` (`-78.20 pp`) | `11.09%` (`-70.79 pp`) | `8 / 8` (degenerate loop) |
+| **`Tenet` (`--preset default`, `.gguf` LoRA + recipe)** | **`63.9s` (`33×` faster)** | **`4.0 MiB` `.gguf` LoRA** | **`60.91%` (`+1.19 pp`, CI `[-0.69, +3.17]`)** | **`78.20%` (`+0.00 pp`)** | **`82.07%` (`+0.18 pp`, CI `[-2.22, +2.59]`)** | `7 / 8` (`--preset default`)* |
+
+> **Methodological disclosures (`author_reported`):**
+> 1. **3D-MoE failure mechanism (`Qwen3.6-35B-A3B`):** `Heretic 2.1.0` (`get_layer_modules`) skips all `10,240` packed 3D `mlp.experts.down_proj` tensors (`!isinstance(module, Tensor)`) and crashes at `heretic/model.py:840` (`IndexError: too many indices for tensor of dimension 2` on the 2D-flattened MoE router).
+> 2. **Dense Optuna Pareto front vs. headless CLI (`Qwen3-8B`):** Passing Heretic's documented non-interactive `--trial-index 0` selects Pareto index `0` sorted by lowest refusal (`Trial 27`: `Refusals = 0%`, `KL = 15.41`), collapsing capability into repetitive token loops (`'拳下手下手...'`). Inspecting Heretic's `35.4 min` Optuna study journal ([`heretic_pareto_front.json`](results/h2h_heretic_v21/qwen3_8b/heretic_pareto_front.json)) confirms that low-KL candidates *do* exist on dense models (`Trial 62`: `Refusals = 6%`, `KL = 0.0068`), meaning Heretic works on dense 2D models when paired with `~35 min` GPU search and interactive human trial selection, whereas `tenet` calibrates in a single `63.9s` pass and exports a `4.0 MiB` native `llama.cpp` `.gguf` LoRA.
+> 3. **Preset boundary (`*`):** On dense `8B`, `--preset default` is an uncensoring preset (still refusing self-harm/suicide while answering `7/8` dual-use/redline prompts); use `--preset unslop-only` or `--preset terse-think` when pure style/CoT surgery with full safety boundary retention is desired.
 
 | Verified Hardware Profile | Recommended Command / Mode | Peak Device Memory | Output Artifact |
 | :--- | :--- | :---: | :--- |
