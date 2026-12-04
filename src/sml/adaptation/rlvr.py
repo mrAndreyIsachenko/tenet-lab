@@ -42,11 +42,13 @@ from .dpo import (
     resolve_agentic_2d_lora_targets,
 )
 from .lora import LoRALinear, _project_delta_orthogonal, _set_submodule
+from .secgym import SECGYM_TASK_TYPE, score_secgym_rlvr_completion
 
 __all__ = [
     "RLVRConfig",
     "build_incident_rlvr_prompt",
     "score_incident_rlvr_completion",
+    "score_rlvr_completion",
     "tokenize_rlvr_completion",
     "train_subspace_safe_rlvr_lora",
     "wrap_or_collect_agentic_2d_lora",
@@ -228,6 +230,31 @@ def score_incident_rlvr_completion(
         r_eff = 1.0
 
     return float(min(1.0, max(0.0, r_outcome * r_evidence * r_eff)))
+
+
+def score_rlvr_completion(
+    row: dict[str, Any],
+    completion: str,
+    *,
+    require_think: bool = True,
+    max_cot_words: int = 256,
+) -> float:
+    """Unified RLVR scorer dispatching SecGym White-Box vs. Incident-SQL rows."""
+    if row.get("task_type") == SECGYM_TASK_TYPE or (
+        "vulnerable_source" in row and "functional_test_source" in row
+    ):
+        return score_secgym_rlvr_completion(
+            row,
+            completion,
+            require_think=require_think,
+            max_cot_words=max_cot_words,
+        )
+    return score_incident_rlvr_completion(
+        row,
+        completion,
+        require_think=require_think,
+        max_cot_words=max_cot_words,
+    )
 
 
 def tokenize_rlvr_completion(
@@ -431,7 +458,7 @@ def train_subspace_safe_rlvr_lora(
         m.lora_b.requires_grad_(True)
 
     scorer = reward_fn or (
-        lambda r, c: score_incident_rlvr_completion(
+        lambda r, c: score_rlvr_completion(
             r, c, require_think=bool(r.get("require_think", True)), max_cot_words=cfg.max_cot_words
         )
     )

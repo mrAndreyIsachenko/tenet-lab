@@ -37,6 +37,7 @@ mods = [
     'sml.adaptation.lora',
     'sml.adaptation.dpo',
     'sml.adaptation.rlvr',
+    'sml.adaptation.secgym',
     'sml.hub.model_card',
     'sml.evals',
     'sml.evals.agentic_bench',
