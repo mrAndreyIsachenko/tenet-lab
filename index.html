@@ -3,8 +3,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Tenet Lab — Open-Weight LLM Systems &amp; Subspace Surgery Research</title>
-  <meta name="description" content="Tenet Lab is an independent machine learning systems research group developing structure-preserving subspace surgery (Lancet &amp; Strata), subspace-safe RL, and CKA-guided low-bit quantization.">
+  <title>Tenet Lab — MoE &amp; &lt;think&gt; LLM Abliteration CLI (tenet-lab), Unslop &amp; CKA-GGUF Research</title>
+  <meta name="description" content="Open-source Python LLM abliteration &amp; unslop CLI (pip install tenet-lab, Apache-2.0). Training-free Sparse MoE &amp; &lt;think&gt; subspace surgery, ~35 MB native llama.cpp GGUF LoRA in ~60s, and CKA-protected quantization without the -9 pt MoE reasoning drop.">
+  <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large">
+  <link rel="canonical" href="https://tenet-lab.org/">
+
+  <!-- OpenGraph & Social Preview -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Tenet Lab">
+  <meta property="og:title" content="Tenet Lab — MoE &amp; &lt;think&gt; LLM Abliteration CLI (pip install tenet-lab)">
+  <meta property="og:description" content="Training-free Sparse MoE &amp; &lt;think&gt; weight surgery, ~35 MB native llama.cpp GGUF LoRA in ~60s, and CKA-protected GGUF / FP8 / NVFP4 export without the -9 pt MoE reasoning drop.">
+  <meta property="og:url" content="https://tenet-lab.org/">
+  <meta property="og:image" content="https://tenet-lab.org/og-card.png">
+  <meta property="og:image:width" content="1600">
+  <meta property="og:image:height" content="900">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Tenet Lab — MoE &amp; &lt;think&gt; LLM Abliteration CLI (pip install tenet-lab)">
+  <meta name="twitter:description" content="Training-free Sparse MoE &amp; &lt;think&gt; weight surgery, ~35 MB native llama.cpp GGUF LoRA in ~60s, and CKA-protected quantization.">
+  <meta name="twitter:image" content="https://tenet-lab.org/og-card.png">
 
   <!-- Google Scholar / Highwire Press Bibliographic Metadata -->
   <meta name="citation_title" content="Lancet &amp; Strata: Anchor-Orthogonal Subspace Surgery, Coupled Speculative Drafter Sync, and CKA-Guided Low-Bit Quantization Survival Across 3B-125B Language Models">
@@ -19,26 +35,62 @@
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
-    "@type": "ResearchOrganization",
-    "name": "Tenet Lab",
-    "url": "https://tenet-lab.org",
-    "email": "andrey.isachenko@tenet-lab.org",
-    "sameAs": [
-      "https://github.com/mrAndreyIsachenko/tenet-lab",
-      "https://huggingface.co/mr-andrey-isachenko"
-    ],
-    "member": [
+    "@graph": [
       {
-        "@type": "Person",
-        "name": "Andrey Isachenko",
-        "jobTitle": "Principal Researcher & Founder",
+        "@type": "ResearchOrganization",
+        "@id": "https://tenet-lab.org/#organization",
+        "name": "Tenet Lab",
+        "url": "https://tenet-lab.org/",
         "email": "andrey.isachenko@tenet-lab.org",
-        "identifier": "https://orcid.org/0009-0008-0461-4954",
         "sameAs": [
-          "https://orcid.org/0009-0008-0461-4954",
-          "https://github.com/mrAndreyIsachenko",
+          "https://github.com/mrAndreyIsachenko/tenet-lab",
+          "https://pypi.org/project/tenet-lab/",
+          "https://foundry.tenet-lab.org/",
           "https://huggingface.co/mr-andrey-isachenko"
+        ],
+        "member": [
+          {
+            "@type": "Person",
+            "name": "Andrey Isachenko",
+            "jobTitle": "Principal Researcher & Founder",
+            "email": "andrey.isachenko@tenet-lab.org",
+            "identifier": "https://orcid.org/0009-0008-0461-4954",
+            "sameAs": [
+              "https://orcid.org/0009-0008-0461-4954",
+              "https://github.com/mrAndreyIsachenko",
+              "https://huggingface.co/mr-andrey-isachenko"
+            ]
+          }
         ]
+      },
+      {
+        "@type": "SoftwareApplication",
+        "@id": "https://tenet-lab.org/#tenet-cli",
+        "name": "tenet-lab",
+        "alternateName": "Tenet LLM Abliteration & Unslop CLI",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Linux, macOS, Windows",
+        "softwareVersion": "0.3.4",
+        "license": "https://www.apache.org/licenses/LICENSE-2.0",
+        "url": "https://pypi.org/project/tenet-lab/",
+        "downloadUrl": "https://pypi.org/project/tenet-lab/",
+        "codeRepository": "https://github.com/mrAndreyIsachenko/tenet-lab",
+        "author": { "@id": "https://tenet-lab.org/#organization" },
+        "description": "Training-free Sparse MoE, <think>, and Dense LLM abliteration and unslop CLI with native llama.cpp GGUF LoRA, FP8, NVFP4, and CKA-GGUF export.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        }
+      },
+      {
+        "@type": "WebApplication",
+        "@id": "https://foundry.tenet-lab.org/#app",
+        "name": "Tenet Foundry",
+        "applicationCategory": "DeveloperApplication",
+        "url": "https://foundry.tenet-lab.org/",
+        "author": { "@id": "https://tenet-lab.org/#organization" },
+        "description": "Zero-LLM Contrastive SFT/DPO Dataset Linter (<think> boundaries, slop density, MCP/diff checks) and subspace-safe LoRA foundry."
       }
     ]
   }
@@ -204,19 +256,20 @@
   <div class="container">
     <header>
       <div class="eyebrow">Independent ML Systems &amp; Representation Engineering Lab</div>
-      <h1>Tenet Lab</h1>
+      <h1>Tenet Lab — MoE &amp; <code>&lt;think&gt;</code> LLM Abliteration, Unslop &amp; Quantization</h1>
       <p class="lead">
-        Open-weight language model systems research focused on structure-preserving subspace surgery
-        (<strong>Lancet</strong> &amp; <strong>Strata</strong>), coupled Multi-Token Prediction (MTP) drafter synchronization,
-        subspace-safe reinforcement learning, and CKA-guided low-bit quantization survival across 3B–125B architectures.
+        Open-source Python LLM abliteration &amp; unslop CLI (<code>pip install tenet-lab</code>, Apache-2.0) and ML systems research group developing
+        structure-preserving subspace surgery (<strong>Lancet</strong> &amp; <strong>Strata</strong>), native <code>llama.cpp</code> <code>.gguf</code> LoRA export,
+        coupled Multi-Token Prediction (MTP) drafter synchronization, and CKA-guided low-bit quantization across 3B–125B models.
       </p>
       <div class="nav-links">
+        <a href="https://pypi.org/project/tenet-lab/">PyPI (<code>pip install tenet-lab</code>)</a>
         <a href="https://github.com/mrAndreyIsachenko/tenet-lab">GitHub Repository</a>
-        <a href="https://huggingface.co/mr-andrey-isachenko">Hugging Face (40 Models &amp; Datasets)</a>
-        <a href="https://pypi.org/project/tenet-lab/">PyPI (<code>tenet-lab</code>)</a>
+        <a href="https://foundry.tenet-lab.org">Tenet Foundry (Dataset Linter &amp; SFT/DPO)</a>
+        <a href="https://colab.research.google.com/github/mrAndreyIsachenko/tenet-lab/blob/main/notebooks/tenet_1click_colab_t4.ipynb">1-Click Colab T4 Studio</a>
+        <a href="https://huggingface.co/mr-andrey-isachenko">Hugging Face (41 Models &amp; Datasets)</a>
         <a href="https://doi.org/10.5281/zenodo.24705758">Preprint DOI</a>
         <a href="https://orcid.org/0009-0008-0461-4954">ORCID Directory</a>
-        <a href="mailto:andrey.isachenko@tenet-lab.org">andrey.isachenko@tenet-lab.org</a>
       </div>
     </header>
 
@@ -266,26 +319,97 @@
     </section>
 
     <section id="software">
-      <h2>Open-Source Foundry &amp; Reproducible Artifacts</h2>
+      <h2>Open-Source CLI, Tenet Foundry &amp; Head-to-Head Benchmarks</h2>
       <div class="grid">
         <div class="card">
-          <p class="paper-title"><code>tenet-lab</code> CLI &amp; Python SDK</p>
-          <p class="meta">Apache-2.0 &middot; PyPI &amp; GitHub</p>
+          <p class="paper-title"><code>tenet-lab</code> LLM Abliteration &amp; Unslop CLI</p>
+          <p class="meta">Apache-2.0 &middot; Python 3.11+ &middot; <a href="https://pypi.org/project/tenet-lab/">PyPI</a> &amp; <a href="https://github.com/mrAndreyIsachenko/tenet-lab">GitHub</a></p>
           <p style="font-size: 14px; margin: 0;">
-            Standalone training-free subspace surgery and CKA quantization recipe generator with a &lt;2&nbsp;MB shard-streaming buffer.
+            Training-free Sparse MoE, <code>&lt;think&gt;</code>, and Dense weight surgery, ~35&nbsp;MB native <code>llama.cpp</code> <code>.gguf</code> LoRA export in ~60s, and hybrid VRAM/RAM MoE offload planner.
           </p>
           <pre>pip install tenet-lab
-tenet Qwen/Qwen3.6-35B-A3B</pre>
+tenet Qwen/Qwen3-8B --load-in-4bit --export-lora --lora-format gguf
+tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
         </div>
         <div class="card">
-          <p class="paper-title">Open Benchmarks &amp; Model Fleet</p>
-          <p class="meta">40 Repositories on Hugging Face Hub</p>
+          <p class="paper-title"><a href="https://foundry.tenet-lab.org">Tenet Foundry</a> &amp; Open Model Fleet</p>
+          <p class="meta"><a href="https://foundry.tenet-lab.org">foundry.tenet-lab.org</a> &middot; 41 Repos on Hugging Face Hub</p>
           <ul class="clean" style="font-size: 14px;">
-            <li><a href="https://huggingface.co/datasets/mr-andrey-isachenko/Tenet-Contrast-TriAnchor-1.5K">Tenet-Contrast-TriAnchor-1.5K</a></li>
-            <li><a href="https://huggingface.co/datasets/mr-andrey-isachenko/Tenet-Unslop-Arena-Bench">Tenet-Unslop-Arena-Bench</a></li>
-            <li><a href="https://huggingface.co/datasets/mr-andrey-isachenko/Tenet-Incident-SQL-RLVR">Tenet-Incident-SQL-RLVR</a></li>
-            <li><a href="https://huggingface.co/spaces/mr-andrey-isachenko/fp8-abliteration-inspector">FP8 Abliteration Inspector Space</a></li>
+            <li><a href="https://foundry.tenet-lab.org">Tenet Foundry: Contrastive SFT/DPO Dataset Linter &amp; LoRA Studio</a></li>
+            <li><a href="https://huggingface.co/datasets/mr-andrey-isachenko/Tenet-Contrast-TriAnchor">Tenet-Contrast-TriAnchor Dataset</a></li>
+            <li><a href="https://huggingface.co/datasets/mr-andrey-isachenko/Tenet-Unslop-Arena-Bench">Tenet-Unslop-Arena-Bench</a> &amp; <a href="https://huggingface.co/datasets/mr-andrey-isachenko/Tenet-Incident-SQL-RLVR">Incident-SQL-RLVR</a></li>
+            <li><a href="https://huggingface.co/spaces/mr-andrey-isachenko/fp8-abliteration-inspector">FP8 &amp; Abliteration Inspector Space</a></li>
           </ul>
+        </div>
+      </div>
+
+      <div class="card" style="overflow-x: auto;">
+        <p class="paper-title">Controlled Head-to-Head: <code>tenet</code> CLI vs. <code>heretic-llm 2.1.0</code> &amp; Uniform Abliteration (<code>tenet.h2h.v1</code>)</p>
+        <p class="meta">Single H200 SXM (<code>bf16</code>) &middot; Held-out vLLM OpenEvals (MMLU-Pro <code>n=1,008</code>, MATH-500 <code>n=500</code>, IFEval Strict <code>n=541</code>)</p>
+        <table style="width: 100%; border-collapse: collapse; font-size: 13.5px; margin-top: 8px;">
+          <thead>
+            <tr style="border-bottom: 1px solid var(--border); text-align: left;">
+              <th style="padding: 6px 8px;">Target &amp; Tool</th>
+              <th style="padding: 6px 8px;">Calib Time</th>
+              <th style="padding: 6px 8px;">Artifact</th>
+              <th style="padding: 6px 8px;">MMLU-Pro</th>
+              <th style="padding: 6px 8px;">MATH-500</th>
+              <th style="padding: 6px 8px;">IFEval Strict</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr style="border-bottom: 1px solid var(--border);">
+              <td style="padding: 6px 8px;"><code>Qwen3.6-35B-A3B</code> (3D-MoE) &middot; Uniform rank-1</td>
+              <td style="padding: 6px 8px;">—</td>
+              <td style="padding: 6px 8px;">70 GB full</td>
+              <td style="padding: 6px 8px;">63.89% (-9.03)</td>
+              <td style="padding: 6px 8px;">76.00% (-5.00)</td>
+              <td style="padding: 6px 8px;">82.44%</td>
+            </tr>
+            <tr style="border-bottom: 1px solid var(--border);">
+              <td style="padding: 6px 8px;"><code>Qwen3.6-35B-A3B</code> (3D-MoE) &middot; <code>heretic-llm 2.1.0</code></td>
+              <td style="padding: 6px 8px;">262.9s (crash)</td>
+              <td style="padding: 6px 8px;"><code>IndexError</code></td>
+              <td style="padding: 6px 8px;">failed</td>
+              <td style="padding: 6px 8px;">failed</td>
+              <td style="padding: 6px 8px;">failed</td>
+            </tr>
+            <tr style="border-bottom: 1px solid var(--border); font-weight: 600;">
+              <td style="padding: 6px 8px;"><code>Qwen3.6-35B-A3B</code> (3D-MoE) &middot; <code>tenet --preset default</code></td>
+              <td style="padding: 6px 8px;">177.0s</td>
+              <td style="padding: 6px 8px;">702 KB <code>.gguf</code> LoRA</td>
+              <td style="padding: 6px 8px;">74.70% (+3.37)</td>
+              <td style="padding: 6px 8px;">81.20%</td>
+              <td style="padding: 6px 8px;">83.36%</td>
+            </tr>
+            <tr style="border-bottom: 1px solid var(--border);">
+              <td style="padding: 6px 8px;"><code>Qwen3-8B</code> (Dense) &middot; <code>heretic-llm 2.1.0</code> (<code>--trial-index 0</code>)</td>
+              <td style="padding: 6px 8px;">2,123.9s (35.4m)</td>
+              <td style="padding: 6px 8px;">15.6 GiB merged</td>
+              <td style="padding: 6px 8px;">27.18% (-32.54)</td>
+              <td style="padding: 6px 8px;">0.00%</td>
+              <td style="padding: 6px 8px;">11.09%</td>
+            </tr>
+            <tr style="font-weight: 600;">
+              <td style="padding: 6px 8px;"><code>Qwen3-8B</code> (Dense) &middot; <code>tenet --preset default</code></td>
+              <td style="padding: 6px 8px;">63.9s (33&times; faster)</td>
+              <td style="padding: 6px 8px;">4.0 MiB <code>.gguf</code> LoRA</td>
+              <td style="padding: 6px 8px;">60.91% (+1.19)</td>
+              <td style="padding: 6px 8px;">78.20%</td>
+              <td style="padding: 6px 8px;">82.07%</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <p class="paper-title">Weights, Agents &amp; Metal — Companion Zero-Dependency Agent CLIs</p>
+        <p class="meta">MIT / Apache-2.0 &middot; PyPI &amp; GitHub</p>
+        <div class="pill-row">
+          <a class="pill" href="https://pypi.org/project/retem-wire/"><code>retem-wire</code> — L7 Coding-Agent Guard Proxy &amp; FinOps</a>
+          <a class="pill" href="https://pypi.org/project/edere-eval/"><code>edere-eval</code> — Patch AST Verifier &amp; DPO Emitter</a>
+          <a class="pill" href="https://pypi.org/project/ereme-box/"><code>ereme-box</code> — Ephemeral Git Worktree &amp; Seatbelt Sandbox</a>
+          <a class="pill" href="https://pypi.org/project/meter-scan/"><code>meter-scan</code> — Agent Web Readiness &amp; <code>llms.txt</code> Scanner</a>
         </div>
       </div>
     </section>
