@@ -987,6 +987,13 @@ def test_solo_lab_support_callout_is_above_the_fold() -> None:
     )
     assert "Independent 1-person research lab" in gguf_card
     assert "follow @mr-andrey-isachenko" in gguf_card
+    assert "https://tenet-lab.org" in gguf_card
+    assert "https://foundry.tenet-lab.org" in gguf_card
+    assert (
+        "tenet thinkingmachines/Inkling-2-Mini --load-in-4bit --export-lora --lora-format gguf"
+        in gguf_card
+    )
+    assert gguf_card.index("pip install tenet-lab") < gguf_card.index("## Quant ladder")
 
 
 def test_three_way_comparison_unwraps_nested_scores_and_uses_tenet_header() -> None:

@@ -606,7 +606,8 @@ def process_loom_model(
     nvfp4_pins: list[str] = []
     for tname, (tdims, tdt) in sorted(base_tmap.items()):
         if len(tdims) >= 2 and tdt in {"NVFP4", "MXFP4"}:
-            nvfp4_pins.extend(["--tensor-type", f"^{tname.replace('.', '\\.')}$={tdt}"])
+            escaped_tname = tname.replace(".", r"\.")
+            nvfp4_pins.extend(["--tensor-type", f"^{escaped_tname}$={tdt}"])
     for eq in spec.get("extra_ladder_quants", []):
         eq_name = f"{gguf_spec['file_stem']}-{eq}.gguf"
         eq_out = mwork / eq_name

@@ -346,7 +346,7 @@ def generate_tenet_model_card(
     community_gguf = _community_gguf_section(model_id, hf_namespace)
     basalt_section = _basalt_inference_section(model_id)
     gguf_callout = _gguf_callout_section(model_id, hf_namespace)
-    support_callout = _solo_lab_support_callout(hf_namespace)
+    support_callout = _solo_lab_support_callout(hf_namespace, base_model=base_model)
 
     tags = "\n".join(f"- {tag}" for tag in tag_list)
     recipe_details = _recipe_reconstruction_details(recipe_metadata)
@@ -1797,9 +1797,15 @@ def _tenet_cli_callout_section(base_model: str, *, is_moe: bool = False) -> str:
         if is_moe
         else ""
     )
+    links_bar = (
+        f"{COLAB_BADGE_MD} · "
+        "**[tenet-lab.org](https://tenet-lab.org)** · "
+        "**[Tenet Foundry (Dataset Linter & SFT/DPO)](https://foundry.tenet-lab.org)** · "
+        "**[PyPI (`tenet-lab`)](https://pypi.org/project/tenet-lab/)**"
+    )
     return f"""## Run Tenet on Custom Models & Merges (Apache-2.0 CLI)
 
-{COLAB_BADGE_MD}
+{links_bar}
 
 You can reproduce this surgery on any compatible checkpoint — your own
 models and merges included — in 1 click on a free 16 GB Colab T4 or locally with
@@ -1824,8 +1830,13 @@ def _hf_url(repo_id: str) -> str:
     return f"https://huggingface.co/{repo_id}"
 
 
-def _solo_lab_support_callout(hf_namespace: str = DEFAULT_HF_NAMESPACE) -> str:
-    """Above-the-fold Like/Follow + 1-Click Colab/GitHub callout for Screen #1."""
+def _solo_lab_support_callout(
+    hf_namespace: str = DEFAULT_HF_NAMESPACE,
+    *,
+    base_model: str | None = None,
+) -> str:
+    """Above-the-fold Like/Follow + 1-Click CLI/Colab/Foundry CTA for Screen #1."""
+    cli_target = base_model or "Qwen/Qwen3-8B"
     return (
         f"> ❤️ **Independent 1-person research lab:** every checkpoint and "
         f"CKA-GGUF ladder is calibrated and benchmarked on full `vLLM` "
@@ -1833,9 +1844,16 @@ def _solo_lab_support_callout(hf_namespace: str = DEFAULT_HF_NAMESPACE) -> str:
         f"intact or saved VRAM, **please click Like above and [follow "
         f"@{hf_namespace}]({_hf_url(hf_namespace)})** — community likes "
         f"directly decide which models get quantized next!\n"
-        f"> ⚡ **Run Tenet on your own model or merge (Free 16 GB Colab T4 `.gguf` LoRA Studio):** "
-        f"{COLAB_BADGE_MD} · `pip install -U tenet-lab` · "
+        f"> ⚡ **Customize any model/preset in ~60s "
+        f"(`unslop-only` | `terse-think` | `.gguf` LoRA):** "
+        f"{COLAB_BADGE_MD} · **[PyPI (`tenet-lab`)](https://pypi.org/project/tenet-lab/)** · "
+        f"**[tenet-lab.org](https://tenet-lab.org)** · "
+        f"**[Tenet Foundry](https://foundry.tenet-lab.org)** · "
         f"[⭐ Star on GitHub](https://github.com/mrAndreyIsachenko/tenet-lab)\n\n"
+        f"```bash\n"
+        f"pip install tenet-lab\n"
+        f"tenet {cli_target} --load-in-4bit --export-lora --lora-format gguf\n"
+        f"```\n\n"
     )
 
 
@@ -2157,7 +2175,7 @@ ladder below retains these within measurement noise:
 > Older runtimes will fail to load these GGUF files.
 """
 
-    support_callout = _solo_lab_support_callout(hf_namespace)
+    support_callout = _solo_lab_support_callout(hf_namespace, base_model=resolved_base_model)
     pipeline_tag = "image-text-to-text" if has_mmproj else "text-generation"
     multimodal_quickstart = ""
     if has_mmproj:
@@ -2330,7 +2348,7 @@ def generate_tenet_mlx_model_card(
 
     model_index_block = render_model_index_yaml(resolved_repo, metrics) if metrics else ""
     model_index_frontmatter = f"{model_index_block}\n" if model_index_block else ""
-    support_callout = _solo_lab_support_callout(hf_namespace)
+    support_callout = _solo_lab_support_callout(hf_namespace, base_model=resolved_base_model)
 
     if vlm_flag:
         quickstart_block = f"""### MLX VLM (Apple Silicon)
