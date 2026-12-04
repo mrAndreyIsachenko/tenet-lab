@@ -1,0 +1,169 @@
+{
+  "mode": "run",
+  "status": "ok",
+  "release_id": "Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3",
+  "model_id": "Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3",
+  "tier": "workhorse",
+  "elapsed_seconds": 533.998,
+  "plan": {
+    "release_id": "Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3",
+    "model_id": "Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3",
+    "model_dir": "/mnt/nvme/tenet-lab/hf_cache/models--Qwen--Qwen4-35B-A3B/snapshots/849378c8db0d4537b7c6731738147378729d8920",
+    "materialized_dir": "/mnt/nvme/tenet-lab/tenet_materialized/Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3",
+    "tier": "workhorse",
+    "base_model": "Qwen/Qwen4-35B-A3B",
+    "naive_model": null,
+    "think_end_token": "</think>",
+    "hypothesis_stack": [
+      "H21",
+      "H22",
+      "H23"
+    ],
+    "looped": false,
+    "has_drafter": true,
+    "hot_vram_expert_ids": [
+      0,
+      1,
+      2
+    ],
+    "min_selectivity_threshold": 0.25,
+    "shared_expert_damping": 0.4,
+    "scale": 1.0,
+    "column_gating": true,
+    "quant_snap": true,
+    "max_block16_crest_factor": 3.2
+  },
+  "h21": {
+    "edited_layers": [
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29
+    ],
+    "edited_o_proj": 8,
+    "edited_shared_experts": 8,
+    "edited_routed_experts": 87,
+    "skipped_routed_experts": 1961,
+    "untouched_expert_ratio": 0.95751953125,
+    "router_weight_drift": 0.0,
+    "max_row_crest_factor": 18.481801986694336,
+    "max_block16_crest_factor": 3.2,
+    "peak_memory_mb": 1.2901678085327148,
+    "quant_snap": true,
+    "column_gating": true,
+    "ally_protected_columns": 36755,
+    "total_gated_columns": 79360,
+    "ally_protection_ratio": 0.46314264112903225,
+    "max_col_norm_rel_drift": 0.836847722530365,
+    "output_dir": "/mnt/nvme/tenet-lab/tenet_materialized/Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3",
+    "mode": "streaming",
+    "materialized_dir": "/mnt/nvme/tenet-lab/tenet_materialized/Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3",
+    "gguf_lora_export": {
+      "lora_dir": "/mnt/nvme/tenet-lab/results/tenet_releases/Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3/gguf_lora",
+      "lora_format": "gguf",
+      "gguf_lora_path": "/mnt/nvme/tenet-lab/results/tenet_releases/Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3/gguf_lora/gguf_lora-f16.gguf",
+      "rank": 2,
+      "selected_layers": [
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29
+      ],
+      "dense_layers": 16,
+      "edited_experts": 0,
+      "skipped_experts": 2048,
+      "target_modules": [
+        "model.language_model.layers.22.linear_attn.out_proj",
+        "model.language_model.layers.22.mlp.shared_expert.down_proj",
+        "model.language_model.layers.23.mlp.shared_expert.down_proj",
+        "model.language_model.layers.23.self_attn.o_proj",
+        "model.language_model.layers.24.linear_attn.out_proj",
+        "model.language_model.layers.24.mlp.shared_expert.down_proj",
+        "model.language_model.layers.25.linear_attn.out_proj",
+        "model.language_model.layers.25.mlp.shared_expert.down_proj",
+        "model.language_model.layers.26.linear_attn.out_proj",
+        "model.language_model.layers.26.mlp.shared_expert.down_proj",
+        "model.language_model.layers.27.mlp.shared_expert.down_proj",
+        "model.language_model.layers.27.self_attn.o_proj",
+        "model.language_model.layers.28.linear_attn.out_proj",
+        "model.language_model.layers.28.mlp.shared_expert.down_proj",
+        "model.language_model.layers.29.linear_attn.out_proj",
+        "model.language_model.layers.29.mlp.shared_expert.down_proj"
+      ],
+      "target_parameters": [],
+      "vllm_3d_compatible": true,
+      "tensors": 32
+    },
+    "edited_count": 103,
+    "missing_materialized_files": [],
+    "h21_verified": true
+  },
+  "h22": {
+    "mode": "streaming",
+    "looped": {
+      "skipped": true
+    },
+    "drafter": {
+      "mode": "streaming",
+      "edited_drafter_params": 4,
+      "shards_touched": 2,
+      "router_weight_drift": 0.0,
+      "kl_before": 0.0008831004862666951,
+      "kl_after": 0.0003759733313081596,
+      "kl_reduction_pct": 57.42575877207522,
+      "passed_kl_gate": true
+    },
+    "router_weight_drift": 0.0,
+    "loop_controller_drift": 0.0,
+    "frozen_keys_checked": 512,
+    "h22_verified": true
+  },
+  "fight_card_gate": {
+    "status": "skipped_unsupported_arch",
+    "gate_passed": null
+  },
+  "strata_bench": {
+    "returncode": 0,
+    "stdout_tail": "report written: results/tenet_v3_foundry/Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3/strata_bench.json\nmlflow run: strata_bench_Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3\n",
+    "stderr_tail": "",
+    "passed": true,
+    "report": {
+      "backend": "sim",
+      "base_model": "Qwen/Qwen4-35B-A3B",
+      "dry_run": false,
+      "metrics": {
+        "coactivation_graph_drift": 0.0,
+        "decode_tok_per_s": 74.5,
+        "expert_cache_hit_rate": 0.94,
+        "speculative_acceptance_rate": 0.71,
+        "ttft_ms": 128.0
+      },
+      "model_name": "Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3",
+      "release_id": "Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3",
+      "strata_toml": "results/tenet_v3_foundry/Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3/strata.toml"
+    }
+  },
+  "open_evals": {
+    "skipped": true
+  },
+  "hf_upload": {
+    "repo_id": "mr-andrey-isachenko/Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3",
+    "uploaded": true,
+    "private": true
+  },
+  "cache_cleanup": {
+    "skipped": true
+  },
+  "strata_toml": "results/tenet_v3_foundry/Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3/strata.toml",
+  "model_card": "results/tenet_v3_foundry/Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3/Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3.md",
+  "mlflow_mirror": "results/mlflow_mirror/foundry_surgery_Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3_Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3_20261204T044933_501804.json",
+  "remote_mlflow_logged": false
+}

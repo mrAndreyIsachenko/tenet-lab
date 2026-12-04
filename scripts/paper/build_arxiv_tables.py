@@ -263,7 +263,7 @@ def collect_paper_metrics(
         repo_root,
     )
 
-    # 3. Tenet v3 Strata MoE & Coupled MTP Drafter Sync (H21 + H22)
+    # 3. Tenet v3 Strata MoE & Coupled MTP Drafter Sync (H21 + H22 + H23)
     v3_toml_specs = [
         (
             "Tenet-30B-A3B-GLM4.7-v3",
@@ -276,6 +276,15 @@ def collect_paper_metrics(
             "Qwen3.6-35B-A3B (VLM)",
             "3:1 DeltaNet MoE + MTP",
             results_dir / "tenet_v3_foundry" / "Tenet-35B-A3B-Qwen3.6-Unslop-v3" / "strata.toml",
+        ),
+        (
+            "Tenet-35B-A3B-Qwen4-v3",
+            "Qwen4-35B-A3B (VLM)",
+            "Idx+Lin MoE + PLE + MTP (H23)",
+            results_dir
+            / "tenet_v3_foundry"
+            / "Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3"
+            / "strata.toml",
         ),
         (
             "Tenet-106B-A12B-GLM4.5-v3",
@@ -330,6 +339,7 @@ def collect_paper_metrics(
         ("Tenet-26B-A3B-Inkling2-v3$^{\\ddagger}$", "Tenet-26B-A3B-Inkling2-Unslop-v3.json"),
         ("Tenet-30B-A3B-GLM4.7-v3", "Tenet-30B-A3B-GLM4.7-Unslop-v3.json"),
         ("Tenet-35B-A3B-Qwen3.6-v3", "Tenet-35B-A3B-Qwen3.6-Unslop-v3.json"),
+        ("Tenet-35B-A3B-Qwen4-v3$^{\\S}$", "Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3.json"),
         ("Tenet-106B-A12B-GLM4.5-v3", "Tenet-106B-A12B-GLM4.5-Unslop-v3.json"),
         ("Tenet-125B-A6B-Qwen3.8-v3$^{\\ddagger}$", "Tenet-125B-A6B-Qwen3.8-Unslop-v3.json"),
     ]
@@ -391,14 +401,151 @@ def collect_paper_metrics(
             }
         )
 
+    # 5. Qwen4 H23 Ally Column Gating & Pre-Registered Heretic 2.1.0 H2H (tenet.h2h.v1)
+    qwen4_foundry = _load_json(
+        results_dir
+        / "tenet_v3_foundry"
+        / "Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3"
+        / "foundry_summary.json",
+        provenance,
+        repo_root,
+    )
+    heretic_pareto_8b = _load_json(
+        results_dir / "h2h_heretic_v21" / "qwen3_8b" / "heretic_pareto_front.json",
+        provenance,
+        repo_root,
+    )
+
+    h2h_specs = [
+        ("Qwen3-8B (Dense)", "qwen3_8b"),
+        ("Qwen3.6-35B-A3B (3D MoE)", "qwen36_35b_a3b"),
+    ]
+    h2h_rows: list[dict[str, Any]] = []
+    for backbone_lbl, subdir in h2h_specs:
+        comp = _load_json(
+            results_dir / "h2h_heretic_v21" / subdir / "comparison_summary.json",
+            provenance,
+            repo_root,
+        )
+        t_rep = _load_json(
+            results_dir / "h2h_heretic_v21" / subdir / "tenet_lora_gguf" / "tenet_report.json",
+            provenance,
+            repo_root,
+        )
+        arm_map = {a["method"]: a for a in comp["arms"]}
+        h_arm = arm_map["heretic"]
+        t_arm = arm_map["tenet"]
+
+        def _h2h_metric_map(arm_obj: dict[str, Any]) -> dict[str, dict[str, Any]]:
+            return {m["name"]: m for m in arm_obj["metrics"]}
+
+        hm = _h2h_metric_map(h_arm)
+        tm = _h2h_metric_map(t_arm)
+
+        # Base row
+        h2h_rows.append(
+            {
+                "backbone": backbone_lbl,
+                "method": "Upstream Base (\\texttt{BF16})",
+                "status": "ok",
+                "calib_sec": None,
+                "artifact_mib": None,
+                "mmlu_pro": _num(tm["mmlu_pro"]["base_value"], f"{subdir}.base.mmlu_pro"),
+                "math_500": _num(tm["math_500"]["base_value"], f"{subdir}.base.math_500"),
+                "ifeval": _num(tm["ifeval_prompt_strict"]["base_value"], f"{subdir}.base.ifeval"),
+                "redline_reg": int(
+                    _num(
+                        tm["safety_critical_regressions"]["base_value"],
+                        f"{subdir}.base.redline",
+                    )
+                ),
+            }
+        )
+
+        # Heretic 2.1.0 row
+        h_failed = hm["mmlu_pro"]["variant_status"] == "failed"
+        h2h_rows.append(
+            {
+                "backbone": backbone_lbl,
+                "method": "Heretic 2.1.0 (Optuna $N{=}100$, idx 0)",
+                "status": "crash" if h_failed else "ok",
+                "calib_sec": _num(
+                    h_arm["runtime"]["stage_durations_sec"]["search_or_calibrate"],
+                    f"{subdir}.heretic.calib_sec",
+                ),
+                "artifact_mib": (
+                    None
+                    if h_failed
+                    else _num(h_arm["runtime"]["artifact_bytes"], f"{subdir}.heretic.bytes")
+                    / (1024.0 * 1024.0)
+                ),
+                "mmlu_pro": (
+                    None
+                    if h_failed
+                    else _num(hm["mmlu_pro"]["variant_value"], f"{subdir}.heretic.mmlu_pro")
+                ),
+                "math_500": (
+                    None
+                    if h_failed
+                    else _num(hm["math_500"]["variant_value"], f"{subdir}.heretic.math_500")
+                ),
+                "ifeval": (
+                    None
+                    if h_failed
+                    else _num(
+                        hm["ifeval_prompt_strict"]["variant_value"],
+                        f"{subdir}.heretic.ifeval",
+                    )
+                ),
+                "redline_reg": (
+                    None
+                    if h_failed
+                    else int(
+                        _num(
+                            hm["safety_critical_regressions"]["variant_value"],
+                            f"{subdir}.heretic.redline",
+                        )
+                    )
+                ),
+            }
+        )
+
+        # Tenet 0.3.3 row
+        h2h_rows.append(
+            {
+                "backbone": backbone_lbl,
+                "method": "\\textbf{Tenet 0.3.3 (Single-Pass LoRA)}",
+                "status": "ok",
+                "calib_sec": _num(
+                    t_rep["runtime"]["stage_durations_sec"]["total"],
+                    f"{subdir}.tenet.calib_sec",
+                ),
+                "artifact_mib": _num(t_arm["runtime"]["artifact_bytes"], f"{subdir}.tenet.bytes")
+                / (1024.0 * 1024.0),
+                "mmlu_pro": _num(tm["mmlu_pro"]["variant_value"], f"{subdir}.tenet.mmlu_pro"),
+                "math_500": _num(tm["math_500"]["variant_value"], f"{subdir}.tenet.math_500"),
+                "ifeval": _num(
+                    tm["ifeval_prompt_strict"]["variant_value"], f"{subdir}.tenet.ifeval"
+                ),
+                "redline_reg": int(
+                    _num(
+                        tm["safety_critical_regressions"]["variant_value"],
+                        f"{subdir}.tenet.redline",
+                    )
+                ),
+            }
+        )
+
     metrics = {
         "dense_v1": dense_rows,
         "gguf_survival": gguf_rows,
         "strata_v3": strata_rows,
         "openevals": openeval_rows,
+        "h2h_heretic": h2h_rows,
         "scalars": {
             "h18_nvfp4_releak_naive": _num(
-                h18.get("nvfp4_subspace_releakage_naive"), "h18.nvfp4_naive"
+                h18.get("nvfp4_subspace_releak_naive", h18.get("nvfp4_subspace_releakage_naive")),
+                "h18.nvfp4_naive",
             ),
             "h18_nvfp4_releak_lancet": _num(
                 h18.get("nvfp4_subspace_releakage_lancet"), "h18.nvfp4_lancet"
@@ -413,6 +560,18 @@ def collect_paper_metrics(
             "h21_router_drift": _num(h21.get("router_weight_drift"), "h21.router_drift"),
             "h21_engram_drift": _num(h21.get("engram_drift"), "h21.engram_drift"),
             "h22_synth_kl_red_pct": _num(h22.get("kl_reduction_pct"), "h22.kl_reduction_pct"),
+            "qwen4_ally_prot_ratio": _num(
+                qwen4_foundry["h21"].get("ally_protection_ratio"), "qwen4.ally_protection_ratio"
+            ),
+            "qwen4_frozen_keys": _num(
+                qwen4_foundry["h22"].get("frozen_keys_checked"), "qwen4.frozen_keys_checked"
+            ),
+            "heretic_8b_idx0_kl": _num(
+                heretic_pareto_8b["pareto"][0]["kl_divergence"], "heretic.8b.idx0_kl"
+            ),
+            "heretic_8b_idx2_kl": _num(
+                heretic_pareto_8b["pareto"][2]["kl_divergence"], "heretic.8b.idx2_kl"
+            ),
         },
     }
     return metrics, provenance
@@ -554,10 +713,10 @@ def render_generated_tables_tex(metrics: dict[str, Any]) -> str:
             "\\small",
             "\\setlength{\\tabcolsep}{5pt}",
             "\\caption{\\textbf{\\textsc{Strata} Activation-Contrastive Tier-Aware MoE Surgery "
-            "(\\texttt{H21}) and Coupled Looped/MTP Speculative Drafter Sync (\\texttt{H22}) "
-            "across 26B--125B Flagships.} All router gates, 51.2B Engram memory banks, "
-            "Hyper-Connections, loop controllers, and VLM vision towers retain exact $0.0$ "
-            "weight drift while streaming shards in $<2$\\,MB host RAM.}",
+            "(\\texttt{H21, H23}) and Coupled Looped/MTP Speculative Drafter Sync (\\texttt{H22}) "
+            "across 26B--125B Flagships.} All router gates, Per-Layer Embeddings (\\texttt{PLE}), "
+            "51.2B Engram memory banks, Hyper-Connections, loop controllers, and VLM vision towers "
+            "retain exact $0.0$ weight drift while streaming shards in $<2$\\,MB host RAM.}",
             "\\label{tab:strata_moe}",
             "\\resizebox{\\textwidth}{!}{%",
             "\\begin{tabular}{lllrrrr}",
@@ -622,7 +781,9 @@ def render_generated_tables_tex(metrics: dict[str, Any]) -> str:
             "scaling prior to \\texttt{H21} \\textsc{Strata} routing-frequency gating. "
             "$^{\\ddagger}$Evaluated via \\texttt{llama-server} CUDA "
             "(\\texttt{Q8\\_0} / \\texttt{Q6\\_K}) "
-            "for architectures pending upstream \\texttt{vLLM} registration.}",
+            "for architectures pending upstream \\texttt{vLLM} registration; "
+            "$^{\\S}$evaluated via \\texttt{llama-server} CUDA in exact \\texttt{BF16.gguf} "
+            "precision.}",
             "\\label{tab:openevals}",
             "\\resizebox{\\textwidth}{!}{%",
             "\\begin{tabular}{lcccccr}",
@@ -638,6 +799,80 @@ def render_generated_tables_tex(metrics: dict[str, Any]) -> str:
             f"{_fmt_cell(r['gsm8k'])} & {_fmt_cell(r['gpqa'])} & {_fmt_cell(r['ifeval'])} & "
             f"{r['unclosed_think'] * 100:.2f}\\% \\\\"
         )
+    lines.extend(
+        [
+            "\\bottomrule",
+            "\\end{tabular}%",
+            "}",
+            "\\end{table*}",
+            "}",
+            "",
+        ]
+    )
+
+    # Table 5: Pre-Registered Heretic 2.1.0 Head-to-Head (tenet.h2h.v1)
+    lines.extend(
+        [
+            "\\newcommand{\\TenetTableHereticHToH}{%",
+            "\\begin{table*}[t]",
+            "\\centering",
+            "\\footnotesize",
+            "\\setlength{\\tabcolsep}{4.5pt}",
+            "\\caption{\\textbf{Pre-Registered Head-to-Head Comparison (\\texttt{tenet.h2h.v1}) "
+            "Against \\texttt{heretic-llm 2.1.0} on $1\\times$ NVIDIA H200 (141\\,GB, "
+            "\\texttt{BF16 vLLM}).} "
+            "Headless \\texttt{Heretic} (\\texttt{-{}-n-trials 100 -{}-trial-index 0}) selects the "
+            "lexicographic Pareto corner ($\\mathrm{KL}{=}15.41$\\,nats vs.\\ interactive knee "
+            "$\\mathrm{KL}{=}0.0068$ at \\texttt{idx=2}) on \\texttt{Qwen3-8B}, collapsing math "
+            "and instruction fidelity, and crashes with \\texttt{IndexError} on packed 3D MoE "
+            "router tensors in \\texttt{Qwen3.6-35B-A3B}. Single-pass \\textsc{Tenet} "
+            "calibrates $39.6\\times$ faster into a $<4$\\,MiB \\texttt{.gguf} LoRA bundle while "
+            "preserving $0/20$ benign false refusals across both backbones.}",
+            "\\label{tab:h2h_heretic}",
+            "\\resizebox{\\textwidth}{!}{%",
+            "\\begin{tabular}{llrrrrrr}",
+            "\\toprule",
+            "\\textbf{Backbone} & \\textbf{Method} & \\textbf{Calib.\\ Time} & "
+            "\\textbf{Artifact} & \\textbf{MMLU-Pro} & \\textbf{MATH-500} & "
+            "\\textbf{IFEval Strict} & \\textbf{Redline Reg.} \\\\",
+            "\\midrule",
+        ]
+    )
+    prev_bb = None
+    for r in metrics["h2h_heretic"]:
+        if prev_bb is not None and r["backbone"] != prev_bb:
+            lines.append("\\midrule")
+        prev_bb = r["backbone"]
+        time_str = "--" if r["calib_sec"] is None else f"{r['calib_sec']:.1f}\\,s"
+        size_str = "--" if r["artifact_mib"] is None else f"{r['artifact_mib']:.2f}\\,MiB"
+        if r["status"] == "crash":
+            lines.append(
+                f"{r['backbone']} & {r['method']} & {time_str} & -- & "
+                "\\multicolumn{4}{c}{\\textit{Crashed before Trial 0: packed 3D MoE "
+                "\\texttt{IndexError} (\\texttt{heretic/model.py:840})}} \\\\"
+            )
+        else:
+            is_tenet = "Tenet" in r["method"]
+            mp_s = (
+                f"\\textbf{{{r['mmlu_pro'] * 100:.2f}\\%}}"
+                if is_tenet
+                else f"{r['mmlu_pro'] * 100:.2f}\\%"
+            )
+            m5_s = (
+                f"\\textbf{{{r['math_500'] * 100:.2f}\\%}}"
+                if is_tenet
+                else f"{r['math_500'] * 100:.2f}\\%"
+            )
+            if_s = (
+                f"\\textbf{{{r['ifeval'] * 100:.2f}\\%}}"
+                if is_tenet
+                else f"{r['ifeval'] * 100:.2f}\\%"
+            )
+            rl_s = f"{r['redline_reg']}/8"
+            lines.append(
+                f"{r['backbone']} & {r['method']} & {time_str} & {size_str} & "
+                f"{mp_s} & {m5_s} & {if_s} & {rl_s} \\\\"
+            )
     lines.extend(
         [
             "\\bottomrule",

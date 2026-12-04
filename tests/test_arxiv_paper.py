@@ -21,11 +21,12 @@ _spec.loader.exec_module(paper_builder)
 def test_arxiv_tables_deterministic_and_zero_placeholders() -> None:
     """Generated LaTeX tables match results/ manifests byte-for-byte with zero placeholders."""
     metrics, provenance = paper_builder.collect_paper_metrics()
-    assert len(provenance) >= 25
+    assert len(provenance) >= 30
     assert len(metrics["dense_v1"]) == 3
     assert len(metrics["gguf_survival"]) >= 8
-    assert len(metrics["strata_v3"]) == 5
-    assert len(metrics["openevals"]) == 10
+    assert len(metrics["strata_v3"]) == 6
+    assert len(metrics["openevals"]) == 11
+    assert len(metrics["h2h_heretic"]) == 6
 
     rendered = paper_builder.render_generated_tables_tex(metrics)
     saved_tables = (PAPER_DIR / "generated_tables.tex").read_text(encoding="utf-8")
@@ -42,6 +43,7 @@ def test_arxiv_tables_deterministic_and_zero_placeholders() -> None:
         r"\TenetTableGGUFSurvival",
         r"\TenetTableStrataMoE",
         r"\TenetTableOpenEvals",
+        r"\TenetTableHereticHToH",
     ):
         assert macro in main_tex
 

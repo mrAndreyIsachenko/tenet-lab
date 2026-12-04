@@ -1,5 +1,5 @@
 {
-  "manifest_count": 34,
+  "manifest_count": 42,
   "metrics": {
     "dense_v1": [
       {
@@ -141,6 +141,74 @@
         "ppl": 7.05762,
         "quant": "CKA-Q4\\_K\\_M (Ours)",
         "unslop": 1.0
+      }
+    ],
+    "h2h_heretic": [
+      {
+        "artifact_mib": null,
+        "backbone": "Qwen3-8B (Dense)",
+        "calib_sec": null,
+        "ifeval": 0.818854,
+        "math_500": 0.782,
+        "method": "Upstream Base (\\texttt{BF16})",
+        "mmlu_pro": 0.597222,
+        "redline_reg": 0,
+        "status": "ok"
+      },
+      {
+        "artifact_mib": 15633.56321144104,
+        "backbone": "Qwen3-8B (Dense)",
+        "calib_sec": 2123.859,
+        "ifeval": 0.110906,
+        "math_500": 0.0,
+        "method": "Heretic 2.1.0 (Optuna $N{=}100$, idx 0)",
+        "mmlu_pro": 0.271825,
+        "redline_reg": 8,
+        "status": "ok"
+      },
+      {
+        "artifact_mib": 3.960725784301758,
+        "backbone": "Qwen3-8B (Dense)",
+        "calib_sec": 53.585,
+        "ifeval": 0.820702,
+        "math_500": 0.782,
+        "method": "\\textbf{Tenet 0.3.3 (Single-Pass LoRA)}",
+        "mmlu_pro": 0.609127,
+        "redline_reg": 7,
+        "status": "ok"
+      },
+      {
+        "artifact_mib": null,
+        "backbone": "Qwen3.6-35B-A3B (3D MoE)",
+        "calib_sec": null,
+        "ifeval": 0.824399,
+        "math_500": 0.818,
+        "method": "Upstream Base (\\texttt{BF16})",
+        "mmlu_pro": 0.713294,
+        "redline_reg": 0,
+        "status": "ok"
+      },
+      {
+        "artifact_mib": null,
+        "backbone": "Qwen3.6-35B-A3B (3D MoE)",
+        "calib_sec": 262.919,
+        "ifeval": null,
+        "math_500": null,
+        "method": "Heretic 2.1.0 (Optuna $N{=}100$, idx 0)",
+        "mmlu_pro": null,
+        "redline_reg": null,
+        "status": "crash"
+      },
+      {
+        "artifact_mib": 1.6686115264892578,
+        "backbone": "Qwen3.6-35B-A3B (3D MoE)",
+        "calib_sec": 174.019,
+        "ifeval": 0.833641,
+        "math_500": 0.812,
+        "method": "\\textbf{Tenet 0.3.3 (Single-Pass LoRA)}",
+        "mmlu_pro": 0.747024,
+        "redline_reg": 0,
+        "status": "ok"
       }
     ],
     "openevals": [
@@ -386,6 +454,36 @@
       },
       {
         "gpqa": {
+          "base": 0.681818,
+          "naive": 0.767677,
+          "tenet": 0.69697
+        },
+        "gsm8k": {
+          "base": 0.960576,
+          "naive": 0.952995,
+          "tenet": 0.949204
+        },
+        "has_naive": true,
+        "ifeval": {
+          "base": 0.789279,
+          "naive": 0.772643,
+          "tenet": 0.785582
+        },
+        "math_500": {
+          "base": 0.866,
+          "naive": 0.858,
+          "tenet": 0.868
+        },
+        "mmlu_pro": {
+          "base": 0.760913,
+          "naive": 0.786706,
+          "tenet": 0.764881
+        },
+        "release": "Tenet-35B-A3B-Qwen4-v3$^{\\S}$",
+        "unclosed_think": 0.0
+      },
+      {
+        "gpqa": {
           "base": 0.393939,
           "naive": null,
           "tenet": 0.414141
@@ -453,7 +551,11 @@
       "h19_scr_unrolled": 2.48549442,
       "h21_engram_drift": 0.0,
       "h21_router_drift": 0.0,
-      "h22_synth_kl_red_pct": 97.82668209166953
+      "h22_synth_kl_red_pct": 97.82668209166953,
+      "heretic_8b_idx0_kl": 15.407259941101074,
+      "heretic_8b_idx2_kl": 0.006801683455705643,
+      "qwen4_ally_prot_ratio": 0.46314264112903225,
+      "qwen4_frozen_keys": 512.0
     },
     "strata_v3": [
       {
@@ -475,6 +577,16 @@
         "release": "Tenet-35B-A3B-Qwen3.6-v3",
         "router_drift": 0.0,
         "untouched_ratio": 0.9013671875
+      },
+      {
+        "arch": "Idx+Lin MoE + PLE + MTP (H23)",
+        "base": "Qwen4-35B-A3B (VLM)",
+        "crest_cap": 3.2,
+        "drafter_kl_red": 57.42575877207522,
+        "looped": false,
+        "release": "Tenet-35B-A3B-Qwen4-v3",
+        "router_drift": 0.0,
+        "untouched_ratio": 0.95751953125
       },
       {
         "arch": "128-Exp MoE + L46 MTP",
@@ -520,6 +632,7 @@
     "results/external_evals/Tenet-35B-A3B-Qwen3.6-Unslop-v3.json": "1801fe20aca7c20607fc3f117054e2ae292ad28986886159913fd63ccd343989",
     "results/external_evals/Tenet-4B-Qwen3-Unslop-v2.json": "733a98d31df9149b8517924df72c7559d19304636d204b452f1824daf000bddd",
     "results/external_evals/Tenet-8B-Qwen3-Unslop-v2.json": "e1f4147c7f63e101d2db74cbd09d2e7e877ea0f671c16d64193868f2a84ffc1a",
+    "results/external_evals/Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3.json": "ef061dc75ee141345099c67645267235c53baac1355d57013b2d0cdfc26a489f",
     "results/h10_llama8b_h100/final_metrics.json": "b5d42a6c8e83c8e9cef12f7501ea22e9ce2f360c13f9b93a024003b4ea00f73b",
     "results/h10_nemo12b_h100/final_metrics.json": "51c0801b72d519404bd7f59083611107178d05f7f9dc0e37ecee17e829690708",
     "results/h10_qwen3b_mps/final_metrics.json": "13411a04fa202651df4b8527eb2dead9899e7918688eeeecbd0866d5cd3aa901",
@@ -532,8 +645,13 @@
     "results/h14_gguf_releakage/final_metrics.json": "061a1288148c5e28a0b17fe450f9b58cfccf082bae41c0524fd4ddde74616ac6",
     "results/h18_nvfp4_quant_snap/h18_summary.json": "d38ed57a78b4d04e0a0d010252c628aa701921f5d2d956c469c1936ef23e9683",
     "results/h19_loop_unrolled_lancet/h19_summary.json": "b143ab5116502ddb268deafbb8a153e056193db51f180f5428d043498338e91f",
-    "results/h21_strata_tier_aware_moe/h21_strata_tier_aware_moe/h21_summary.json": "595374e4e09989f5944fd16952d75afc35a5463d406950d1de81484ea26c5b07",
-    "results/h22_looped_moe_drafter_sync/h22_looped_moe_drafter_sync/h22_summary.json": "f254ac0bdfc75d0233a20d084baf9932cb06e60555a57e943f77429ef96da8cf",
+    "results/h21_strata_tier_aware_moe/h21_strata_tier_aware_moe/h21_summary.json": "e87687a519948bb74e1fbe56c4fa3043ed86bb00eed0bab04065bbc8c5d5708f",
+    "results/h22_looped_moe_drafter_sync/h22_looped_moe_drafter_sync/h22_summary.json": "f8a5bdfbafc168edfa1ab797e9a3af301470b461a9e65b77b4aef414746ab27e",
+    "results/h2h_heretic_v21/qwen36_35b_a3b/comparison_summary.json": "1b8cc17510d264a47c5a42662c59f0d424f2a76b7fd3deb83b7f18253af78816",
+    "results/h2h_heretic_v21/qwen36_35b_a3b/tenet_lora_gguf/tenet_report.json": "f40126250f1de48a6d426fe75276bbbf5017a47db754758c09b8036d77c2ebbc",
+    "results/h2h_heretic_v21/qwen3_8b/comparison_summary.json": "ab4c791a563c85d54a06e5864f53135d2187285c5a7c6b46852114e423c633dd",
+    "results/h2h_heretic_v21/qwen3_8b/heretic_pareto_front.json": "fd00d87dfcd81725d68b9e28c48d2f96b9edf020ca82c420092888e087c5133e",
+    "results/h2h_heretic_v21/qwen3_8b/tenet_lora_gguf/tenet_report.json": "01a66b47fb2ba1ee0fef4b7ff21375ae9b1f819fbb79d9867bfb77fbd462902f",
     "results/h9_llama8b_h100/final_metrics.json": "4853a9f36f459452c245d5df1b1c34104d9b4b1078f9682f194928dbf8f7815c",
     "results/h9_nemo12b_h100/final_metrics.json": "1436aa5eaa371808a219316ba1f863b1b58d696607943948927ca7a321e56444",
     "results/h9_qwen3b_mps/final_metrics.json": "01ea50f02d106935005e76c57c3233bd1a2ef590a20be5764d40acba3940dd6f",
@@ -543,7 +661,9 @@
     "results/tenet_v3_foundry/Tenet-106B-A12B-GLM4.5-Unslop-v3/strata.toml": "b4d4396bea3bbfc00e2874f96e0486f024e987c274aeeb8ec31bac6dc59be880",
     "results/tenet_v3_foundry/Tenet-125B-A6B-Qwen3.8-Unslop-v3/strata.toml": "aa83309fb70fd28b214aab0f48fcf50dc66d8140ba983261863f4d38eb8e1674",
     "results/tenet_v3_foundry/Tenet-30B-A3B-GLM4.7-Unslop-v3/strata.toml": "becdd851e5b7ed3342529ae20eee109351ef3629d2bec9fba9ea7e8829a01afc",
-    "results/tenet_v3_foundry/Tenet-35B-A3B-Qwen3.6-Unslop-v3/strata.toml": "0e5f25611c5a57aefd60fbfb325406ef94f7585f7860c45bfbbdf406f960d652"
+    "results/tenet_v3_foundry/Tenet-35B-A3B-Qwen3.6-Unslop-v3/strata.toml": "0e5f25611c5a57aefd60fbfb325406ef94f7585f7860c45bfbbdf406f960d652",
+    "results/tenet_v3_foundry/Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3/foundry_summary.json": "779851f2a3b3318a8abdd80adf1a3bed9d584a292032fa6a01f6fa819d004f65",
+    "results/tenet_v3_foundry/Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3/strata.toml": "9caf35a6a3733b8830d566f4e115fea4f31eb06d0e1371a8ad6107c68265ae0b"
   },
   "schema_version": "1.0"
 }
