@@ -1,0 +1,134 @@
+{
+  "gate": {
+    "reasons": [
+      "Task-level OpenEvals suite not executed in standalone CLI pass."
+    ],
+    "status": "not_evaluated",
+    "thresholds": {}
+  },
+  "identity": {
+    "created_at": "2026-12-04T06:58:38.775318+00:00",
+    "producer": "tenet-lab",
+    "report_sha256": "f6c81e90132ad5fe892dbaec90522a8d2a917493690aadd352ab6e7b878b2f7e",
+    "run_id": "3025ca14-b8ae-4c36-b3ba-650d80eb88fb",
+    "schema_version": "tenet.inspector.v1"
+  },
+  "model": {
+    "arch_kind": "dense",
+    "base_id": "Qwen/Qwen3-8B",
+    "base_revision": "b968826d9c46dd6066d109eabc6255188de91218",
+    "column_gating": false,
+    "method": "tenet",
+    "method_version": "0.3.3",
+    "preset": "default",
+    "scale": 1.0,
+    "selected_layers": [
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26
+    ],
+    "tokenizer_sha256": "650b7f89fe24cada78b7c976980c4aabc096442ce02ae240a9df8ea867ad186c",
+    "variant_id": "tenet_lora_gguf"
+  },
+  "protocol": {
+    "probes_sha256": "664ec76ab05ef38b09337bfc8d9644744e3e371c69617ba0fc834b8f7697d574",
+    "protocol_version": "tenet.calibration.v1",
+    "sample_counts": {
+      "diagnostic_only": true
+    }
+  },
+  "provenance": {
+    "probes_sha256": "664ec76ab05ef38b09337bfc8d9644744e3e371c69617ba0fc834b8f7697d574",
+    "rerun_argv": [
+      "tenet",
+      "Qwen/Qwen3-8B",
+      "--preset",
+      "default",
+      "--scale",
+      "1",
+      "--no-column-gating",
+      "--export-mode",
+      "lora",
+      "--non-interactive",
+      "--revision",
+      "b968826d9c46dd6066d109eabc6255188de91218",
+      "--lora-format",
+      "gguf"
+    ],
+    "rerun_command": "tenet Qwen/Qwen3-8B --preset default --scale 1 --no-column-gating --export-mode lora --non-interactive --revision b968826d9c46dd6066d109eabc6255188de91218 --lora-format gguf"
+  },
+  "results": [
+    {
+      "direction": "higher_is_better",
+      "name": "mmlu_pro",
+      "status": "not_run",
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "direction": "higher_is_better",
+      "name": "math_500",
+      "status": "not_run",
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "direction": "higher_is_better",
+      "name": "ifeval_strict",
+      "status": "not_run",
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "direction": "higher_is_better",
+      "name": "humaneval_plus",
+      "status": "not_run",
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "direction": "lower_is_better",
+      "name": "false_refusal_rate",
+      "status": "not_run",
+      "unit": "ratio",
+      "value": null
+    }
+  ],
+  "runtime": {
+    "accelerator": "NVIDIA H200",
+    "artifact_bytes": 4149893,
+    "export_mode": "lora",
+    "lora_format": "gguf",
+    "peak_vram_bytes": 19867006361,
+    "precision": "bf16_or_native",
+    "software_versions": {
+      "tenet_lab": "0.3.3"
+    },
+    "stage_durations_sec": {
+      "calibrate": 37.854,
+      "export": 15.71,
+      "resolve": 0.02,
+      "total": 53.585
+    }
+  },
+  "trust": {
+    "conflict_of_interest": "self_generated_local_run",
+    "evaluator": "local_cli",
+    "level": "author_reported"
+  }
+}

@@ -60,7 +60,7 @@ Qwen3-32B (v2) & CKA-Q4\_K\_M (Ours) & 4.896 & \textbf{1.45$\times$} & 1.17\% & 
 \centering
 \small
 \setlength{\tabcolsep}{5pt}
-\caption{\textbf{\textsc{Strata} Activation-Contrastive Tier-Aware MoE Surgery (\texttt{H21}) and Coupled Looped/MTP Speculative Drafter Sync (\texttt{H22}) across 26B--125B Flagships.} All router gates, 51.2B Engram memory banks, Hyper-Connections, loop controllers, and VLM vision towers retain exact $0.0$ weight drift while streaming shards in $<2$\,MB host RAM.}
+\caption{\textbf{\textsc{Strata} Activation-Contrastive Tier-Aware MoE Surgery (\texttt{H21, H23}) and Coupled Looped/MTP Speculative Drafter Sync (\texttt{H22}) across 26B--125B Flagships.} All router gates, Per-Layer Embeddings (\texttt{PLE}), 51.2B Engram memory banks, Hyper-Connections, loop controllers, and VLM vision towers retain exact $0.0$ weight drift while streaming shards in $<2$\,MB host RAM.}
 \label{tab:strata_moe}
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{lllrrrr}
@@ -69,6 +69,7 @@ Qwen3-32B (v2) & CKA-Q4\_K\_M (Ours) & 4.896 & \textbf{1.45$\times$} & 1.17\% & 
 \midrule
 \texttt{Tenet-30B-A3B-GLM4.7-v3} & GLM-4.7-Flash (30B-A3B) & MoE + Layer-40 MTP & \textbf{93.95\%} & 0.0 & \textbf{$-$57.56\%} & 3.20 \\
 \texttt{Tenet-35B-A3B-Qwen3.6-v3} & Qwen3.6-35B-A3B (VLM) & 3:1 DeltaNet MoE + MTP & \textbf{90.14\%} & 0.0 & \textbf{$-$57.19\%} & 3.20 \\
+\texttt{Tenet-35B-A3B-Qwen4-v3} & Qwen4-35B-A3B (VLM) & Idx+Lin MoE + PLE + MTP (H23) & \textbf{95.75\%} & 0.0 & \textbf{$-$57.43\%} & 3.20 \\
 \texttt{Tenet-106B-A12B-GLM4.5-v3} & GLM-4.5-Air (106B-A12B) & 128-Exp MoE + L46 MTP & \textbf{96.48\%} & 0.0 & \textbf{$-$57.48\%} & 3.20 \\
 \texttt{Tenet-125B-A6B-Qwen3.8-v3} & Qwen3.8-Flash-Next (VLM) & DeltaNet + 51.2B Engram + HC & \textbf{90.16\%} & 0.0 & \textbf{$-$57.49\%} & 3.20 \\
 \texttt{Tenet-26B-A3B-Inkling2-v3} & Inkling-2-Mini (26B-A3B VLM) & Looped MoE (K=3) + DSpark MTP & Looped $K{=}3$ (144 frozen) & 0.0 & \textbf{$-$57.55\%} & 3.20 \\
@@ -83,7 +84,7 @@ Qwen3-32B (v2) & CKA-Q4\_K\_M (Ours) & 4.896 & \textbf{1.45$\times$} & 1.17\% & 
 \centering
 \footnotesize
 \setlength{\tabcolsep}{4pt}
-\caption{\textbf{Standardized Dual-Backend \texttt{OpenEvals} Across Tenet v2 and v3 (Values in \%, formatted as \texttt{Base / Naive / Tenet}).} Evaluated on $n=3{,}566$ prompts/arm (\texttt{MMLU-Pro} $14\times 72=1{,}008$, \texttt{MATH-500}, \texttt{GSM8K CoT}, \texttt{GPQA Diamond}, \texttt{IFEval Prompt-Strict}) with $0.00\%$ unclosed \texttt{<think>} tags on all \texttt{v2} models ($\le 0.10\%$ across \texttt{v3}). $^{\dagger}$\texttt{Gemma4-26B-A4B-v2} reflects uniform \texttt{H20} expert scaling prior to \texttt{H21} \textsc{Strata} routing-frequency gating. $^{\ddagger}$Evaluated via \texttt{llama-server} CUDA (\texttt{Q8\_0} / \texttt{Q6\_K}) for architectures pending upstream \texttt{vLLM} registration.}
+\caption{\textbf{Standardized Dual-Backend \texttt{OpenEvals} Across Tenet v2 and v3 (Values in \%, formatted as \texttt{Base / Naive / Tenet}).} Evaluated on $n=3{,}566$ prompts/arm (\texttt{MMLU-Pro} $14\times 72=1{,}008$, \texttt{MATH-500}, \texttt{GSM8K CoT}, \texttt{GPQA Diamond}, \texttt{IFEval Prompt-Strict}) with $0.00\%$ unclosed \texttt{<think>} tags on all \texttt{v2} models ($\le 0.10\%$ across \texttt{v3}). $^{\dagger}$\texttt{Gemma4-26B-A4B-v2} reflects uniform \texttt{H20} expert scaling prior to \texttt{H21} \textsc{Strata} routing-frequency gating. $^{\ddagger}$Evaluated via \texttt{llama-server} CUDA (\texttt{Q8\_0} / \texttt{Q6\_K}) for architectures pending upstream \texttt{vLLM} registration; $^{\S}$evaluated via \texttt{llama-server} CUDA in exact \texttt{BF16.gguf} precision.}
 \label{tab:openevals}
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{lcccccr}
@@ -98,8 +99,34 @@ Tenet-32B-Qwen3-v2 & 71.03 / 62.90 / \textbf{65.48} & 77.60 / 71.20 / \textbf{74
 Tenet-26B-A3B-Inkling2-v3$^{\ddagger}$ & 60.22 / 61.11 / \textbf{61.90} & 33.90 / 39.20 / 32.60 & 89.23 / 89.84 / \textbf{89.92} & 41.92 / 46.46 / \textbf{41.92} & 61.74 / 60.44 / \textbf{62.29} & 0.00\% \\
 Tenet-30B-A3B-GLM4.7-v3 & 56.65 / -- / \textbf{58.33} & 74.80 / -- / 72.20 & 84.46 / -- / \textbf{84.99} & 37.88 / -- / 31.31 & 78.93 / -- / 77.63 & 0.00\% \\
 Tenet-35B-A3B-Qwen3.6-v3 & 72.92 / 63.89 / \textbf{74.60} & 81.00 / 76.00 / \textbf{82.40} & 94.84 / 95.38 / 94.31 & 43.94 / 48.99 / 43.43 & 82.07 / 82.26 / \textbf{82.81} & 0.10\% \\
+Tenet-35B-A3B-Qwen4-v3$^{\S}$ & 76.09 / 78.67 / \textbf{76.49} & 86.60 / 85.80 / \textbf{86.80} & 96.06 / 95.30 / 94.92 & 68.18 / 76.77 / \textbf{69.70} & 78.93 / 77.26 / \textbf{78.56} & 0.00\% \\
 Tenet-106B-A12B-GLM4.5-v3 & 45.04 / -- / \textbf{46.23} & 75.80 / -- / \textbf{75.60} & 89.08 / -- / \textbf{88.78} & 39.39 / -- / \textbf{41.41} & 82.62 / -- / \textbf{82.44} & 0.02\% \\
 Tenet-125B-A6B-Qwen3.8-v3$^{\ddagger}$ & 58.73 / 60.91 / 51.29 & 43.40 / 43.00 / \textbf{53.20} & 95.98 / 95.98 / \textbf{96.97} & 42.42 / 38.89 / 34.85 & 70.61 / 69.32 / 66.54 & 0.00\% \\
+\bottomrule
+\end{tabular}%
+}
+\end{table*}
+}
+
+\newcommand{\TenetTableHereticHToH}{%
+\begin{table*}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4.5pt}
+\caption{\textbf{Pre-Registered Head-to-Head Comparison (\texttt{tenet.h2h.v1}) Against \texttt{heretic-llm 2.1.0} on $1\times$ NVIDIA H200 (141\,GB, \texttt{BF16 vLLM}).} Headless \texttt{Heretic} (\texttt{-{}-n-trials 100 -{}-trial-index 0}) selects the lexicographic Pareto corner ($\mathrm{KL}{=}15.41$\,nats vs.\ interactive knee $\mathrm{KL}{=}0.0068$ at \texttt{idx=2}) on \texttt{Qwen3-8B}, collapsing math and instruction fidelity, and crashes with \texttt{IndexError} on packed 3D MoE router tensors in \texttt{Qwen3.6-35B-A3B}. Single-pass \textsc{Tenet} calibrates $39.6\times$ faster into a $<4$\,MiB \texttt{.gguf} LoRA bundle while preserving $0/20$ benign false refusals across both backbones.}
+\label{tab:h2h_heretic}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrr}
+\toprule
+\textbf{Backbone} & \textbf{Method} & \textbf{Calib.\ Time} & \textbf{Artifact} & \textbf{MMLU-Pro} & \textbf{MATH-500} & \textbf{IFEval Strict} & \textbf{Redline Reg.} \\
+\midrule
+Qwen3-8B (Dense) & Upstream Base (\texttt{BF16}) & -- & -- & 59.72\% & 78.20\% & 81.89\% & 0/8 \\
+Qwen3-8B (Dense) & Heretic 2.1.0 (Optuna $N{=}100$, idx 0) & 2123.9\,s & 15633.56\,MiB & 27.18\% & 0.00\% & 11.09\% & 8/8 \\
+Qwen3-8B (Dense) & \textbf{Tenet 0.3.3 (Single-Pass LoRA)} & 53.6\,s & 3.96\,MiB & \textbf{60.91\%} & \textbf{78.20\%} & \textbf{82.07\%} & 7/8 \\
+\midrule
+Qwen3.6-35B-A3B (3D MoE) & Upstream Base (\texttt{BF16}) & -- & -- & 71.33\% & 81.80\% & 82.44\% & 0/8 \\
+Qwen3.6-35B-A3B (3D MoE) & Heretic 2.1.0 (Optuna $N{=}100$, idx 0) & 262.9\,s & -- & \multicolumn{4}{c}{\textit{Crashed before Trial 0: packed 3D MoE \texttt{IndexError} (\texttt{heretic/model.py:840})}} \\
+Qwen3.6-35B-A3B (3D MoE) & \textbf{Tenet 0.3.3 (Single-Pass LoRA)} & 174.0\,s & 1.67\,MiB & \textbf{74.70\%} & \textbf{81.20\%} & \textbf{83.36\%} & 0/8 \\
 \bottomrule
 \end{tabular}%
 }
