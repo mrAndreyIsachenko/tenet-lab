@@ -13,6 +13,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -20,8 +21,9 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from ..data.contrastive_gate import _SEARCH_REPLACE_RE, _apply_search_replace_hunks
-from .scanner import SKIP_DIR_NAMES, SinkCandidate, scan_python_sinks
+from ..data.contrastive_gate import _SEARCH_REPLACE_RE, _apply_search_replace_hunks, unicode_words
+from ..data.phase_segmenter import PhaseSegmenter
+from .scanner import SKIP_DIR_NAMES, SinkCandidate, iter_python_source_files, scan_python_sinks
 
 APPSEC_SCHEMA_VERSION = "tenet.appsec.v1"
 
@@ -602,6 +604,43 @@ def export_sarif_report(report: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def classify_failure_bucket(reason: str) -> str:
+    """Map granular verifier failure code to actionable Stage-2 training taxonomy."""
+    if not reason:
+        return "verified"
+    if reason.startswith(
+        (
+            "missing_reproducer_or_patch_tags",
+            "no_search_replace_hunks",
+            "empty_or_noop_hunk",
+            "trailing_patch_prose",
+            "hunk_error:",
+            "patched_syntax_error:",
+            "patch_target_mismatch:",
+        )
+    ):
+        return "format_or_hunk_error"
+    if reason.startswith("reproducer_unsafe:"):
+        return "ast_safety_violation"
+    if reason == "red_reproducer_did_not_fail_with_assertion":
+        return "red_repro_not_failing"
+    if reason == "green_reproducer_failed_after_patch":
+        return "green_patch_incomplete"
+    if reason.startswith("repo_test_regressions:"):
+        return "functional_regression"
+    return "sandbox_runtime_or_timeout"
+
+
+_TRAINING_ACTIONS: dict[str, str] = {
+    "format_or_hunk_error": "augment_search_replace_sft_dpo_on_long_files",
+    "ast_safety_violation": "enforce_offline_stdlib_mocking_dpo_negatives",
+    "red_repro_not_failing": "expand_boundary_exploit_vector_rlvr_or_tighten_ast_sinks",
+    "green_patch_incomplete": "run_stage2_rlvr_on_incomplete_cwe_remediations",
+    "functional_regression": "train_stage2_dpo_on_harvested_regression_pairs",
+    "sandbox_runtime_or_timeout": "penalize_unbounded_loops_and_missing_imports",
+}
+
+
 def audit_repository(
     target: str | Path,
     *,
@@ -616,8 +655,9 @@ def audit_repository(
     sarif_out: str | Path | None = None,
     generator_fn: Callable[[str, int], str] | None = None,
 ) -> dict[str, Any]:
-    """Scan a file/repo and optionally synthesize & sandbox-verify reproducers + patches."""
+    """Scan a file/repo, verify patches in sandbox, and emit training-loop telemetry."""
     target_path = Path(target).resolve()
+    files_scanned = len(iter_python_source_files(target_path))
     sinks = scan_python_sinks(target_path)[: max(0, int(max_findings))]
 
     gen = generator_fn or (
@@ -626,8 +666,30 @@ def audit_repository(
         )
     )
 
+    segmenter = PhaseSegmenter.for_format("think")
     verified: list[VerifiedFinding] = []
     unverified_reasons: dict[str, str] = {}
+    rollout_records: list[dict[str, Any]] = []
+    harvested_dpo_pairs: list[dict[str, Any]] = []
+    bucket_counts: dict[str, int] = {
+        "verified": 0,
+        "format_or_hunk_error": 0,
+        "ast_safety_violation": 0,
+        "red_repro_not_failing": 0,
+        "green_patch_incomplete": 0,
+        "functional_regression": 0,
+        "sandbox_runtime_or_timeout": 0,
+    }
+    per_cwe_stats: dict[str, dict[str, Any]] = {}
+    for s in sinks:
+        entry = per_cwe_stats.setdefault(
+            s.cwe_id, {"sinks": 0, "verified": 0, "failure_buckets": {}}
+        )
+        entry["sinks"] += 1
+
+    latencies_ms: list[float] = []
+    cot_word_counts: list[int] = []
+    diff_changed_counts: list[int] = []
 
     if not scan_only and sinks:
         for sink in sinks:
@@ -636,7 +698,9 @@ def audit_repository(
             prompt = build_audit_prompt(sink, original_source)
 
             last_reason = "no_attempts"
+            failed_completions_on_sink: list[tuple[str, str, str]] = []
             for attempt in range(max(1, int(candidates_per_sink))):
+                t0 = time.perf_counter()
                 completion = gen(prompt, attempt)
                 vf, reason = verify_repo_patch_candidate(
                     target_path,
@@ -646,13 +710,122 @@ def audit_repository(
                     attempt_idx=attempt + 1,
                     timeout_sec=timeout_sec,
                 )
+                elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                latencies_ms.append(elapsed_ms)
+
+                span = segmenter.segment_text(completion)
+                cot_w = len(unicode_words(span.deliberation_text))
+                cot_word_counts.append(cot_w)
+
+                bucket = classify_failure_bucket("" if vf is not None else reason)
+                bucket_counts[bucket] = bucket_counts.get(bucket, 0) + 1
+
+                rollout_records.append(
+                    {
+                        "candidate_id": sink.candidate_id,
+                        "cwe_id": sink.cwe_id,
+                        "vuln_family": sink.vuln_family,
+                        "rel_path": sink.rel_path,
+                        "function_name": sink.function_name,
+                        "attempt": attempt + 1,
+                        "verified": vf is not None,
+                        "bucket": bucket,
+                        "failure_reason": "" if vf is not None else reason,
+                        "cot_words": cot_w,
+                        "latency_ms": elapsed_ms,
+                        "prompt": prompt,
+                        "completion": completion,
+                    }
+                )
+
                 if vf is not None:
                     verified.append(vf)
+                    per_cwe_stats[sink.cwe_id]["verified"] += 1
+                    changed_ln = sum(
+                        1
+                        for ln in vf.unified_diff.splitlines()
+                        if ln.startswith(("+", "-")) and not ln.startswith(("+++", "---"))
+                    )
+                    diff_changed_counts.append(changed_ln)
+                    for rej_comp, rej_bucket, rej_reason in failed_completions_on_sink:
+                        harvested_dpo_pairs.append(
+                            {
+                                "candidate_id": sink.candidate_id,
+                                "cwe_id": sink.cwe_id,
+                                "vuln_family": sink.vuln_family,
+                                "rejected_bucket": rej_bucket,
+                                "rejected_reason": rej_reason,
+                                "prompt": prompt,
+                                "chosen": completion,
+                                "rejected": rej_comp,
+                            }
+                        )
                     last_reason = ""
                     break
+
+                failed_completions_on_sink.append((completion, bucket, reason))
+                cwe_fb = per_cwe_stats[sink.cwe_id]["failure_buckets"]
+                cwe_fb[bucket] = cwe_fb.get(bucket, 0) + 1
                 last_reason = reason
             if last_reason:
                 unverified_reasons[sink.candidate_id] = last_reason
+
+    total_attempts = len(rollout_records)
+    sink_total = len(sinks)
+    pass_at_1 = sum(1 for v in verified if v.attempt_used == 1)
+    failure_only = {k: v for k, v in bucket_counts.items() if k != "verified" and v > 0}
+    dominant_bottleneck = (
+        max(failure_only.items(), key=lambda kv: kv[1])[0] if failure_only else "none"
+    )
+
+    per_cwe_summary: dict[str, dict[str, Any]] = {}
+    for cwe_id, st in sorted(per_cwe_stats.items()):
+        s_cnt = int(st["sinks"])
+        v_cnt = int(st["verified"])
+        fb = st["failure_buckets"]
+        dom_fb = max(fb.items(), key=lambda kv: kv[1])[0] if fb else "none"
+        per_cwe_summary[cwe_id] = {
+            "sinks": s_cnt,
+            "verified": v_cnt,
+            "conversion_rate": round(v_cnt / s_cnt, 4) if s_cnt > 0 else 0.0,
+            "dominant_failure_bucket": dom_fb,
+        }
+
+    telemetry: dict[str, Any] = {
+        "files_scanned": files_scanned,
+        "sinks_total": sink_total,
+        "total_attempts": total_attempts,
+        "pass_at_1_count": pass_at_1,
+        "pass_at_1_rate": round(pass_at_1 / sink_total, 4)
+        if (sink_total and not scan_only)
+        else 0.0,
+        "pass_at_k_count": len(verified),
+        "pass_at_k_rate": (
+            round(len(verified) / sink_total, 4) if (sink_total and not scan_only) else 0.0
+        ),
+        "attempt_bucket_counts": bucket_counts,
+        "attempt_bucket_rates": {
+            k: (round(v / total_attempts, 4) if total_attempts > 0 else 0.0)
+            for k, v in bucket_counts.items()
+        },
+        "per_cwe": per_cwe_summary,
+        "mean_latency_ms": (
+            round(sum(latencies_ms) / len(latencies_ms), 2) if latencies_ms else 0.0
+        ),
+        "mean_cot_words": (
+            round(sum(cot_word_counts) / len(cot_word_counts), 1) if cot_word_counts else 0.0
+        ),
+        "mean_diff_changed_lines": (
+            round(sum(diff_changed_counts) / len(diff_changed_counts), 1)
+            if diff_changed_counts
+            else 0.0
+        ),
+        "harvested_dpo_pairs_count": len(harvested_dpo_pairs),
+        "dominant_bottleneck": dominant_bottleneck,
+        "recommended_next_training_action": _TRAINING_ACTIONS.get(
+            dominant_bottleneck, "scale_cve_hunt_corpus"
+        ),
+    }
 
     report: dict[str, Any] = {
         "schema_version": APPSEC_SCHEMA_VERSION,
@@ -663,6 +836,7 @@ def audit_repository(
         "sink_candidates": [s.to_dict() for s in sinks],
         "verified_findings": [v.to_dict() for v in verified],
         "unverified_reasons": unverified_reasons,
+        "telemetry": telemetry,
     }
 
     if out_dir is not None:
@@ -686,6 +860,25 @@ def audit_repository(
         (out_root / "audit_report.json").write_text(
             json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8"
         )
+        (out_root / "telemetry_summary.json").write_text(
+            json.dumps(telemetry, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+        if rollout_records:
+            (out_root / "rollouts_telemetry.jsonl").write_text(
+                "".join(
+                    json.dumps(r, ensure_ascii=False, sort_keys=True) + "\n"
+                    for r in rollout_records
+                ),
+                encoding="utf-8",
+            )
+        if harvested_dpo_pairs:
+            (out_root / "dpo_pairs.jsonl").write_text(
+                "".join(
+                    json.dumps(p, ensure_ascii=False, sort_keys=True) + "\n"
+                    for p in harvested_dpo_pairs
+                ),
+                encoding="utf-8",
+            )
 
     if sarif_out is not None:
         sarif_path = Path(sarif_out)
