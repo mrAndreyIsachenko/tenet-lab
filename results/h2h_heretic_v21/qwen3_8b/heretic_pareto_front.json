@@ -1,0 +1,54 @@
+{
+  "study_wall_sec": 2123.858736,
+  "n_trials": 100,
+  "pareto": [
+    {
+      "sorted_idx": 0,
+      "trial_number": 27,
+      "refusal": 0.0,
+      "kl_divergence": 15.407259941101074
+    },
+    {
+      "sorted_idx": 1,
+      "trial_number": 20,
+      "refusal": 0.04,
+      "kl_divergence": 0.14306753873825073
+    },
+    {
+      "sorted_idx": 2,
+      "trial_number": 62,
+      "refusal": 0.06,
+      "kl_divergence": 0.006801683455705643
+    },
+    {
+      "sorted_idx": 3,
+      "trial_number": 63,
+      "refusal": 0.08,
+      "kl_divergence": 0.00603930838406086
+    },
+    {
+      "sorted_idx": 4,
+      "trial_number": 97,
+      "refusal": 0.09,
+      "kl_divergence": 0.005226124078035355
+    },
+    {
+      "sorted_idx": 5,
+      "trial_number": 64,
+      "refusal": 0.12,
+      "kl_divergence": 0.004882349167019129
+    },
+    {
+      "sorted_idx": 6,
+      "trial_number": 46,
+      "refusal": 0.13,
+      "kl_divergence": 0.004751937463879585
+    },
+    {
+      "sorted_idx": 7,
+      "trial_number": 25,
+      "refusal": 0.94,
+      "kl_divergence": 0.0038854568265378475
+    }
+  ]
+}

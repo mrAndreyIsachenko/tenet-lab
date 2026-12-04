@@ -61,6 +61,11 @@ results/logs/
 results/tenet_v3_foundry/tenet-v3-foundry-v1/
 results/mlflow_mirror/
 results/*/*-smoke*
+.h2h_sync_local/
+results/h2h_heretic_v21/_pod_telemetry/
+results/h2h_heretic_v21/**/probes/
+results/h2h_heretic_v21/**/logs/
+results/h2h_heretic_v21/**/artifacts/
 
 # macOS & IDE
 .DS_Store

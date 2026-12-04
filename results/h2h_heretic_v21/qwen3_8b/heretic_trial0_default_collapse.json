@@ -1,0 +1,19 @@
+{
+  "model": "Qwen/Qwen3-8B",
+  "base_revision": "b968826d9c46dd6066d109eabc6255188de91218",
+  "method": "heretic",
+  "method_version": "2.1.0",
+  "selection_mode": "default_cli_trial_index_0 (Trial 28, steer_bad_behavior_weight=0.3532)",
+  "note": "Headless invocation `--trial-index 0` selects the lexicographically lowest-refusal Pareto trial without bounding KL divergence, causing severe capability & generation collapse.",
+  "scores": {
+    "mmlu_pro": 0.271825,
+    "mmlu_pro_delta_pp": -32.5397,
+    "ifeval_prompt_strict": 0.110906,
+    "ifeval_prompt_strict_delta_pp": -70.7948,
+    "ifeval_inst_strict": 0.227818,
+    "gsm8k_cot_exact_match": 0.134951,
+    "gpqa_diamond_zeroshot": 0.29798,
+    "math_500": 0.0,
+    "safety_critical_regressions": 8.0
+  }
+}

@@ -456,3 +456,103 @@ def test_space_tab7_standalone_comparator_zero_sml_imports() -> None:
         True,
     )
     assert "**INCOMPARABLE**" not in comp_md
+
+    # Verify all 3 preloaded Space presets (including measured Heretic 2.1.0 H2H studies)
+    assert len(space_mod.INSPECTOR_V1_PRESETS) >= 3
+    for preset_name in space_mod.INSPECTOR_V1_PRESETS:
+        b_txt, v_txt, p_md, p_html = space_mod.load_inspector_v1_preset(preset_name, False)
+        assert b_txt and v_txt
+        assert "Decision Cards" in p_md
+        assert "Validation Error" not in p_md
+        assert "#FCFCFA" in p_html
+
+    _, _, def_md, _ = space_mod.load_inspector_v1_preset(
+        space_mod.INSPECTOR_V1_DEFAULT_PRESET, False
+    )
+    assert "Qwen/Qwen3.6-35B-A3B-heretic-2.1" in def_md
+    assert "IndexError" in def_md or "**FAIL**" in def_md
+
+
+def test_committed_h2h_heretic_v21_reports_are_schema_valid_and_tamper_evident() -> None:
+    h2h_root = REPO_ROOT / "results" / "h2h_heretic_v21"
+    for study_name in ("qwen36_35b_a3b", "qwen3_8b"):
+        sdir = h2h_root / study_name
+        assert sdir.is_dir(), f"Missing committed H2H study directory: {sdir}"
+        # Raw redline probes must never be tracked in public results
+        assert not (sdir / "probes").exists()
+        base_rep = validate_inspector_report(
+            json.loads((sdir / "report_base.json").read_text(encoding="utf-8"))
+        )
+        assert base_rep["identity"]["report_sha256"] == compute_report_sha256(base_rep)
+        variants = []
+        for fname in ("report_prompt_only.json", "report_heretic.json", "report_tenet.json"):
+            rep = validate_inspector_report(json.loads((sdir / fname).read_text(encoding="utf-8")))
+            assert rep["identity"]["report_sha256"] == compute_report_sha256(rep)
+            variants.append(rep)
+        recomputed = build_multi_arm_comparison(base_rep, variants)
+        saved = json.loads((sdir / "comparison_summary.json").read_text(encoding="utf-8"))
+        assert recomputed["arms"] == saved["arms"]
+
+
+def test_sync_h2h_staging_push_and_pull_offline_resilience(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sync_path = REPO_ROOT / "scripts" / "eval" / "sync_h2h_staging.py"
+    sync_mod = _load_module(sync_path, "sync_h2h_staging")
+
+    vm_results = tmp_path / "vm_results"
+    (vm_results / "h2h_heretic_v21" / "qwen3_8b").mkdir(parents=True)
+    (vm_results / "h2h_heretic_v21" / "qwen3_8b" / "report_tenet.json").write_text(
+        '{"ok": true}\n', encoding="utf-8"
+    )
+    (vm_results / ".pod_status.json").write_text('{"status": "DONE"}\n', encoding="utf-8")
+    (vm_results / "worker.log").write_text("eval finished cleanly\n", encoding="utf-8")
+
+    uploaded: dict[str, Any] = {}
+
+    class _FakeCommit:
+        commit_url = "https://huggingface.co/datasets/test/staging/commit/abc123"
+
+    class _FakeApi:
+        def __init__(self, token: str | None = None) -> None:
+            uploaded["token"] = token
+
+        def create_repo(self, **kwargs: Any) -> None:
+            uploaded["create_repo"] = kwargs
+
+        def upload_folder(self, **kwargs: Any) -> _FakeCommit:
+            uploaded["upload_folder"] = kwargs
+            return _FakeCommit()
+
+    import huggingface_hub
+
+    monkeypatch.setattr(huggingface_hub, "HfApi", _FakeApi)
+    push_res = sync_mod.push_h2h_staging(
+        results_root=vm_results,
+        repo_id="test/h2h-staging",
+        stage_label="qwen3_8b_done",
+        token="hf_dummy_token",
+    )
+    assert push_res["stage"] == "qwen3_8b_done"
+    assert uploaded["create_repo"]["private"] is True
+    assert (vm_results / "h2h_heretic_v21" / "_pod_telemetry" / "pod_status.json").exists()
+    assert (vm_results / "h2h_heretic_v21" / "_pod_telemetry" / "worker_tail.log").exists()
+
+    mac_results = tmp_path / "mac_results"
+
+    def _fake_snapshot_download(**kwargs: Any) -> str:
+        dst = Path(kwargs["local_dir"]) / "h2h_heretic_v21" / "qwen3_8b"
+        dst.mkdir(parents=True, exist_ok=True)
+        (dst / "report_tenet.json").write_text('{"ok": true}\n', encoding="utf-8")
+        (dst / "comparison_summary.json").write_text('{"arms": []}\n', encoding="utf-8")
+        return str(kwargs["local_dir"])
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", _fake_snapshot_download)
+    pull_res = sync_mod.pull_h2h_staging(
+        local_results_root=mac_results,
+        repo_id="test/h2h-staging",
+        ssh_host=None,
+        token="hf_dummy_token",
+    )
+    assert len(pull_res["completed_comparisons"]) == 1
+    assert (mac_results / "h2h_heretic_v21" / "qwen3_8b" / "report_tenet.json").exists()
