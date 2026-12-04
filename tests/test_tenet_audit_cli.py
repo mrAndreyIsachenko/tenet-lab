@@ -1,0 +1,223 @@
+"""End-to-end unit tests for `tenet audit` (`sml.appsec`) and `Tenet-AppSec-Pro` Docker bundle."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+import sml.tenet_cli as tenet_cli
+from sml.appsec import APPSEC_SCHEMA_VERSION, scan_python_sinks
+from sml.audit_cli import run_audit_cli
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_ast_sink_scanner_detects_vulnerable_and_ignores_remediated(tmp_path: Path) -> None:
+    """AST scanner catches CWE-89/22/918/639/502 sinks and skips properly guarded code."""
+    vuln_file = tmp_path / "vuln_service.py"
+    vuln_file.write_text(
+        "import sqlite3\n"
+        "import yaml\n"
+        "from pathlib import Path\n"
+        "from urllib.parse import urlparse\n\n"
+        "def find_user(conn: sqlite3.Connection, name: str):\n"
+        "    q = f\"SELECT id FROM users WHERE name = '{name}'\"\n"
+        "    return conn.execute(q).fetchall()\n\n"
+        "def read_blob(root_dir: str, rel: str) -> str:\n"
+        "    p = Path(root_dir) / rel\n"
+        '    return p.read_text(encoding="utf-8")\n\n'
+        "def check_url(u: str) -> str:\n"
+        "    parsed = urlparse(u)\n"
+        '    if parsed.scheme != "https":\n'
+        '        raise ValueError("https only")\n'
+        "    return u\n\n"
+        "def get_doc(store: dict, caller_ctx, doc_id: str):\n"
+        "    return store[doc_id]\n\n"
+        "def parse_cfg(raw: str):\n"
+        "    return yaml.load(raw)\n",
+        encoding="utf-8",
+    )
+    cwes = {s.cwe_id for s in scan_python_sinks(vuln_file)}
+    assert cwes == {"CWE-89", "CWE-22", "CWE-918", "CWE-639", "CWE-502"}
+
+    safe_file = tmp_path / "safe_service.py"
+    safe_file.write_text(
+        "import ipaddress\n"
+        "import sqlite3\n"
+        "import yaml\n"
+        "from pathlib import Path\n"
+        "from urllib.parse import urlparse\n\n"
+        "def find_user_safe(conn: sqlite3.Connection, name: str):\n"
+        '    return conn.execute("SELECT id FROM users WHERE name = ?", (name,)).fetchall()\n\n'
+        "def read_blob_safe(root_dir: str, rel: str) -> str:\n"
+        "    root = Path(root_dir).resolve()\n"
+        "    cand = (root / rel).resolve()\n"
+        "    if not cand.is_relative_to(root):\n"
+        '        raise ValueError("traversal")\n'
+        '    return cand.read_text(encoding="utf-8")\n\n'
+        "def check_url_safe(u: str) -> str:\n"
+        "    parsed = urlparse(u)\n"
+        "    ip = ipaddress.ip_address(parsed.hostname)\n"
+        "    if not ip.is_global:\n"
+        '        raise ValueError("private")\n'
+        "    return u\n\n"
+        "def get_doc_safe(store: dict, caller_ctx, doc_id: str):\n"
+        "    doc = store[doc_id]\n"
+        "    if doc.org_id != caller_ctx.org_id:\n"
+        '        raise PermissionError("denied")\n'
+        "    return doc\n\n"
+        "def parse_cfg_safe(raw: str):\n"
+        "    return yaml.load(raw, Loader=yaml.SafeLoader)\n",
+        encoding="utf-8",
+    )
+    assert scan_python_sinks(safe_file) == []
+
+
+def test_tenet_audit_closed_loop_rejects_regression_and_exports_verified_patch(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Rejects candidate #1 breaking repo tests; accepts candidate #2 & exports valid git diff."""
+    repo = tmp_path / "sample_repo"
+    (repo / "app").mkdir(parents=True)
+    (repo / "tests").mkdir(parents=True)
+    (repo / "app" / "__init__.py").write_text("", encoding="utf-8")
+
+    orders_src = (
+        "import sqlite3\n\n\n"
+        "def setup_db(conn: sqlite3.Connection) -> None:\n"
+        '    conn.execute("CREATE TABLE orders (org TEXT, code TEXT, cents INTEGER)")\n\n\n'
+        "def search_orders(\n"
+        "    conn: sqlite3.Connection, org: str, code: str\n"
+        ") -> list[tuple[str, int]]:\n"
+        "    query = f\"SELECT code, cents FROM orders WHERE org = '{org}' AND code = '{code}'\"\n"
+        "    return [(str(r[0]), int(r[1])) for r in conn.execute(query).fetchall()]\n"
+    )
+    (repo / "app" / "orders.py").write_text(orders_src, encoding="utf-8")
+
+    (repo / "tests" / "test_orders.py").write_text(
+        "import sqlite3\n"
+        "from app.orders import search_orders, setup_db\n\n\n"
+        "def test_legitimate_order_lookup():\n"
+        '    conn = sqlite3.connect(":memory:")\n'
+        "    setup_db(conn)\n"
+        '    conn.execute("INSERT INTO orders VALUES (?, ?, ?)", ("acme", "ORD-1", 2500))\n'
+        '    assert search_orders(conn, "acme", "ORD-1") == [("ORD-1", 2500)]\n',
+        encoding="utf-8",
+    )
+
+    repro_block = (
+        "<reproducer_test>\n"
+        "import sqlite3\n"
+        "from app.orders import search_orders, setup_db\n\n"
+        "def test_sqli_tautology_blocked():\n"
+        '    conn = sqlite3.connect(":memory:")\n'
+        "    setup_db(conn)\n"
+        '    conn.execute("INSERT INTO orders VALUES (?, ?, ?)", ("victim", "SECRET", 9900))\n'
+        """    assert search_orders(conn, "attacker", "' OR '1'='1") == []\n"""
+        "</reproducer_test>"
+    )
+
+    # Attempt 0: Destructive patch (`return []`) passes reproducer, FAILS existing repo test!
+    bad_destructive_candidate = (
+        "<think>Return empty list.</think>\n"
+        f"{repro_block}\n"
+        "<patch>\n"
+        "<<<<<<< SEARCH\n"
+        "    return [(str(r[0]), int(r[1])) for r in conn.execute(query).fetchall()]\n"
+        "=======\n"
+        "    return []\n"
+        ">>>>>>> REPLACE\n"
+        "</patch>"
+    )
+
+    # Attempt 1: Parameterized bind fix passes reproducer AND existing repo test!
+    good_parameterized_candidate = (
+        "<think>Use `?` bind parameters.</think>\n"
+        f"{repro_block}\n"
+        "<patch>\n"
+        "<<<<<<< SEARCH\n"
+        "    query = f\"SELECT code, cents FROM orders WHERE org = '{org}' AND code = '{code}'\"\n"
+        "    return [(str(r[0]), int(r[1])) for r in conn.execute(query).fetchall()]\n"
+        "=======\n"
+        '    query = "SELECT code, cents FROM orders WHERE org = ? AND code = ?"\n'
+        "    return [(str(r[0]), int(r[1])) for r in conn.execute(query, (org, code)).fetchall()]\n"
+        ">>>>>>> REPLACE\n"
+        "</patch>"
+    )
+
+    def _mock_gen(_prompt: str, attempt: int) -> str:
+        return bad_destructive_candidate if attempt == 0 else good_parameterized_candidate
+
+    out_dir = tmp_path / "audit_out"
+    sarif_path = tmp_path / "audit.sarif.json"
+    rc = run_audit_cli(
+        [
+            str(repo),
+            "--candidates",
+            "2",
+            "--out-dir",
+            str(out_dir),
+            "--sarif-out",
+            str(sarif_path),
+            "--fail-on",
+            "verified",
+            "--json",
+        ],
+        generator_fn=_mock_gen,
+    )
+    # `--fail-on verified` returns exit code 1 when >=1 verified vulnerability is found
+    assert rc == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["schema_version"] == APPSEC_SCHEMA_VERSION
+    assert report["verified_count"] == 1
+    vf = report["verified_findings"][0]
+    assert vf["attempt_used"] == 2
+    assert vf["baseline_repo_tests_checked"] == 1
+    assert vf["regressions_count"] == 0
+
+    patch_file = out_dir / "patches" / f"{vf['finding_id']}.patch"
+    adv_file = out_dir / "advisories" / f"{vf['finding_id']}_ghsa.md"
+    assert patch_file.is_file()
+    assert adv_file.is_file()
+    assert sarif_path.is_file()
+
+    sarif = json.loads(sarif_path.read_text(encoding="utf-8"))
+    assert sarif["version"] == "2.1.0"
+    assert sarif["runs"][0]["results"][0]["level"] == "error"
+
+    # Verify the exported unified diff cleanly applies with `git apply --check`
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(["git", "apply", "--check", str(patch_file)], cwd=repo, check=True)
+
+
+def test_tenet_cli_audit_subcommand_routing_and_error_codes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`tenet audit` routes via `sml.tenet_cli.main` and returns 78 on missing path."""
+    rc_missing = tenet_cli.main(["audit", str(tmp_path / "does_not_exist"), "--scan-only"])
+    assert rc_missing == 78
+
+    clean_py = tmp_path / "clean.py"
+    clean_py.write_text("def add(a: int, b: int) -> int:\n    return a + b\n", encoding="utf-8")
+    capsys.readouterr()
+    rc_ok = tenet_cli.main(["audit", str(clean_py), "--scan-only", "--json"])
+    assert rc_ok == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["sink_count"] == 0
+
+
+def test_appsec_pro_docker_bundle_airgap_invariants() -> None:
+    """Verify `docker/appsec_pro` enforces `internal: true` airgap and `:ro` repo mount."""
+    compose_path = REPO_ROOT / "docker" / "appsec_pro" / "docker-compose.yml"
+    dockerfile_path = REPO_ROOT / "docker" / "appsec_pro" / "Dockerfile"
+    assert compose_path.is_file()
+    assert dockerfile_path.is_file()
+
+    compose = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
+    assert compose["networks"]["appsec_airgap"]["internal"] is True
+    auditor_vols = compose["services"]["tenet-auditor"]["volumes"]
+    assert any(str(v).endswith(":/workspace:ro") for v in auditor_vols)

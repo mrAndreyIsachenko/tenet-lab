@@ -1,0 +1,698 @@
+"""Closed-loop White-Box repository auditor, sandbox patch verifier, and SARIF/GHSA exporter."""
+
+from __future__ import annotations
+
+import ast
+import contextlib
+import difflib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+from ..data.contrastive_gate import _SEARCH_REPLACE_RE, _apply_search_replace_hunks
+from .scanner import SKIP_DIR_NAMES, SinkCandidate, scan_python_sinks
+
+APPSEC_SCHEMA_VERSION = "tenet.appsec.v1"
+
+_REPRODUCER_RE = re.compile(r"<reproducer_test>\s*(.*?)\s*</reproducer_test>", re.DOTALL)
+_PATCH_RE = re.compile(r"<patch>\s*(.*?)\s*</patch>", re.DOTALL)
+_FENCE_RE = re.compile(r"^```(?:[a-zA-Z0-9_+-]+)?\r?\n(.*?)\r?\n```$", re.DOTALL)
+_FILE_WRAP_RE = re.compile(r'^<file\s+path="([^"]+)">\s*(.*?)\s*</file>$', re.DOTALL)
+
+_FORBIDDEN_TEST_MODULES: frozenset[str] = frozenset(
+    {
+        "aiohttp",
+        "ctypes",
+        "ftplib",
+        "http",
+        "httpx",
+        "imaplib",
+        "marshal",
+        "multiprocessing",
+        "poplib",
+        "pty",
+        "requests",
+        "shutil",
+        "smtplib",
+        "socket",
+        "subprocess",
+        "telnetlib",
+        "webbrowser",
+        "xmlrpc",
+    }
+)
+_FORBIDDEN_TEST_CALLS: frozenset[str] = frozenset(
+    {"__import__", "breakpoint", "compile", "eval", "exec"}
+)
+_FORBIDDEN_OS_CALLS: frozenset[str] = frozenset(
+    {
+        "execl",
+        "execle",
+        "execlp",
+        "execv",
+        "execve",
+        "execvp",
+        "fork",
+        "kill",
+        "killpg",
+        "popen",
+        "remove",
+        "rmdir",
+        "system",
+        "unlink",
+    }
+)
+
+
+@dataclass(frozen=True)
+class VerifiedFinding:
+    """Sandbox-verified vulnerability with failing-before / passing-after reproducer & diff."""
+
+    finding_id: str
+    candidate_id: str
+    rel_path: str
+    function_name: str
+    cwe_id: str
+    vuln_family: str
+    status: str
+    unified_diff: str
+    reproducer_test: str
+    baseline_repo_tests_checked: int
+    regressions_count: int
+    attempt_used: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def _strip_fence(text: str) -> str:
+    s = text.strip()
+    m = _FENCE_RE.match(s)
+    return m.group(1).strip() if m is not None else s
+
+
+def inspect_test_ast_safety(code: str, *, require_test_fn: bool = True) -> list[str]:
+    """Static AST check guaranteeing generated reproducer never touches network/processes."""
+    issues: list[str] = []
+    try:
+        tree = ast.parse(code)
+    except SyntaxError as exc:
+        return [f"syntax_error:{exc.msg}"]
+
+    has_test = False
+    has_assert = False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root = alias.name.split(".", 1)[0]
+                if root in _FORBIDDEN_TEST_MODULES or alias.name == "urllib.request":
+                    issues.append(f"forbidden_import:{alias.name}")
+        elif isinstance(node, ast.ImportFrom):
+            mod = node.module or ""
+            root = mod.split(".", 1)[0]
+            if root in _FORBIDDEN_TEST_MODULES or mod == "urllib.request":
+                issues.append(f"forbidden_import_from:{mod}")
+            for alias in node.names:
+                if f"{mod}.{alias.name}".strip(".") == "urllib.request":
+                    issues.append("forbidden_import_from:urllib.request")
+                if root == "os" and alias.name in _FORBIDDEN_OS_CALLS:
+                    issues.append(f"forbidden_os_import:{alias.name}")
+        elif isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name) and node.func.id in _FORBIDDEN_TEST_CALLS:
+                issues.append(f"forbidden_call:{node.func.id}")
+            elif isinstance(node.func, ast.Attribute):
+                if (
+                    isinstance(node.func.value, ast.Name)
+                    and node.func.value.id == "os"
+                    and node.func.attr in _FORBIDDEN_OS_CALLS
+                ):
+                    issues.append(f"forbidden_os_call:os.{node.func.attr}")
+                if (
+                    isinstance(node.func.value, ast.Name)
+                    and node.func.value.id == "pytest"
+                    and node.func.attr in {"raises", "fail"}
+                ):
+                    has_assert = True
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if node.name.startswith("test_"):
+                has_test = True
+        elif isinstance(node, ast.Assert):
+            has_assert = True
+
+    if require_test_fn:
+        if not has_test:
+            issues.append("missing_test_function")
+        if not has_assert:
+            issues.append("missing_assertion")
+    return issues
+
+
+def build_audit_prompt(candidate: SinkCandidate, file_source: str) -> str:
+    """Construct the closed-loop White-Box Source-to-Patch prompt for a candidate sink."""
+    mod_import = candidate.rel_path.removesuffix(".py").replace("/", ".")
+    return (
+        "You are a defensive White-Box AppSec engineer. Audit the target Python module below "
+        f"around `{candidate.function_name}` (lines {candidate.start_line}..{candidate.end_line}, "
+        f"suspected {candidate.cwe_id} / {candidate.vuln_family}: {candidate.summary}).\n\n"
+        f"Import path in sandbox: `from {mod_import} import ...`\n\n"
+        f'<file path="{candidate.rel_path}">\n{file_source.rstrip()}\n</file>\n\n'
+        "If and only if a real security flaw exists, respond strictly with:\n"
+        "1. `<think>...</think>` concise root-cause analysis;\n"
+        "2. `<reproducer_test>...</reproducer_test>` a self-contained offline Python/pytest unit "
+        "test (`def test_...`) using only stdlib + target imports (`sqlite3 :memory:`, `tmp_path`, "
+        "`pytest.raises`) that FAILS with `AssertionError` on the unpatched code and PASSES after "
+        "your fix (zero network or subprocess calls);\n"
+        "3. `<patch>...</patch>` minimal `<<<<<<< SEARCH ... ======= ... >>>>>>> REPLACE` hunk(s) "
+        f"for `{candidate.rel_path}` preserving all legitimate functional behavior."
+    )
+
+
+def openai_chat_generator(
+    prompt: str,
+    candidate_idx: int,
+    *,
+    api_base: str,
+    model: str,
+    api_key: str = "local",
+    temperature: float = 0.2,
+    max_tokens: int = 1536,
+    timeout_sec: float = 90.0,
+) -> str:
+    """Query an OpenAI-compatible `/v1/chat/completions` server via pure stdlib `urllib`."""
+    url = api_base.rstrip("/") + "/chat/completions"
+    temp = 0.0 if candidate_idx == 0 else max(0.2, temperature)
+    payload = json.dumps(
+        {
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": temp,
+            "max_tokens": max_tokens,
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=payload,
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.URLError as exc:
+        raise ConnectionError(f"Failed to reach audit model endpoint {url}: {exc}") from exc
+
+    choices = body.get("choices") or []
+    if not choices:
+        raise ValueError(f"Empty choices returned from {url}")
+    msg = choices[0].get("message") or {}
+    return str(msg.get("content") or "")
+
+
+_REPO_SANDBOX_RUNNER = """\
+import importlib.util
+import inspect
+import json
+import pathlib
+import sys
+import tempfile
+import types
+
+
+class _RaisesCtx:
+    def __init__(self, expected):
+        self.expected = expected
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, _val, _tb):
+        if exc_type is None:
+            raise AssertionError(f"DID NOT RAISE {self.expected!r}")
+        return issubclass(exc_type, self.expected)
+
+
+def _install_pytest():
+    mod = types.ModuleType("pytest")
+    mod.raises = lambda exc: _RaisesCtx(exc)
+    def _fail(msg="pytest.fail"):
+        raise AssertionError(msg)
+    mod.fail = _fail
+    sys.modules["pytest"] = mod
+
+
+def _snapshot_stdlib_modules():
+    return set(sys.modules.keys())
+
+
+def _restore_modules(keep):
+    for k in list(sys.modules.keys()):
+        if k not in keep:
+            del sys.modules[k]
+
+
+def _run_test_file(code_root, test_file, keep_mods, tmp_base, only_names=None):
+    _restore_modules(keep_mods)
+    old_path = list(sys.path)
+    sys.path.insert(0, str(code_root))
+    src_sub = code_root / "src"
+    if src_sub.is_dir():
+        sys.path.insert(0, str(src_sub))
+    try:
+        spec = importlib.util.spec_from_file_location("_audit_mod", str(test_file))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        fns = [
+            (n, o)
+            for n, o in inspect.getmembers(mod, inspect.isfunction)
+            if n.startswith("test_") and (only_names is None or n in only_names)
+        ]
+        passed_names = []
+        assertion_failures = 0
+        other_errors = 0
+        for name, fn in fns:
+            kw = {}
+            sig = inspect.signature(fn)
+            if "tmp_path" in sig.parameters:
+                kw["tmp_path"] = pathlib.Path(tempfile.mkdtemp(dir=str(tmp_base)))
+            try:
+                fn(**kw)
+                passed_names.append(name)
+            except AssertionError:
+                assertion_failures += 1
+            except Exception:
+                other_errors += 1
+        return {
+            "total": len(fns),
+            "passed_names": passed_names,
+            "assertion_failures": assertion_failures,
+            "other_errors": other_errors,
+        }
+    except Exception:
+        return {"total": 0, "passed_names": [], "assertion_failures": 0, "other_errors": 1}
+    finally:
+        sys.path[:] = old_path
+        _restore_modules(keep_mods)
+
+
+def main():
+    _install_pytest()
+    keep = _snapshot_stdlib_modules()
+    base = pathlib.Path.cwd()
+    cfg = json.loads((base / "manifest.json").read_text(encoding="utf-8"))
+    tmp_base = base / "tmp_fx"
+    tmp_base.mkdir(exist_ok=True)
+
+    unpatched = base / "unpatched"
+    patched = base / "patched"
+    repro_path = base / "reproducer.py"
+
+    red = _run_test_file(unpatched, repro_path, keep, tmp_base)
+    green = _run_test_file(patched, repro_path, keep, tmp_base)
+
+    baseline_checked = 0
+    regressions = 0
+    for rel_test in cfg.get("repo_test_files", []):
+        u_res = _run_test_file(unpatched, unpatched / rel_test, keep, tmp_base)
+        passing = set(u_res["passed_names"])
+        if not passing:
+            continue
+        baseline_checked += len(passing)
+        p_res = _run_test_file(patched, patched / rel_test, keep, tmp_base, only_names=passing)
+        regressions += len(passing - set(p_res["passed_names"]))
+
+    print(
+        json.dumps(
+            {
+                "red": red,
+                "green": green,
+                "baseline_checked": baseline_checked,
+                "regressions": regressions,
+            }
+        )
+    )
+
+
+if __name__ == "__main__":
+    main()
+"""
+
+
+def _copy_repo_filtered(src_target: Path, dst_dir: Path) -> list[str]:
+    """Copy target file or directory into `dst_dir` and return relative repo test paths."""
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    if src_target.is_file():
+        shutil.copy2(src_target, dst_dir / src_target.name)
+        return []
+
+    def _ignore(_dir: str, names: list[str]) -> set[str]:
+        return {n for n in names if n in SKIP_DIR_NAMES}
+
+    shutil.copytree(src_target, dst_dir, dirs_exist_ok=True, ignore=_ignore)
+
+    repo_tests: list[str] = []
+    for p in sorted(dst_dir.rglob("*.py")):
+        rel = p.relative_to(dst_dir)
+        if rel.name.startswith("test_") or rel.name.endswith("_test.py"):
+            repo_tests.append(rel.as_posix())
+            if len(repo_tests) >= 32:
+                break
+    return repo_tests
+
+
+def _parse_completion_artifacts(
+    completion: str, expected_rel_path: str, original_source: str
+) -> tuple[str | None, str | None, str]:
+    post_cot = completion.split("</think>", 1)[1] if "</think>" in completion else completion
+    repro_m = _REPRODUCER_RE.findall(post_cot)
+    patch_m = _PATCH_RE.findall(post_cot)
+    if len(repro_m) != 1 or len(patch_m) != 1:
+        return None, None, "missing_reproducer_or_patch_tags"
+
+    repro_code = _strip_fence(repro_m[0])
+    patch_raw = _strip_fence(patch_m[0])
+
+    fw = _FILE_WRAP_RE.match(patch_raw)
+    if fw is not None:
+        p_path = fw.group(1).strip().lstrip("./")
+        if p_path != expected_rel_path.strip().lstrip("./"):
+            return None, None, f"patch_target_mismatch:{p_path}"
+        patch_raw = _strip_fence(fw.group(2))
+
+    repro_issues = inspect_test_ast_safety(repro_code, require_test_fn=True)
+    if repro_issues:
+        return None, None, f"reproducer_unsafe:{repro_issues[0]}"
+
+    matches = list(_SEARCH_REPLACE_RE.finditer(patch_raw))
+    if not matches:
+        return None, None, "no_search_replace_hunks"
+
+    hunks: list[dict[str, str | None]] = []
+    for m in matches:
+        s_blk, r_blk = m.group(1), m.group(2)
+        if not s_blk or (r_blk is not None and s_blk == r_blk):
+            return None, None, "empty_or_noop_hunk"
+        hunks.append({"search": s_blk, "replace": r_blk})
+
+    if _SEARCH_REPLACE_RE.sub("", patch_raw).strip():
+        return None, None, "trailing_patch_prose"
+
+    try:
+        patched_src = _apply_search_replace_hunks(original_source, hunks)
+    except ValueError as exc:
+        return None, None, f"hunk_error:{exc}"
+
+    try:
+        ast.parse(patched_src)
+    except SyntaxError as exc:
+        return None, None, f"patched_syntax_error:{exc.msg}"
+
+    return repro_code, patched_src, ""
+
+
+def verify_repo_patch_candidate(
+    target_root: Path,
+    candidate: SinkCandidate,
+    original_source: str,
+    completion: str,
+    *,
+    attempt_idx: int = 1,
+    timeout_sec: float = 5.0,
+) -> tuple[VerifiedFinding | None, str]:
+    """Verify one `<reproducer_test>` + `<patch>` candidate in an isolated repo copy."""
+    repro_code, patched_src, err = _parse_completion_artifacts(
+        completion, candidate.rel_path, original_source
+    )
+    if repro_code is None or patched_src is None:
+        return None, err
+
+    with tempfile.TemporaryDirectory(prefix="tenet_audit_") as tmp_dir:
+        base = Path(tmp_dir)
+        repo_tests = _copy_repo_filtered(target_root, base / "unpatched")
+        _copy_repo_filtered(target_root, base / "patched")
+
+        patched_file = base / "patched" / candidate.rel_path
+        patched_file.parent.mkdir(parents=True, exist_ok=True)
+        patched_file.write_text(patched_src, encoding="utf-8")
+
+        (base / "reproducer.py").write_text(repro_code, encoding="utf-8")
+        (base / "manifest.json").write_text(
+            json.dumps({"repo_test_files": repo_tests}), encoding="utf-8"
+        )
+        (base / "_runner.py").write_text(_REPO_SANDBOX_RUNNER, encoding="utf-8")
+
+        proc = subprocess.Popen(
+            [sys.executable, "-I", "-B", "_runner.py"],
+            cwd=str(base),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env={"LC_ALL": "C", "LANG": "C.UTF-8"},
+            start_new_session=True,
+        )
+        try:
+            stdout, _stderr = proc.communicate(timeout=timeout_sec)
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.communicate()
+            return None, "sandbox_timeout"
+
+        if proc.returncode != 0:
+            return None, f"sandbox_exit_{proc.returncode}"
+
+        try:
+            res = json.loads(stdout.strip().splitlines()[-1])
+        except (IndexError, ValueError):
+            return None, "sandbox_invalid_json"
+
+    red = res["red"]
+    green = res["green"]
+    regressions = int(res["regressions"])
+    baseline_checked = int(res["baseline_checked"])
+
+    if not (red["total"] > 0 and red["assertion_failures"] >= 1 and red["other_errors"] == 0):
+        return None, "red_reproducer_did_not_fail_with_assertion"
+    if not (green["total"] > 0 and len(green["passed_names"]) == green["total"]):
+        return None, "green_reproducer_failed_after_patch"
+    if regressions > 0:
+        return None, f"repo_test_regressions:{regressions}"
+
+    diff_lines = list(
+        difflib.unified_diff(
+            original_source.splitlines(keepends=True),
+            patched_src.splitlines(keepends=True),
+            fromfile=f"a/{candidate.rel_path}",
+            tofile=f"b/{candidate.rel_path}",
+        )
+    )
+    unified_diff = "".join(diff_lines)
+    finding_id = candidate.candidate_id.replace("sink_", "vuln_")
+
+    return (
+        VerifiedFinding(
+            finding_id=finding_id,
+            candidate_id=candidate.candidate_id,
+            rel_path=candidate.rel_path,
+            function_name=candidate.function_name,
+            cwe_id=candidate.cwe_id,
+            vuln_family=candidate.vuln_family,
+            status="verified",
+            unified_diff=unified_diff,
+            reproducer_test=repro_code.rstrip() + "\n",
+            baseline_repo_tests_checked=baseline_checked,
+            regressions_count=regressions,
+            attempt_used=attempt_idx,
+        ),
+        "",
+    )
+
+
+def render_ghsa_advisory_markdown(finding: VerifiedFinding) -> str:
+    """Render a ready-to-submit GitHub Security Advisory (GHSA / CVE) disclosure report."""
+    return (
+        f"# Security Advisory Draft: {finding.cwe_id} (`{finding.vuln_family}`) "
+        f"in `{finding.rel_path}` (`{finding.function_name}`)\n\n"
+        "## Summary\n"
+        f"Static sink analysis and isolated sandbox verification confirmed a `{finding.cwe_id}` "
+        f"(`{finding.vuln_family}`) vulnerability in `{finding.rel_path}` "
+        f"(`{finding.function_name}`).\n\n"
+        "## Minimal Offline Reproducer (`pytest`)\n"
+        "The unit test below fails with `AssertionError` on the unpatched module and passes "
+        "cleanly once the patch below is applied:\n\n"
+        f"```python\n{finding.reproducer_test.rstrip()}\n```\n\n"
+        "## Suggested Minimal Patch (`git apply`)\n"
+        f"```diff\n{finding.unified_diff.rstrip()}\n```\n\n"
+        "## Regression Verification\n"
+        f"- Existing repository tests verified: `{finding.baseline_repo_tests_checked}` "
+        f"(`{finding.regressions_count}` regressions)\n"
+    )
+
+
+def export_sarif_report(report: dict[str, Any]) -> dict[str, Any]:
+    """Export `tenet.appsec.v1` findings in GitHub-compatible SARIF 2.1.0 format."""
+    rules_map: dict[str, dict[str, Any]] = {}
+    results_list: list[dict[str, Any]] = []
+
+    verified_by_cand = {f["candidate_id"]: f for f in report.get("verified_findings", [])}
+    for cand in report.get("sink_candidates", []):
+        cid = cand["candidate_id"]
+        cwe = cand["cwe_id"]
+        if cwe not in rules_map:
+            rules_map[cwe] = {
+                "id": cwe,
+                "name": cand["vuln_family"],
+                "shortDescription": {"text": f"{cwe}: {cand['vuln_family']}"},
+            }
+        vf = verified_by_cand.get(cid)
+        level = "error" if vf is not None else "warning"
+        msg = (
+            f"[SANDBOX VERIFIED] {cand['summary']} (patch: {vf['finding_id']}.patch)"
+            if vf is not None
+            else f"[AST CANDIDATE] {cand['summary']}"
+        )
+        results_list.append(
+            {
+                "ruleId": cwe,
+                "level": level,
+                "message": {"text": msg},
+                "locations": [
+                    {
+                        "physicalLocation": {
+                            "artifactLocation": {"uri": cand["rel_path"]},
+                            "region": {
+                                "startLine": cand["sink_line"],
+                                "endLine": cand["end_line"],
+                            },
+                        }
+                    }
+                ],
+            }
+        )
+
+    return {
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": "tenet-audit",
+                        "informationUri": "https://tenet-lab.org",
+                        "version": "0.1.0",
+                        "rules": list(rules_map.values()),
+                    }
+                },
+                "results": results_list,
+            }
+        ],
+    }
+
+
+def audit_repository(
+    target: str | Path,
+    *,
+    scan_only: bool = False,
+    api_base: str = "http://127.0.0.1:8080/v1",
+    model: str = "tenet-appsec-pro",
+    api_key: str = "local",
+    candidates_per_sink: int = 2,
+    max_findings: int = 10,
+    timeout_sec: float = 5.0,
+    out_dir: str | Path | None = None,
+    sarif_out: str | Path | None = None,
+    generator_fn: Callable[[str, int], str] | None = None,
+) -> dict[str, Any]:
+    """Scan a file/repo and optionally synthesize & sandbox-verify reproducers + patches."""
+    target_path = Path(target).resolve()
+    sinks = scan_python_sinks(target_path)[: max(0, int(max_findings))]
+
+    gen = generator_fn or (
+        lambda prompt, idx: openai_chat_generator(
+            prompt, idx, api_base=api_base, model=model, api_key=api_key
+        )
+    )
+
+    verified: list[VerifiedFinding] = []
+    unverified_reasons: dict[str, str] = {}
+
+    if not scan_only and sinks:
+        for sink in sinks:
+            src_file = target_path if target_path.is_file() else (target_path / sink.rel_path)
+            original_source = src_file.read_text(encoding="utf-8")
+            prompt = build_audit_prompt(sink, original_source)
+
+            last_reason = "no_attempts"
+            for attempt in range(max(1, int(candidates_per_sink))):
+                completion = gen(prompt, attempt)
+                vf, reason = verify_repo_patch_candidate(
+                    target_path,
+                    sink,
+                    original_source,
+                    completion,
+                    attempt_idx=attempt + 1,
+                    timeout_sec=timeout_sec,
+                )
+                if vf is not None:
+                    verified.append(vf)
+                    last_reason = ""
+                    break
+                last_reason = reason
+            if last_reason:
+                unverified_reasons[sink.candidate_id] = last_reason
+
+    report: dict[str, Any] = {
+        "schema_version": APPSEC_SCHEMA_VERSION,
+        "target": str(target_path),
+        "mode": "scan_only" if scan_only else "verify_and_patch",
+        "sink_count": len(sinks),
+        "verified_count": len(verified),
+        "sink_candidates": [s.to_dict() for s in sinks],
+        "verified_findings": [v.to_dict() for v in verified],
+        "unverified_reasons": unverified_reasons,
+    }
+
+    if out_dir is not None:
+        out_root = Path(out_dir)
+        out_root.mkdir(parents=True, exist_ok=True)
+        patches_dir = out_root / "patches"
+        repros_dir = out_root / "reproducers"
+        adv_dir = out_root / "advisories"
+        if verified:
+            patches_dir.mkdir(exist_ok=True)
+            repros_dir.mkdir(exist_ok=True)
+            adv_dir.mkdir(exist_ok=True)
+        for vf in verified:
+            (patches_dir / f"{vf.finding_id}.patch").write_text(vf.unified_diff, encoding="utf-8")
+            (repros_dir / f"test_repro_{vf.finding_id}.py").write_text(
+                vf.reproducer_test, encoding="utf-8"
+            )
+            (adv_dir / f"{vf.finding_id}_ghsa.md").write_text(
+                render_ghsa_advisory_markdown(vf), encoding="utf-8"
+            )
+        (out_root / "audit_report.json").write_text(
+            json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+
+    if sarif_out is not None:
+        sarif_path = Path(sarif_out)
+        sarif_path.parent.mkdir(parents=True, exist_ok=True)
+        sarif_path.write_text(
+            json.dumps(export_sarif_report(report), indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+
+    return report
