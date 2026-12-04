@@ -704,6 +704,7 @@ def build_lm_eval_command(
     system_instruction: str | None = None,
     model_impl: str | None = None,
     num_concurrent: int = 16,
+    trust_remote_code: bool = False,
 ) -> list[str]:
     """Build the ``lm_eval`` argv for one arm.
 
@@ -743,7 +744,13 @@ def build_lm_eval_command(
             model_args.append(f"think_end_token={think_end_token}")
         if model_impl:
             model_args.append(f"model_impl={model_impl}")
+        if trust_remote_code:
+            model_args.append("trust_remote_code=True")
+            if model_impl == "transformers":
+                model_args.append("language_model_only=True")
         cmd += ["--model", "vllm", "--model_args", ",".join(model_args)]
+        if trust_remote_code:
+            cmd.append("--trust_remote_code")
         if apply_chat_template:
             cmd.append("--apply_chat_template")
         return cmd
@@ -785,7 +792,7 @@ def build_evalplus_command(
     """Build the ``evalplus.evaluate`` argv (best-effort; entrypoint-dependent)."""
     datasets = [t.removesuffix("_plus") for t in tasks]
     cmd = ["evalplus.evaluate", "--model", model_ref, "--datasets", *datasets, "--greedy"]
-    if backend == "openai-compatible":
+    if backend in ("openai-compatible", "llama-server"):
         cmd += ["--backend", "openai-compat", "--base-url", (api_base or DEFAULT_API_BASE)]
     else:
         cmd += ["--backend", "vllm"]
@@ -844,7 +851,11 @@ def managed_llama_server(
         "-ngl",
         "99",
         "-fa",
-        "on",
+        "auto",
+        "--reasoning-format",
+        "deepseek",
+        "--reasoning",
+        "off",
         "-cb",
         "-np",
         str(parallel),
@@ -1339,6 +1350,7 @@ def _eval_arm(
     release_id: str | None = None,
     model_impl: str | None = None,
     num_concurrent: int = 16,
+    trust_remote_code: bool = False,
 ) -> dict[str, Any]:
     raw_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1364,6 +1376,7 @@ def _eval_arm(
             api_base=api_base,
             model_impl=model_impl,
             num_concurrent=num_concurrent,
+            trust_remote_code=trust_remote_code,
             **overrides,
         )
 
@@ -1648,6 +1661,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Optional vLLM model_impl override (e.g. 'transformers')",
     )
     parser.add_argument(
+        "--trust-remote-code",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Pass trust_remote_code=True to vLLM and --trust_remote_code to lm_eval.",
+    )
+    parser.add_argument(
         "--arms",
         default="base,naive,tenet",
         help="Comma-separated subset of arms to run (default: base,naive,tenet)",
@@ -1888,6 +1907,7 @@ def main(argv: list[str] | None = None) -> int:
                 release_id=args.release_id,
                 model_impl=args.model_impl,
                 num_concurrent=args.num_concurrent,
+                trust_remote_code=args.trust_remote_code,
             )
         if not args.dry_run and not summary_invalidated:
             tmp_path = summary_path.with_suffix(".json.tmp")

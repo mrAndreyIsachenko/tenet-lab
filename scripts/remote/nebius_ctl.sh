@@ -545,19 +545,34 @@ s3_sync() {
     log "s3-sync-${direction:-cmd}: static S3 credentials not set; skipping (persisted via HF Hub & rsync)"
     return 0
   fi
-  if command -v s5cmd >/dev/null 2>&1; then
+  if [[ "$direction" == "up" && -n "${NEBIUS_NODE_NAME:-}" && -d "$RESULTS_DIR" ]]; then
+    local node_meta_dir="${RESULTS_DIR%/}/qwen4_day0_nodes/${NEBIUS_NODE_NAME}"
+    mkdir -p "$node_meta_dir"
+    for f in .pod_status.json .pod_stop_reason.json worker.log; do
+      if [[ -f "${RESULTS_DIR%/}/$f" ]]; then
+        cp -f "${RESULTS_DIR%/}/$f" "$node_meta_dir/$f" 2>/dev/null || true
+      fi
+    done
+  fi
+  if command -v aws >/dev/null 2>&1; then
     if [[ "$direction" == "up" ]]; then
-      s5cmd --endpoint-url "$S3_ENDPOINT" sync "${RESULTS_DIR%/}/*" "s3://$S3_BUCKET/results/"
-    else
-      mkdir -p "$LOCAL_RESULTS_DIR"
-      s5cmd --endpoint-url "$S3_ENDPOINT" sync "s3://$S3_BUCKET/results/*" "${LOCAL_RESULTS_DIR%/}/"
-    fi
-  else
-    if [[ "$direction" == "up" ]]; then
-      aws s3 sync --endpoint-url "$S3_ENDPOINT" "$RESULTS_DIR" "s3://$S3_BUCKET/results" | sed 's/^/[nebius_ctl][aws] /'
+      aws s3 sync --endpoint-url "$S3_ENDPOINT" "$RESULTS_DIR" "s3://$S3_BUCKET/results" \
+        --exclude "*.safetensors" --exclude "*.gguf" \
+        --exclude ".pod_status.json" --exclude ".pod_stop_reason.json" --exclude "worker.log" \
+        --include "qwen4_day0_nodes/*" | sed 's/^/[nebius_ctl][aws] /'
     else
       mkdir -p "$LOCAL_RESULTS_DIR"
       aws s3 sync --endpoint-url "$S3_ENDPOINT" "s3://$S3_BUCKET/results" "$LOCAL_RESULTS_DIR" | sed 's/^/[nebius_ctl][aws] /'
+    fi
+  elif command -v s5cmd >/dev/null 2>&1; then
+    if [[ "$direction" == "up" ]]; then
+      s5cmd --endpoint-url "$S3_ENDPOINT" sync \
+        --exclude "*.safetensors" --exclude "*.gguf" \
+        --exclude "worker.log" \
+        "${RESULTS_DIR%/}/*" "s3://$S3_BUCKET/results/"
+    else
+      mkdir -p "$LOCAL_RESULTS_DIR"
+      s5cmd --endpoint-url "$S3_ENDPOINT" sync "s3://$S3_BUCKET/results/*" "${LOCAL_RESULTS_DIR%/}/"
     fi
   fi
 }
