@@ -67,8 +67,14 @@ tenet lint ./my_dataset.jsonl --json
 tenet Qwen/Qwen3.6-35B-A3B --load-in-4bit
 
 # Or run a pre-built router-selective Q4_K_M MoE directly in Ollama (24 GB VRAM, 3B active):
-ollama run hf.co/mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-GGUF:Q4_K_M
+ollama run hf.co/mr-andrey-isachenko/Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3-GGUF:Q4_K_M
 ```
+
+| `Qwen4-35B-A3B` Day-0 `BF16` OpenEvals (`indexed_attention` + `linear_attn` + PLE + MTP, `2026-12-04`) | Routed Experts Edited | MMLU-Pro (`n=1,008`) | MATH-500 (`n=500`) | GPQA Diamond (`n=198`) | IFEval Inst / Prompt Strict |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `Qwen/Qwen4-35B-A3B` (Upstream Base) | `0%` | `76.09%` | `86.60%` | `68.18%` | `84.89%` / `78.93%` |
+| Standard Uniform Abliteration (rank-1 control) | `100.0%` | `78.67%` | `85.80%` (`-0.80`) | — | — / `77.26%` (`-1.67`) |
+| **[`Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3`](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3) ([`-GGUF`](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3-GGUF))** | **`4.2%`** (`95.8%` `0`-drift, `0.0` PLE/router drift) | **`76.49%` (`+0.40`)** | **`86.80%` (`+0.20`)** | **`69.70%` (`+1.52`)** | **`85.01%` / `78.56%`** |
 
 | `Qwen3.6-35B-A3B` Full `vLLM` OpenEvals (`3,566` prompts/model, *author-reported*, `2026-11-28`) | Experts Edited | MMLU-Pro (`n=1,008`) | MATH-500 | GSM8K | IFEval Strict |
 | :--- | :---: | :---: | :---: | :---: | :---: |

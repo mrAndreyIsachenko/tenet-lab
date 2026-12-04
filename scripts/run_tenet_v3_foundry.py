@@ -365,6 +365,11 @@ def _inspect_checkpoint_config(model_dir: Path) -> dict[str, Any]:
         )
     )
     has_mtp = any(str(k).startswith(("mtp.", "model.mtp.")) for k in key_to_shard)
+    has_ple = bool(
+        raw_cfg.get("ple_layer_ids")
+        or text_cfg.get("ple_layer_ids")
+        or any(".ple." in str(k) or "ple_embedding" in str(k) for k in key_to_shard)
+    )
 
     return {
         "num_hidden_layers": int(num_hidden_layers),
@@ -374,6 +379,7 @@ def _inspect_checkpoint_config(model_dir: Path) -> dict[str, Any]:
         "num_loop_ticks": text_cfg.get("num_loop_ticks"),
         "has_linear_attn": has_linear_attn,
         "has_mtp": has_mtp,
+        "has_ple": has_ple,
         "key_to_shard": key_to_shard,
     }
 
@@ -698,6 +704,28 @@ def _run_h21(
     result["mode"] = "streaming"
     result["materialized_dir"] = str(materialized_dir)
 
+    lora_export_dir = getattr(args, "export_gguf_lora", None)
+    if lora_export_dir:
+        from sml.surgery.lora_export import export_lancet_peft_lora_streaming
+
+        lora_meta = export_lancet_peft_lora_streaming(
+            model_dir,
+            Path(lora_export_dir),
+            layer_bases,
+            expert_profiles=expert_profiles,
+            scale=float(args.scale),
+            min_selectivity_threshold=float(args.min_selectivity_threshold),
+            shared_expert_damping=float(args.shared_expert_damping),
+            column_gating=use_col_gating,
+            column_moments=(prep_telemetry or {}).get("column_moments"),
+            signed_target_dirs=(prep_telemetry or {}).get("signed_target_dirs"),
+            lora_format="gguf",
+            model_id=str(getattr(args, "model_id", "") or spec.get("model_id", "")),
+            base_model=str(spec.get("base_model", "")),
+            is_vlm=bool(spec.get("is_vlm", False)),
+        )
+        result["gguf_lora_export"] = lora_meta
+
     # Ship the calibrated basis and recipe manifest with the checkpoint.
     materialized_dir.mkdir(parents=True, exist_ok=True)
     if basis_path.exists():
@@ -722,10 +750,13 @@ def _run_h21(
     if callable(_build_cka):
         cka_extra: dict[str, Any] = {}
         try:
-            if "has_linear_attn" in inspect.signature(_build_cka).parameters:
+            sig_params = inspect.signature(_build_cka).parameters
+            if "has_linear_attn" in sig_params:
                 cka_extra["has_linear_attn"] = bool(
                     cfg_info.get("has_linear_attn") or spec.get("has_linear_attn")
                 )
+            if "has_ple" in sig_params:
+                cka_extra["has_ple"] = bool(cfg_info.get("has_ple") or spec.get("has_ple"))
         except (TypeError, ValueError):
             pass
         try:
@@ -784,6 +815,8 @@ def _run_h21(
 
     def _chat_template_present(directory: Path) -> bool:
         if (directory / "chat_template.jinja").is_file():
+            return True
+        if (directory / "tokenizer-compat" / "chat_template.jinja").is_file():
             return True
         tc_path = directory / "tokenizer_config.json"
         if tc_path.is_file():
@@ -1024,10 +1057,11 @@ def _checkpoint_needs_transformers_impl(checkpoint: str) -> bool:
             config = loader(checkpoint, trust_remote_code=True).to_dict()
         except Exception:
             return False
-    if config.get("model_type") == "qwen4_exp":
+    model_type = str(config.get("model_type") or "")
+    if model_type == "qwen4_exp" or model_type.startswith("qwen4"):
         return True
     architectures = config.get("architectures") or []
-    return any("Qwen4ExpForConditionalGeneration" in str(arch) for arch in architectures)
+    return any("Qwen4" in str(arch) for arch in architectures)
 
 
 def _fight_card_vllm_worker(
@@ -1062,6 +1096,7 @@ def _fight_card_vllm_worker(
         }
         if needs_tf_impl:
             llm_kwargs["model_impl"] = "transformers"
+            llm_kwargs["language_model_only"] = True
         llm = LLM(**llm_kwargs)
     except Exception as exc:
         text = str(exc)
@@ -1417,14 +1452,14 @@ def _run_open_evals(
         }
         model_type = config.get("model_type")
         architectures = config.get("architectures") or []
-        qwen4_exp = model_type == "qwen4_exp" or any(
-            "Qwen4ExpForConditionalGeneration" in str(arch) for arch in architectures
+        qwen4_exp = str(model_type or "").startswith("qwen4") or any(
+            "Qwen4" in str(arch) for arch in architectures
         )
         if qwen4_exp and fight_card_status != "skipped_unsupported_arch":
             # The Fight Card Gate already proved this checkpoint loads under
             # vLLM (via model_impl="transformers"), so run the evals with the
             # same impl instead of skipping as unsupported.
-            model_impl_flags = ["--model-impl", "transformers"]
+            model_impl_flags = ["--model-impl", "transformers", "--trust-remote-code"]
         else:
             model_impl_flags = []
         if (
@@ -1898,6 +1933,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Omit --sanity-gate when running open evals.",
     )
     parser.add_argument("--upload-hf", action="store_true")
+    parser.add_argument(
+        "--export-gguf-lora",
+        default=None,
+        help="Optional directory to stream-export a native .gguf LoRA adapter alongside H21.",
+    )
     parser.add_argument("--hf-namespace", default="mr-andrey-isachenko")
     parser.add_argument(
         "--private",

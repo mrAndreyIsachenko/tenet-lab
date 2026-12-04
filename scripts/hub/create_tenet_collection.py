@@ -195,6 +195,33 @@ V3_REQUIRED_ITEMS: list[tuple[str, str, str]] = []
 
 V3_OPTIONAL_ITEMS: list[tuple[str, str, str]] = [
     (
+        "mr-andrey-isachenko/Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3",
+        "model",
+        "Day-0 Qwen4-35B-A3B MoE (col-gated H23 Lancet, 95.8% experts untouched, 0 PLE/router "
+        "drift, MTP sync -57.4% KL): GPQA 69.70% (+1.52 pp), MATH-500 86.80%, MMLU-Pro 76.49%.",
+    ),
+    (
+        "mr-andrey-isachenko/Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3-GGUF",
+        "model",
+        "Day-0 Qwen4-35B-A3B CKA-GGUF ladder (IQ3_M..Q8_0) + synced MTP Q8_0 drafter + "
+        "mmproj-model-f16.gguf + 281 KB native gguf_lora-f16.gguf.",
+    ),
+    (
+        "mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Unslop-v3-loom",
+        "model",
+        "Subspace-safe Loom checkpoint & native .gguf LoRA companion for Qwen3.6-35B-A3B.",
+    ),
+    (
+        "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
+        "model",
+        "Subspace-safe Loom checkpoint & native .gguf LoRA for Qwen3.8-Flash-Next 125B-A6B.",
+    ),
+    (
+        "mr-andrey-isachenko/Tenet-Inkling-2-Mini-26B-A3B-Unslop-v3-loom",
+        "model",
+        "Subspace-safe Loom checkpoint & native .gguf LoRA companion for Inkling-2-Mini 26B-A3B.",
+    ),
+    (
         "mr-andrey-isachenko/Tenet-30B-A3B-GLM4.7-Unslop-v3",
         "model",
         f"{_V3_V3_NOTE} Parent: zai-org/GLM-4.7-Flash (30B-A3B MoE).",
@@ -293,6 +320,23 @@ V3_OPTIONAL_ITEMS: list[tuple[str, str, str]] = [
         "mr-andrey-isachenko/Tenet-Incident-SQL-RLVR",
         "dataset",
         "Multi-domain incident & DuckDB SQL RLVR dataset with verifiable tool-call rewards.",
+    ),
+    (
+        "mr-andrey-isachenko/Tenet-Unslop-Preference",
+        "dataset",
+        "Self-contrastive bilingual DPO/ORPO preference pairs filtered by deterministic AST, "
+        "SQL, and <think> phase-boundary gates.",
+    ),
+    (
+        "mr-andrey-isachenko/Tenet-Benign-SecOps",
+        "dataset",
+        "Authorized defensive DevSecOps & infrastructure hardening DPO corpus targeting false "
+        "refusals without safety boundary regressions.",
+    ),
+    (
+        "mr-andrey-isachenko/Tenet-Agentic-Coder-Sample-1K",
+        "dataset",
+        "Public 1K sample of verifiable multi-turn agentic coding & tool-use trajectories.",
     ),
 ]
 

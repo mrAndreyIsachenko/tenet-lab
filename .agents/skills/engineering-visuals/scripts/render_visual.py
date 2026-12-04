@@ -536,7 +536,13 @@ def render_paper_chart(spec: dict[str, Any], png_out: Path) -> None:
             max_val = float(group.get("max", 100.0))
             pct = max(2.0, min(100.0, (val / max_val) * 100.0))
             tone = item.get("tone", "neutral")
-            bar_col = GOLD if tone == "highlight" else ("#C2410C" if tone == "warn" else "#64748B")
+            tone_palette = {
+                "highlight": GOLD,
+                "control": "#4A7FB0",
+                "warn": "#C2410C",
+                "neutral": "#64748B",
+            }
+            bar_col = str(item.get("color") or tone_palette.get(tone, "#64748B"))
             note = html.escape(str(item.get("note", "")))
             weight = "700" if tone == "highlight" else "500"
             bars.append(

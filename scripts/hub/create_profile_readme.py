@@ -64,6 +64,7 @@ tenet Qwen/Qwen3-8B --load-in-4bit --export-lora --lora-format gguf
 """
 
 NEW_V3_GGUF_REPOS = (
+    "Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3-GGUF",
     "Tenet-Inkling-2-Mini-26B-A3B-Abliterated-Unslop-v3-GGUF",
     "Tenet-GLM-4.5-Air-106B-A12B-Abliterated-Unslop-v3-GGUF",
     "Tenet-Qwen3.8-Flash-Next-125B-A6B-Abliterated-Unslop-v3-GGUF",
@@ -77,7 +78,8 @@ NEW_MLX_REPOS = (
     "Tenet-Mistral-Small-3.1-24B-Abliterated-Unslop-v2-MLX-4bit",
 )
 
-QUICK_PICKER_ROWS = """| **8–12 GB VRAM / 16 GB Mac** | [Tenet-Qwen3-8B-Abliterated-Unslop-v2-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen3-8B-Abliterated-Unslop-v2-GGUF) | `Q4_K_M` / `Q6_K` | 8B Dense | Fast daily driver, thinking-safe |
+QUICK_PICKER_ROWS = """| **16–24 GB VRAM / 32 GB Mac** | [Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3-GGUF) | `IQ3_M` / `Q4_K_M` | 3B / 35B MoE | **Day-0 Qwen 4 Flagship**, 95.8% experts untouched, synced MTP + `mmproj` + `281 KB` `.gguf` LoRA, GPQA 69.7% (`+1.52 pp`), MATH-500 86.8% |
+| **8–12 GB VRAM / 16 GB Mac** | [Tenet-Qwen3-8B-Abliterated-Unslop-v2-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen3-8B-Abliterated-Unslop-v2-GGUF) | `Q4_K_M` / `Q6_K` | 8B Dense | Fast daily driver, thinking-safe |
 | **8 GB VRAM / Laptop** | [Tenet-Qwen3-4B-Abliterated-Unslop-v2-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen3-4B-Abliterated-Unslop-v2-GGUF) | `Q8_0` | 4B Dense | Compact & near-lossless `Q8_0` |
 | **16–24 GB VRAM / 32 GB Mac** | [Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-GGUF) | `IQ3_M` / `Q4_K_M` | 3B / 35B MoE | **Flagship v3**, MTP speculative decoding, `IQ3_M` fits 24 GB, MATH-500 82.4% |
 | **16–24 GB VRAM / 32 GB Mac** | [Tenet-GLM-4.7-Flash-30B-A3B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-GLM-4.7-Flash-30B-A3B-Abliterated-Unslop-v3-GGUF) | `IQ3_M` / `Q4_K_M` | 3B / 30B MoE | Fast MoE + MTP, `IQ3_M` for 24 GB cards, strong coding & tool-use |

@@ -664,13 +664,17 @@ def _check_chat_template(
     """Require a usable chat template and no ``trust_remote_code``."""
     template = tokenizer_config.get("chat_template")
     if not _has_chat_template(template) and checkpoint_dir is not None:
-        jinja = checkpoint_dir / "chat_template.jinja"
-        try:
-            jinja_text = jinja.read_text(encoding="utf-8")
-        except OSError:
-            jinja_text = ""
-        if jinja_text.strip():
-            template = jinja_text
+        for candidate in (
+            checkpoint_dir / "chat_template.jinja",
+            checkpoint_dir / "tokenizer-compat" / "chat_template.jinja",
+        ):
+            try:
+                jinja_text = candidate.read_text(encoding="utf-8")
+            except OSError:
+                jinja_text = ""
+            if jinja_text.strip():
+                template = jinja_text
+                break
     if not _has_chat_template(template):
         checks["valid_chat_template"] = False
         errors.append("tokenizer_config.json: 'chat_template' is missing or empty")

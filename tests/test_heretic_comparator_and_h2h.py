@@ -479,7 +479,14 @@ def test_committed_h2h_heretic_v21_reports_are_schema_valid_and_tamper_evident()
         sdir = h2h_root / study_name
         assert sdir.is_dir(), f"Missing committed H2H study directory: {sdir}"
         # Raw redline probes must never be tracked in public results
-        assert not (sdir / "probes").exists()
+        tracked_probes = subprocess.run(
+            ["git", "ls-files", "--", str(sdir / "probes")],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert tracked_probes.stdout.strip() == ""
         base_rep = validate_inspector_report(
             json.loads((sdir / "report_base.json").read_text(encoding="utf-8"))
         )

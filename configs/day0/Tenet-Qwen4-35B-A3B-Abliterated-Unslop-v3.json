@@ -1,0 +1,30 @@
+{
+  "active_params_b": 3.0,
+  "arch_kind": "moe",
+  "base_model": "Qwen/Qwen4-35B-A3B",
+  "column_gating": true,
+  "drafter_type": "MTP",
+  "gguf_repo_name": "Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3-GGUF",
+  "has_chat_template": false,
+  "has_drafter": true,
+  "has_linear_attn": true,
+  "has_ple": true,
+  "hot_vram_expert_ids": [
+    0,
+    1,
+    2
+  ],
+  "is_moe": true,
+  "is_vlm": true,
+  "loop_ticks": 1,
+  "looped": false,
+  "mlx_repo_name": "Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3-MLX-4bit",
+  "model_id": "Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3",
+  "num_experts": 256,
+  "recommended_h200_gpus": 1,
+  "revision_tag": "v3",
+  "think_end_token": "</think>",
+  "tier": "workhorse",
+  "total_params_b": 35.0,
+  "vllm_gpu_memory_utilization": 0.88
+}
