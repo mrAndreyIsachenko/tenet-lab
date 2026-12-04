@@ -11,9 +11,9 @@ authors:
 repository-code: "https://github.com/mrAndreyIsachenko/tenet-lab"
 url: "https://huggingface.co/mr-andrey-isachenko"
 license: Apache-2.0
-version: "3.0.1"
+version: "3.1.0"
 doi: "10.5281/zenodo.24705522"
-date-released: "2026-12-01"
+date-released: "2026-12-04"
 keywords:
   - llm
   - weight-surgery
