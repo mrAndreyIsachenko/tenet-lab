@@ -181,9 +181,32 @@ def test_tenet_audit_closed_loop_rejects_regression_and_exports_verified_patch(
 
     patch_file = out_dir / "patches" / f"{vf['finding_id']}.patch"
     adv_file = out_dir / "advisories" / f"{vf['finding_id']}_ghsa.md"
+    tel_file = out_dir / "telemetry_summary.json"
+    rollouts_file = out_dir / "rollouts_telemetry.jsonl"
+    dpo_file = out_dir / "dpo_pairs.jsonl"
     assert patch_file.is_file()
     assert adv_file.is_file()
+    assert tel_file.is_file()
+    assert rollouts_file.is_file()
+    assert dpo_file.is_file()
     assert sarif_path.is_file()
+
+    tel = report["telemetry"]
+    assert tel["pass_at_1_rate"] == 0.0
+    assert tel["pass_at_k_rate"] == 1.0
+    assert tel["attempt_bucket_counts"]["functional_regression"] == 1
+    assert tel["attempt_bucket_counts"]["verified"] == 1
+    assert tel["dominant_bottleneck"] == "functional_regression"
+    assert (
+        tel["recommended_next_training_action"] == "train_stage2_dpo_on_harvested_regression_pairs"
+    )
+    assert tel["harvested_dpo_pairs_count"] == 1
+
+    dpo_rows = [json.loads(ln) for ln in dpo_file.read_text(encoding="utf-8").splitlines()]
+    assert len(dpo_rows) == 1
+    assert dpo_rows[0]["rejected_bucket"] == "functional_regression"
+    assert "return []" in dpo_rows[0]["rejected"]
+    assert "SELECT code, cents FROM orders WHERE org = ? AND code = ?" in dpo_rows[0]["chosen"]
 
     sarif = json.loads(sarif_path.read_text(encoding="utf-8"))
     assert sarif["version"] == "2.1.0"

@@ -119,9 +119,14 @@ def run_audit_cli(
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:
+        tel = report.get("telemetry") or {}
         print(
             f"target={report['target']}  mode={report['mode']}  "
-            f"sinks={report['sink_count']}  verified={report['verified_count']}"
+            f"files={tel.get('files_scanned', 0)}  sinks={report['sink_count']}  "
+            f"verified={report['verified_count']}  "
+            f"pass@1={tel.get('pass_at_1_rate', 0.0):.2f}  "
+            f"pass@k={tel.get('pass_at_k_rate', 0.0):.2f}  "
+            f"bottleneck={tel.get('dominant_bottleneck', 'none')}"
         )
         for cand in report["sink_candidates"]:
             print(
