@@ -1,0 +1,399 @@
+"""Zero-LLM Python AST vulnerability sink triage for `tenet audit`."""
+
+from __future__ import annotations
+
+import ast
+import hashlib
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+SKIP_DIR_NAMES: frozenset[str] = frozenset(
+    {
+        ".git",
+        ".hg",
+        ".mypy_cache",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".tenet-audit",
+        ".tox",
+        ".venv",
+        "__pycache__",
+        "build",
+        "dist",
+        "node_modules",
+        "site-packages",
+        "venv",
+    }
+)
+
+_SQL_EXEC_METHODS: frozenset[str] = frozenset(
+    {"execute", "executemany", "executescript", "raw", "read_sql", "read_sql_query"}
+)
+_CALLER_PARAM_HINTS: tuple[str, ...] = ("caller", "current_user", "actor", "auth", "user", "ctx")
+_ID_PARAM_HINTS: tuple[str, ...] = ("_id", "id", "_key", "key", "_ref", "slug")
+_AUTHZ_ATTR_HINTS: frozenset[str] = frozenset(
+    {
+        "account_id",
+        "author_id",
+        "creator_id",
+        "is_admin",
+        "member_ids",
+        "org_id",
+        "owner_id",
+        "permissions",
+        "tenant_id",
+        "user_id",
+        "workspace_id",
+    }
+)
+
+
+@dataclass(frozen=True)
+class SinkCandidate:
+    """High-signal AST vulnerability sink candidate inside a Python file."""
+
+    candidate_id: str
+    rel_path: str
+    function_name: str
+    start_line: int
+    end_line: int
+    vuln_family: str
+    cwe_id: str
+    confidence: str
+    summary: str
+    sink_line: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def _is_test_path(rel_path: Path) -> bool:
+    parts = rel_path.parts
+    if any(p in {"test", "tests", "testing"} for p in parts[:-1]):
+        return True
+    name = rel_path.name
+    return name.startswith("test_") or name.endswith("_test.py") or name == "conftest.py"
+
+
+def iter_python_source_files(
+    target: Path,
+    *,
+    exclude_tests: bool = True,
+    max_files: int = 500,
+) -> list[tuple[Path, str]]:
+    """Return `(abs_path, rel_posix_path)` pairs for Python files under `target`."""
+    resolved = target.resolve()
+    if resolved.is_file():
+        if resolved.suffix != ".py":
+            raise ValueError(f"Target file must be a .py file, got: {target}")
+        return [(resolved, resolved.name)]
+    if not resolved.is_dir():
+        raise FileNotFoundError(f"Target path does not exist: {target}")
+
+    collected: list[tuple[Path, str]] = []
+    for p in sorted(resolved.rglob("*.py")):
+        rel = p.relative_to(resolved)
+        if any(part in SKIP_DIR_NAMES for part in rel.parts):
+            continue
+        if exclude_tests and _is_test_path(rel):
+            continue
+        collected.append((p, rel.as_posix()))
+        if len(collected) >= max_files:
+            break
+    return collected
+
+
+def _expr_is_dynamic_string(node: ast.AST, tainted_str_vars: set[str]) -> bool:
+    if isinstance(node, ast.JoinedStr):
+        return any(isinstance(v, ast.FormattedValue) for v in node.values)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Mod)):
+        return True
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "format"
+    ):
+        return True
+    return isinstance(node, ast.Name) and node.id in tainted_str_vars
+
+
+def _attr_chain(node: ast.AST) -> str:
+    parts: list[str] = []
+    cur = node
+    while isinstance(cur, ast.Attribute):
+        parts.append(cur.attr)
+        cur = cur.value
+    if isinstance(cur, ast.Name):
+        parts.append(cur.id)
+    return ".".join(reversed(parts))
+
+
+def _make_candidate(
+    rel_path: str,
+    fn_node: ast.FunctionDef | ast.AsyncFunctionDef,
+    vuln_family: str,
+    cwe_id: str,
+    confidence: str,
+    summary: str,
+    sink_line: int,
+) -> SinkCandidate:
+    end_ln = int(getattr(fn_node, "end_lineno", fn_node.lineno) or fn_node.lineno)
+    digest = hashlib.sha256(f"{rel_path}:{fn_node.name}:{cwe_id}".encode()).hexdigest()[:10]
+    return SinkCandidate(
+        candidate_id=f"sink_{digest}",
+        rel_path=rel_path,
+        function_name=fn_node.name,
+        start_line=int(fn_node.lineno),
+        end_line=end_ln,
+        vuln_family=vuln_family,
+        cwe_id=cwe_id,
+        confidence=confidence,
+        summary=summary,
+        sink_line=int(sink_line),
+    )
+
+
+def _scan_function_node(
+    rel_path: str,
+    fn_node: ast.FunctionDef | ast.AsyncFunctionDef,
+    module_imports: set[str],
+) -> list[SinkCandidate]:
+    found: list[SinkCandidate] = []
+    param_names = [a.arg for a in fn_node.args.args if a.arg not in {"self", "cls"}]
+
+    # Track local variables assigned from dynamic f-strings / % / + / .format
+    dynamic_str_vars: set[str] = set()
+    has_path_join = False
+    path_join_line = fn_node.lineno
+    has_file_io = False
+    file_io_line = fn_node.lineno
+    has_path_resolve = False
+    has_is_relative_to = False
+    has_urlparse_or_http = False
+    url_sink_line = fn_node.lineno
+    has_ip_guard = "ipaddress" in module_imports
+    has_store_lookup = False
+    store_lookup_line = fn_node.lineno
+    has_authz_comparison = False
+
+    for node in ast.walk(fn_node):
+        if isinstance(node, ast.Assign) and _expr_is_dynamic_string(node.value, dynamic_str_vars):
+            for tgt in node.targets:
+                if isinstance(tgt, ast.Name):
+                    dynamic_str_vars.add(tgt.id)
+        elif (
+            isinstance(node, ast.AnnAssign)
+            and node.value is not None
+            and isinstance(node.target, ast.Name)
+            and _expr_is_dynamic_string(node.value, dynamic_str_vars)
+        ):
+            dynamic_str_vars.add(node.target.id)
+
+    for node in ast.walk(fn_node):
+        # 1. CWE-89 SQL Injection
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            method = node.func.attr
+            if (
+                method in _SQL_EXEC_METHODS
+                and node.args
+                and _expr_is_dynamic_string(node.args[0], dynamic_str_vars)
+            ):
+                found.append(
+                    _make_candidate(
+                        rel_path,
+                        fn_node,
+                        "sql_injection",
+                        "CWE-89",
+                        "high",
+                        f"Dynamic string interpolation passed to `{method}()` without bind params.",
+                        getattr(node, "lineno", fn_node.lineno),
+                    )
+                )
+
+        # 2. CWE-22 Path Traversal tracking
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            has_path_join = True
+            path_join_line = getattr(node, "lineno", path_join_line)
+        if isinstance(node, ast.Call):
+            chain = _attr_chain(node.func)
+            method_attr = node.func.attr if isinstance(node.func, ast.Attribute) else ""
+            if chain in {"os.path.join", "posixpath.join"}:
+                has_path_join = True
+                path_join_line = getattr(node, "lineno", path_join_line)
+            if method_attr == "resolve" or chain in {"os.path.realpath", "os.path.abspath"}:
+                has_path_resolve = True
+            if method_attr == "is_relative_to" or chain == "os.path.commonpath":
+                has_is_relative_to = True
+            if chain in {"open", "FileResponse"} or method_attr in {
+                "read_text",
+                "read_bytes",
+                "write_text",
+                "write_bytes",
+                "open",
+            }:
+                has_file_io = True
+                file_io_line = getattr(node, "lineno", file_io_line)
+
+            # 3. CWE-918 SSRF / URL Validation tracking
+            if chain in {
+                "urlparse",
+                "urllib.parse.urlparse",
+                "urlsplit",
+                "urllib.parse.urlsplit",
+                "urllib.request.urlopen",
+                "urlopen",
+                "requests.get",
+                "requests.post",
+                "requests.request",
+                "httpx.get",
+                "httpx.post",
+            }:
+                has_urlparse_or_http = True
+                url_sink_line = getattr(node, "lineno", url_sink_line)
+            if "ip_address" in chain or chain.endswith(
+                (".is_global", ".is_private", ".is_loopback", ".is_link_local")
+            ):
+                has_ip_guard = True
+
+            # 4. CWE-78 / CWE-502 Unsafe Exec or Deserialization
+            if chain in {"subprocess.run", "subprocess.Popen", "subprocess.call"}:
+                for kw in node.keywords:
+                    if (
+                        kw.arg == "shell"
+                        and isinstance(kw.value, ast.Constant)
+                        and kw.value.value is True
+                    ):
+                        found.append(
+                            _make_candidate(
+                                rel_path,
+                                fn_node,
+                                "unsafe_exec_or_deserialization",
+                                "CWE-78",
+                                "high",
+                                f"`{chain}(..., shell=True)` invoked inside `{fn_node.name}`.",
+                                getattr(node, "lineno", fn_node.lineno),
+                            )
+                        )
+            if chain in {"pickle.loads", "pickle.load", "marshal.loads"}:
+                found.append(
+                    _make_candidate(
+                        rel_path,
+                        fn_node,
+                        "unsafe_exec_or_deserialization",
+                        "CWE-502",
+                        "high",
+                        f"Untrusted binary deserialization via `{chain}()`.",
+                        getattr(node, "lineno", fn_node.lineno),
+                    )
+                )
+            if chain == "yaml.load" and not any(kw.arg == "Loader" for kw in node.keywords):
+                found.append(
+                    _make_candidate(
+                        rel_path,
+                        fn_node,
+                        "unsafe_exec_or_deserialization",
+                        "CWE-502",
+                        "high",
+                        "`yaml.load()` called without explicit `SafeLoader`.",
+                        getattr(node, "lineno", fn_node.lineno),
+                    )
+                )
+
+        # 5. CWE-639 Broken Auth / IDOR tracking
+        if isinstance(node, ast.Subscript):
+            has_store_lookup = True
+            store_lookup_line = getattr(node, "lineno", store_lookup_line)
+        if isinstance(node, ast.Compare):
+            comp_attrs = {sub.attr for sub in ast.walk(node) if isinstance(sub, ast.Attribute)}
+            if comp_attrs & _AUTHZ_ATTR_HINTS:
+                has_authz_comparison = True
+
+    if (
+        param_names
+        and has_path_join
+        and has_file_io
+        and not (has_path_resolve and has_is_relative_to)
+    ):
+        found.append(
+            _make_candidate(
+                rel_path,
+                fn_node,
+                "path_traversal",
+                "CWE-22",
+                "high",
+                f"Path join + file I/O in `{fn_node.name}` lacks `.resolve()` + "
+                "`is_relative_to()`.",
+                file_io_line or path_join_line,
+            )
+        )
+
+    if param_names and has_urlparse_or_http and not has_ip_guard:
+        found.append(
+            _make_candidate(
+                rel_path,
+                fn_node,
+                "ssrf_url_validation",
+                "CWE-918",
+                "medium",
+                f"URL parsing/request in `{fn_node.name}` lacks `ipaddress` "
+                "private/loopback guard.",
+                url_sink_line,
+            )
+        )
+
+    has_caller_arg = any(any(h in p.lower() for h in _CALLER_PARAM_HINTS) for p in param_names)
+    has_id_arg = any(any(p.lower().endswith(h) for h in _ID_PARAM_HINTS) for p in param_names)
+    if has_caller_arg and has_id_arg and has_store_lookup and not has_authz_comparison:
+        found.append(
+            _make_candidate(
+                rel_path,
+                fn_node,
+                "broken_auth_idor",
+                "CWE-639",
+                "medium",
+                f"`{fn_node.name}` accepts caller context + record ID without "
+                "object/org ownership check.",
+                store_lookup_line,
+            )
+        )
+
+    # Deduplicate by CWE within the same function
+    deduped: dict[str, SinkCandidate] = {}
+    for cand in found:
+        if cand.cwe_id not in deduped:
+            deduped[cand.cwe_id] = cand
+    return list(deduped.values())
+
+
+def scan_python_sinks(
+    target: str | Path,
+    *,
+    exclude_tests: bool = True,
+    max_files: int = 500,
+) -> list[SinkCandidate]:
+    """Scan a Python file or repository directory for candidate security sinks."""
+    files = iter_python_source_files(Path(target), exclude_tests=exclude_tests, max_files=max_files)
+    candidates: list[SinkCandidate] = []
+    for abs_path, rel_path in files:
+        try:
+            source = abs_path.read_text(encoding="utf-8")
+            tree = ast.parse(source, filename=rel_path)
+        except (OSError, UnicodeDecodeError, SyntaxError):
+            continue
+
+        module_imports: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    module_imports.add(alias.name.split(".", 1)[0])
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                module_imports.add(node.module.split(".", 1)[0])
+
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                candidates.extend(_scan_function_node(rel_path, node, module_imports))
+
+    conf_rank = {"high": 0, "medium": 1, "low": 2}
+    candidates.sort(key=lambda c: (conf_rank.get(c.confidence, 9), c.rel_path, c.start_line))
+    return candidates

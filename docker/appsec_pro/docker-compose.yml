@@ -1,0 +1,50 @@
+# Tenet-AppSec-Pro — Air-Gapped Offline White-Box Auditor & Patch Verifier
+# Zero external internet egress (`internal: true`); target repo mounted read-only (`:ro`).
+
+services:
+  tenet-model:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    restart: unless-stopped
+    volumes:
+      - ${TENET_MODELS_DIR:-./models}:/models:ro
+    command:
+      - "-m"
+      - "/models/${TENET_GGUF_FILE:-Tenet-Edge-4B-AppSec-Pro-Q4_K_M.gguf}"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8080"
+      - "-c"
+      - "${TENET_CTX_SIZE:-8192}"
+    networks:
+      - appsec_airgap
+
+  tenet-auditor:
+    build:
+      context: ../..
+      dockerfile: docker/appsec_pro/Dockerfile
+    depends_on:
+      - tenet-model
+    environment:
+      TENET_AUDIT_API_BASE: "http://tenet-model:8080/v1"
+      TENET_AUDIT_MODEL: "${TENET_AUDIT_MODEL:-tenet-appsec-pro}"
+    volumes:
+      - ${TARGET_REPO_PATH:-.}:/workspace:ro
+      - ${AUDIT_OUT_DIR:-./.tenet-audit}:/out
+    command:
+      - "/workspace"
+      - "--candidates"
+      - "${TENET_CANDIDATES:-2}"
+      - "--max-findings"
+      - "${TENET_MAX_FINDINGS:-10}"
+      - "--out-dir"
+      - "/out"
+      - "--sarif-out"
+      - "/out/audit_report.sarif.json"
+    networks:
+      - appsec_airgap
+
+networks:
+  appsec_airgap:
+    driver: bridge
+    internal: true

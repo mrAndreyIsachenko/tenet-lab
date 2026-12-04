@@ -201,6 +201,10 @@ def _build_about_parser() -> argparse.ArgumentParser:
 
 def build_parser() -> argparse.ArgumentParser:
     """Build the top-level ``tenet`` argument parser (subcommand-aware)."""
+    if sys.argv[1:2] == ["audit"]:
+        from sml.audit_cli import build_audit_parser
+
+        return build_audit_parser()
     if sys.argv[1:2] == ["lint"]:
         return _build_lint_parser()
     if sys.argv[1:2] == ["quant"]:
@@ -383,11 +387,19 @@ def _run_llama_args(argv: Sequence[str]) -> int:
     return 0
 
 
+def _run_audit(argv: Sequence[str]) -> int:
+    from sml.audit_cli import run_audit_cli
+
+    return run_audit_cli(argv)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    """CLI entry for ``tenet``, ``lint``, ``about``, ``llama-args``, and ``print-gguf-args``."""
+    """CLI entry for ``tenet``, ``audit``, ``lint``, ``about``, ``llama-args``, and ``quant``."""
     args_list = list(sys.argv[1:] if argv is None else argv)
     if not args_list:
         return _run_about([])
+    if args_list[0] == "audit":
+        return _run_audit(args_list[1:])
     if args_list[0] == "lint":
         return _run_lint(args_list[1:])
     if args_list[0] in ("about", "square"):

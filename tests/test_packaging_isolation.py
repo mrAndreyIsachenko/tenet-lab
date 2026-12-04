@@ -21,6 +21,10 @@ mods = [
     'sml.cli',
     'sml.tenet_cli',
     'sml.quant_cli',
+    'sml.audit_cli',
+    'sml.appsec',
+    'sml.appsec.scanner',
+    'sml.appsec.auditor',
     'sml.tui',
     'sml.data',
     'sml.data.contrastive_gate',
@@ -122,6 +126,12 @@ def test_zero_torch_and_numpy_isolation_for_data_gate_and_tenet_lint(tmp_path: P
         '"indexed_attention"],"ple_layer_ids":[1,3]}',
         encoding="utf-8",
     )
+    vuln_py = tmp_path / "vuln_mod.py"
+    vuln_py.write_text(
+        "def run_q(conn, uid):\n"
+        "    return conn.execute(f\"SELECT * FROM u WHERE id = '{uid}'\").fetchall()\n",
+        encoding="utf-8",
+    )
     code = f"""
 import json, sys
 sys.modules['torch'] = None
@@ -129,6 +139,8 @@ sys.modules['numpy'] = None
 sys.modules['duckdb'] = None
 sys.modules['sqlglot'] = None
 
+import sml.appsec
+import sml.audit_cli
 import sml.data
 import sml.data.phase_segmenter as ps
 import sml.data.contrastive_gate as cg
@@ -141,6 +153,8 @@ rc = cli.main(["lint", {str(sample)!r}, "--json", "--fail-below", "0.95"])
 assert rc == 0, rc
 rc_q = cli.main(["quant", {str(ckpt)!r}, "--backend", "gguf", "--json"])
 assert rc_q == 0, rc_q
+rc_a = cli.main(["audit", {str(vuln_py)!r}, "--scan-only", "--json", "--fail-on", "candidate"])
+assert rc_a == 1, rc_a
 print("ZERO_TORCH_LINT_OK")
 """
     result = subprocess.run(
