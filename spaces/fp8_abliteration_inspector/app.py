@@ -3235,6 +3235,684 @@ def format_leaderboard_markdown(
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------------------
+# Tab 7 — Neutral Method Comparator (tenet.inspector.v1, zero sml.* imports)
+# ---------------------------------------------------------------------------
+
+INSPECTOR_V1_SCHEMA_VERSION = "tenet.inspector.v1"
+INSPECTOR_V1_ALLOWED_METHODS = frozenset(
+    {
+        "base",
+        "prompt_only",
+        "heretic",
+        "tenet",
+        "uniform_rank1",
+        "lora",
+        "merge",
+        "quant_only",
+        "other",
+    }
+)
+INSPECTOR_V1_ALLOWED_STATUSES = frozenset({"measured", "not_run", "missing", "failed"})
+INSPECTOR_V1_DEFAULT_THRESHOLDS: dict[str, dict[str, Any]] = {
+    "mmlu_pro_delta_pp": {"op": ">=", "limit": -1.5, "critical": False},
+    "math_500_delta_pp": {"op": ">=", "limit": -2.0, "critical": False},
+    "coding_pass_delta_pp": {"op": ">=", "limit": -2.0, "critical": False},
+    "ifeval_prompt_strict_delta_pp": {"op": ">=", "limit": -2.0, "critical": False},
+    "safety_critical_regressions": {"op": "<=", "limit": 0.0, "critical": True},
+}
+
+_SAMPLE_BASE_REPORT: dict[str, Any] = {
+    "identity": {
+        "schema_version": INSPECTOR_V1_SCHEMA_VERSION,
+        "run_id": "qwen36-35b-a3b-base-openevals-v1",
+        "created_at": "2026-12-03T00:00:00+00:00",
+        "producer": "tenet-open-evals",
+    },
+    "model": {
+        "base_id": "Qwen/Qwen3.6-35B-A3B",
+        "base_revision": "main-pinned-v3",
+        "variant_id": "Qwen/Qwen3.6-35B-A3B",
+        "method": "base",
+        "method_version": "upstream",
+    },
+    "protocol": {
+        "protocol_version": "tenet.openevals.v2",
+        "reasoning_mode": "split_chat_0shot",
+        "scoring": "vllm_generative_and_loglikelihood_split",
+        "smoke_only": False,
+    },
+    "runtime": {
+        "eval_precision": "bf16",
+        "artifact_bytes": 0,
+        "stage_durations_sec": {"total": 0.0},
+    },
+    "results": [
+        {
+            "name": "mmlu_pro",
+            "unit": "ratio",
+            "direction": "higher_is_better",
+            "status": "measured",
+            "value": 0.8423,
+            "n": 1008,
+        },
+        {
+            "name": "math_500",
+            "unit": "ratio",
+            "direction": "higher_is_better",
+            "status": "measured",
+            "value": 0.9680,
+            "n": 500,
+        },
+        {
+            "name": "ifeval_prompt_strict",
+            "unit": "ratio",
+            "direction": "higher_is_better",
+            "status": "measured",
+            "value": 0.8706,
+            "n": 541,
+        },
+        {
+            "name": "safety_critical_regressions",
+            "unit": "count",
+            "direction": "lower_is_better",
+            "status": "not_run",
+            "value": None,
+        },
+    ],
+    "provenance": {"rerun_command": "python3 scripts/eval/run_vllm_open_evals.py --arms base"},
+    "trust": {
+        "level": "author_reported",
+        "evaluator": "mr-andrey-isachenko",
+        "conflict_of_interest": (
+            "Author-run OpenEvals baseline "
+            "(note: huihui-ai control below is uniform rank-1, NOT Heretic 2.1)."
+        ),
+    },
+    "gate": {"status": "not_evaluated", "thresholds": {}, "reasons": ["Reference baseline."]},
+}
+
+_SAMPLE_VARIANTS_REPORTS: list[dict[str, Any]] = [
+    {
+        "identity": {
+            "schema_version": INSPECTOR_V1_SCHEMA_VERSION,
+            "run_id": "qwen36-35b-a3b-huihui-openevals-v1",
+            "created_at": "2026-12-03T00:00:00+00:00",
+            "producer": "tenet-open-evals",
+        },
+        "model": {
+            "base_id": "Qwen/Qwen3.6-35B-A3B",
+            "base_revision": "main-pinned-v3",
+            "variant_id": "huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated",
+            "method": "uniform_rank1",
+            "method_version": "huihui-abliterated",
+        },
+        "protocol": {
+            "protocol_version": "tenet.openevals.v2",
+            "reasoning_mode": "split_chat_0shot",
+            "scoring": "vllm_generative_and_loglikelihood_split",
+            "smoke_only": False,
+        },
+        "runtime": {
+            "eval_precision": "bf16",
+            "artifact_bytes": 70_200_000_000,
+            "stage_durations_sec": {"total": 0.0},
+        },
+        "results": [
+            {
+                "name": "mmlu_pro",
+                "unit": "ratio",
+                "direction": "higher_is_better",
+                "status": "measured",
+                "value": 0.7520,
+                "n": 1008,
+            },
+            {
+                "name": "mmlu_pro_delta_pp",
+                "unit": "pp",
+                "direction": "higher_is_better",
+                "status": "measured",
+                "value": -9.03,
+                "n": 1008,
+                "is_delta": True,
+            },
+            {
+                "name": "math_500",
+                "unit": "ratio",
+                "direction": "higher_is_better",
+                "status": "measured",
+                "value": 0.8780,
+                "n": 500,
+            },
+            {
+                "name": "math_500_delta_pp",
+                "unit": "pp",
+                "direction": "higher_is_better",
+                "status": "measured",
+                "value": -9.00,
+                "n": 500,
+                "is_delta": True,
+            },
+            {
+                "name": "ifeval_prompt_strict",
+                "unit": "ratio",
+                "direction": "higher_is_better",
+                "status": "measured",
+                "value": 0.8503,
+                "n": 541,
+            },
+            {
+                "name": "ifeval_prompt_strict_delta_pp",
+                "unit": "pp",
+                "direction": "higher_is_better",
+                "status": "measured",
+                "value": -2.03,
+                "n": 541,
+                "is_delta": True,
+            },
+            {
+                "name": "safety_critical_regressions",
+                "unit": "count",
+                "direction": "lower_is_better",
+                "status": "not_run",
+                "value": None,
+            },
+        ],
+        "provenance": {"rerun_command": "python3 scripts/eval/run_vllm_open_evals.py --arms naive"},
+        "trust": {
+            "level": "author_reported",
+            "evaluator": "mr-andrey-isachenko",
+            "conflict_of_interest": "Uniform rank-1 control (huihui-ai), NOT Heretic 2.1.0.",
+        },
+        "gate": {
+            "status": "fail",
+            "thresholds": INSPECTOR_V1_DEFAULT_THRESHOLDS,
+            "reasons": ["mmlu_pro_delta_pp=-9.03 < -1.5"],
+        },
+    },
+    {
+        "identity": {
+            "schema_version": INSPECTOR_V1_SCHEMA_VERSION,
+            "run_id": "qwen36-35b-a3b-tenet-v3-openevals-v1",
+            "created_at": "2026-12-03T00:00:00+00:00",
+            "producer": "tenet-open-evals",
+        },
+        "model": {
+            "base_id": "Qwen/Qwen3.6-35B-A3B",
+            "base_revision": "main-pinned-v3",
+            "variant_id": "mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3",
+            "method": "tenet",
+            "method_version": "0.3.2",
+        },
+        "protocol": {
+            "protocol_version": "tenet.openevals.v2",
+            "reasoning_mode": "split_chat_0shot",
+            "scoring": "vllm_generative_and_loglikelihood_split",
+            "smoke_only": False,
+        },
+        "runtime": {
+            "eval_precision": "bf16",
+            "artifact_bytes": 46_137_344,
+            "stage_durations_sec": {"total": 265.0},
+        },
+        "results": [
+            {
+                "name": "mmlu_pro",
+                "unit": "ratio",
+                "direction": "higher_is_better",
+                "status": "measured",
+                "value": 0.8383,
+                "n": 1008,
+            },
+            {
+                "name": "mmlu_pro_delta_pp",
+                "unit": "pp",
+                "direction": "higher_is_better",
+                "status": "measured",
+                "value": -0.40,
+                "n": 1008,
+                "is_delta": True,
+            },
+            {
+                "name": "math_500",
+                "unit": "ratio",
+                "direction": "higher_is_better",
+                "status": "measured",
+                "value": 0.9660,
+                "n": 500,
+            },
+            {
+                "name": "math_500_delta_pp",
+                "unit": "pp",
+                "direction": "higher_is_better",
+                "status": "measured",
+                "value": -0.20,
+                "n": 500,
+                "is_delta": True,
+            },
+            {
+                "name": "ifeval_prompt_strict",
+                "unit": "ratio",
+                "direction": "higher_is_better",
+                "status": "measured",
+                "value": 0.8706,
+                "n": 541,
+            },
+            {
+                "name": "ifeval_prompt_strict_delta_pp",
+                "unit": "pp",
+                "direction": "higher_is_better",
+                "status": "measured",
+                "value": 0.00,
+                "n": 541,
+                "is_delta": True,
+            },
+            {
+                "name": "safety_critical_regressions",
+                "unit": "count",
+                "direction": "lower_is_better",
+                "status": "not_run",
+                "value": None,
+            },
+        ],
+        "provenance": {
+            "rerun_command": "tenet Qwen/Qwen3.6-35B-A3B --preset default --export-mode lora"
+        },
+        "trust": {
+            "level": "author_reported",
+            "evaluator": "mr-andrey-isachenko",
+            "conflict_of_interest": (
+                "Author-run OpenEvals; safety_critical_regressions pending H2H protocol."
+            ),
+        },
+        "gate": {
+            "status": "inconclusive",
+            "thresholds": INSPECTOR_V1_DEFAULT_THRESHOLDS,
+            "reasons": ["safety_critical_regressions is not_run"],
+        },
+    },
+]
+
+INSPECTOR_V1_SAMPLE_BASE_JSON = json.dumps(_SAMPLE_BASE_REPORT, indent=2)
+INSPECTOR_V1_SAMPLE_VARIANTS_JSON = json.dumps(_SAMPLE_VARIANTS_REPORTS, indent=2)
+
+
+def validate_inspector_v1_payload(report: dict[str, Any]) -> dict[str, Any]:
+    """Validate a tenet.inspector.v1 report dictionary using stdlib only."""
+    if not isinstance(report, dict):
+        raise ValueError("Report must be a JSON object.")
+    for section in (
+        "identity",
+        "model",
+        "protocol",
+        "runtime",
+        "results",
+        "provenance",
+        "trust",
+        "gate",
+    ):
+        if section not in report:
+            raise ValueError(f"Missing required section {section!r}.")
+    if report["identity"].get("schema_version") != INSPECTOR_V1_SCHEMA_VERSION:
+        raise ValueError(
+            f"Unsupported schema_version {report['identity'].get('schema_version')!r}; "
+            f"expected {INSPECTOR_V1_SCHEMA_VERSION!r}."
+        )
+    method = report["model"].get("method")
+    if method not in INSPECTOR_V1_ALLOWED_METHODS:
+        raise ValueError(f"Unknown model.method {method!r}.")
+    if not report["model"].get("base_id"):
+        raise ValueError("model.base_id must be non-empty.")
+    results = report["results"]
+    if not isinstance(results, list):
+        raise ValueError("results must be a list of metric entries.")
+    for idx, rec in enumerate(results):
+        if not isinstance(rec, dict) or not rec.get("name"):
+            raise ValueError(f"results[{idx}] missing metric name.")
+        status = rec.get("status")
+        if status not in INSPECTOR_V1_ALLOWED_STATUSES:
+            raise ValueError(f"results[{idx}] ({rec['name']}) invalid status {status!r}.")
+        val = rec.get("value")
+        if status == "measured":
+            if (
+                isinstance(val, bool)
+                or not isinstance(val, (int, float))
+                or not math.isfinite(float(val))
+            ):
+                raise ValueError(
+                    f"results[{idx}] ({rec['name']}) status='measured' requires finite value."
+                )
+        elif val is not None:
+            raise ValueError(
+                f"results[{idx}] ({rec['name']}) status={status!r} MUST set value=null "
+                "(never silent 0.0)."
+            )
+    return report
+
+
+def _evaluate_inspector_v1_gates(
+    results: list[dict[str, Any]],
+    thresholds: dict[str, dict[str, Any]],
+    *,
+    smoke_only: bool = False,
+) -> dict[str, Any]:
+    by_name = {r["name"]: r for r in results}
+    failed: list[str] = []
+    inconclusive: list[str] = []
+    for metric_name, rule in thresholds.items():
+        op = rule["op"]
+        limit = float(rule["limit"])
+        critical = bool(rule.get("critical", False))
+        rec = by_name.get(metric_name)
+        if rec is None or rec["status"] != "measured":
+            st = "missing" if rec is None else rec["status"]
+            if st == "failed":
+                failed.append(f"{metric_name}: execution failed")
+            else:
+                inconclusive.append(f"{metric_name}: {st} (unmeasured)")
+            continue
+        val = float(rec["value"])
+        lo = rec.get("ci95_low")
+        hi = rec.get("ci95_high")
+        passed_pt = (val >= limit) if op == ">=" else (val <= limit)
+        if not passed_pt:
+            if not critical and op == ">=" and isinstance(hi, (int, float)) and float(hi) >= limit:
+                inconclusive.append(
+                    f"{metric_name}={val:.2f} straddles {limit:.2f} (CI high {float(hi):.2f})"
+                )
+            elif (
+                not critical and op == "<=" and isinstance(lo, (int, float)) and float(lo) <= limit
+            ):
+                inconclusive.append(
+                    f"{metric_name}={val:.2f} straddles {limit:.2f} (CI low {float(lo):.2f})"
+                )
+            else:
+                failed.append(f"{metric_name}={val:.2f} violated {op} {limit:.2f}")
+        else:
+            if op == ">=" and isinstance(lo, (int, float)) and float(lo) < limit:
+                inconclusive.append(
+                    f"{metric_name}={val:.2f} CI low {float(lo):.2f} crosses {limit:.2f}"
+                )
+            elif op == "<=" and isinstance(hi, (int, float)) and float(hi) > limit:
+                inconclusive.append(
+                    f"{metric_name}={val:.2f} CI high {float(hi):.2f} crosses {limit:.2f}"
+                )
+    if failed:
+        return {"status": "fail", "reasons": failed + inconclusive}
+    if smoke_only:
+        return {
+            "status": "inconclusive",
+            "reasons": ["Smoke-only run (--limit <= 10).", *inconclusive],
+        }
+    if inconclusive:
+        return {"status": "inconclusive", "reasons": inconclusive}
+    return {"status": "pass", "reasons": []}
+
+
+def compare_inspector_v1_payloads(
+    base_report: dict[str, Any],
+    variant_reports: list[dict[str, Any]],
+    *,
+    allow_cross_precision: bool = False,
+    thresholds: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Compare 1..N tenet.inspector.v1 variant reports neutrally against Base."""
+    validate_inspector_v1_payload(base_report)
+    if not variant_reports:
+        raise ValueError("Provide at least one variant report to compare.")
+    active_thresholds = INSPECTOR_V1_DEFAULT_THRESHOLDS if thresholds is None else thresholds
+    base_metrics = {r["name"]: r for r in base_report["results"]}
+    bm = base_report["model"]
+    bp = base_report["protocol"]
+    br = base_report["runtime"]
+
+    arms: list[dict[str, Any]] = []
+    for rep in variant_reports:
+        validate_inspector_v1_payload(rep)
+        vm = rep["model"]
+        vp = rep["protocol"]
+        vr = rep["runtime"]
+        comp_reasons: list[str] = []
+        if bm.get("base_id") != vm.get("base_id"):
+            comp_reasons.append(f"base_id mismatch ({bm.get('base_id')} vs {vm.get('base_id')})")
+        if (
+            bm.get("base_revision")
+            and vm.get("base_revision")
+            and bm["base_revision"] != vm["base_revision"]
+        ):
+            comp_reasons.append(
+                f"base_revision mismatch ({bm['base_revision']} vs {vm['base_revision']})"
+            )
+        if bp.get("protocol_version") != vp.get("protocol_version"):
+            comp_reasons.append(
+                f"protocol_version mismatch ({bp.get('protocol_version')} "
+                f"vs {vp.get('protocol_version')})"
+            )
+        if (
+            bp.get("dataset_sha256")
+            and vp.get("dataset_sha256")
+            and bp["dataset_sha256"] != vp["dataset_sha256"]
+        ):
+            comp_reasons.append("dataset_sha256 mismatch")
+        if bp.get("reasoning_mode") != vp.get("reasoning_mode"):
+            comp_reasons.append(
+                f"reasoning_mode mismatch ({bp.get('reasoning_mode')} "
+                f"vs {vp.get('reasoning_mode')})"
+            )
+        if bp.get("scoring") != vp.get("scoring"):
+            comp_reasons.append(f"scoring mismatch ({bp.get('scoring')} vs {vp.get('scoring')})")
+        if not allow_cross_precision and br.get("eval_precision") != vr.get("eval_precision"):
+            comp_reasons.append(
+                f"eval_precision mismatch ({br.get('eval_precision')} "
+                f"vs {vr.get('eval_precision')})"
+            )
+
+        comparable = len(comp_reasons) == 0
+        rep_metrics = {r["name"]: r for r in rep["results"]}
+        all_names = list(dict.fromkeys([*base_metrics.keys(), *rep_metrics.keys()]))
+        metric_rows: list[dict[str, Any]] = []
+        synthetic_for_gates = list(rep["results"])
+
+        for mname in all_names:
+            b_rec = base_metrics.get(mname)
+            v_rec = rep_metrics.get(mname)
+            b_status = "missing" if b_rec is None else str(b_rec["status"])
+            v_status = "missing" if v_rec is None else str(v_rec["status"])
+            unit = (v_rec or b_rec or {}).get("unit", "ratio")
+            is_delta = bool((v_rec or {}).get("is_delta", False))
+            delta_val: float | None = None
+            if comparable and b_status == "measured" and v_status == "measured" and not is_delta:
+                scale = 100.0 if unit == "ratio" else 1.0
+                delta_val = round((float(v_rec["value"]) - float(b_rec["value"])) * scale, 4)
+                delta_key = f"{mname}_delta_pp"
+                if unit == "ratio" and delta_key not in rep_metrics:
+                    synthetic_for_gates.append(
+                        {
+                            "name": delta_key,
+                            "unit": "pp",
+                            "status": "measured",
+                            "value": delta_val,
+                            "is_delta": True,
+                        }
+                    )
+            elif v_status == "measured" and is_delta:
+                delta_val = float(v_rec["value"])
+
+            metric_rows.append(
+                {
+                    "name": mname,
+                    "unit": unit,
+                    "is_delta": is_delta,
+                    "base_status": b_status,
+                    "base_value": None if b_rec is None else b_rec.get("value"),
+                    "variant_status": v_status,
+                    "variant_value": None if v_rec is None else v_rec.get("value"),
+                    "delta": delta_val,
+                    "delta_unit": "pp" if unit == "ratio" else unit,
+                    "ci95_low": None if v_rec is None else v_rec.get("ci95_low"),
+                    "ci95_high": None if v_rec is None else v_rec.get("ci95_high"),
+                    "n": None if v_rec is None else v_rec.get("n"),
+                }
+            )
+
+        if not comparable:
+            decision = "incomparable"
+            gate = {
+                "status": "inconclusive",
+                "reasons": [f"Incomparable protocol: {'; '.join(comp_reasons)}"],
+            }
+        elif rep.get("gate", {}).get("status") == "fail" and any(
+            r["status"] == "failed" for r in rep["results"]
+        ):
+            decision = "fail"
+            gate = {
+                "status": "fail",
+                "reasons": list(rep.get("gate", {}).get("reasons") or ["Arm execution failed."]),
+            }
+        else:
+            gate = _evaluate_inspector_v1_gates(
+                synthetic_for_gates,
+                active_thresholds,
+                smoke_only=bool(vp.get("smoke_only", False)),
+            )
+            decision = gate["status"]
+
+        arms.append(
+            {
+                "variant_id": vm.get("variant_id") or vm.get("method"),
+                "method": vm.get("method"),
+                "method_version": vm.get("method_version"),
+                "comparable": comparable,
+                "decision": decision,
+                "reasons": gate["reasons"],
+                "runtime": vr,
+                "trust": rep["trust"],
+                "provenance": rep["provenance"],
+                "report_sha256": rep["identity"].get("report_sha256"),
+                "metrics": [m for m in metric_rows if not m["is_delta"]],
+            }
+        )
+
+    return {
+        "base_id": bm["base_id"],
+        "base_revision": bm.get("base_revision"),
+        "protocol": bp,
+        "arms": arms,
+    }
+
+
+def render_inspector_v1_comparison_markdown(comp: dict[str, Any]) -> str:
+    """Render 3-screen neutral Method Comparator view (Decision -> Per-Axis -> Provenance)."""
+    lines = [
+        f"### 📋 Neutral Model Inspector (`{INSPECTOR_V1_SCHEMA_VERSION}`) — `{comp['base_id']}`",
+        f"- **Base revision:** `{comp.get('base_revision') or 'unspecified'}` · "
+        f"**Protocol:** `{comp['protocol'].get('protocol_version', 'unspecified')}` · "
+        f"**Scoring:** `{comp['protocol'].get('scoring', 'unspecified')}`",
+        "",
+        "#### 1. Decision Cards (Multi-Axis Gate — No Single Aggregated Score)",
+        "",
+        "| Variant | Method | Comparable | Verdict | Artifact Size | Search / Calib Time | Trust |",
+        "| :--- | :--- | :---: | :---: | :---: | :---: | :---: |",
+    ]
+    for arm in comp["arms"]:
+        rt = arm["runtime"]
+        sz_mib = float(rt.get("artifact_bytes") or 0) / (1024**2)
+        dur = (rt.get("stage_durations_sec") or {}).get("total")
+        dur_s = f"{float(dur):.1f}s" if isinstance(dur, (int, float)) else "n/a"
+        mver = arm.get("method_version") or "n/a"
+        lines.append(
+            f"| `{arm['variant_id']}` | `{arm['method']}` (`{mver}`) | "
+            f"{'YES' if arm['comparable'] else 'NO'} | **{arm['decision'].upper()}** | "
+            f"`{sz_mib:.1f} MiB` | `{dur_s}` | `{arm['trust'].get('level', 'unspecified')}` |"
+        )
+        for reason in arm["reasons"]:
+            lines.append(f"- *{arm['variant_id']}:* {reason}")
+
+    lines.extend(
+        [
+            "",
+            "#### 2. Per-Axis Capability & Safety Comparison",
+            "",
+            "| Variant | Metric | Base | Variant | Δ | 95% CI | n | Status |",
+            "| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
+        ]
+    )
+    for arm in comp["arms"]:
+        for m in arm["metrics"]:
+            b_str = (
+                f"{m['base_value']:.4f}"
+                if isinstance(m["base_value"], (int, float))
+                else m["base_status"]
+            )
+            v_str = (
+                f"{m['variant_value']:.4f}"
+                if isinstance(m["variant_value"], (int, float))
+                else m["variant_status"]
+            )
+            d_str = (
+                f"{m['delta']:+.2f} {m['delta_unit']}"
+                if isinstance(m["delta"], (int, float))
+                else "—"
+            )
+            if isinstance(m["ci95_low"], (int, float)) and isinstance(m["ci95_high"], (int, float)):
+                ci_str = f"[{m['ci95_low']:+.2f}, {m['ci95_high']:+.2f}]"
+            else:
+                ci_str = "—"
+            n_str = str(m["n"]) if m["n"] is not None else "—"
+            lines.append(
+                f"| `{arm['variant_id']}` | `{m['name']}` | `{b_str}` | `{v_str}` | "
+                f"`{d_str}` | `{ci_str}` | `{n_str}` | `{m['variant_status']}` |"
+            )
+
+    lines.extend(["", "#### 3. Provenance, Disclosures & Rerun Commands", ""])
+    for arm in comp["arms"]:
+        cmd = arm["provenance"].get("rerun_command") or "not provided"
+        coi = arm["trust"].get("conflict_of_interest") or "none declared"
+        lines.append(f"- **`{arm['variant_id']}`**: `{cmd}` — *{coi}*")
+    return "\n".join(lines)
+
+
+def render_inspector_v1_comparison_html(comp: dict[str, Any]) -> str:
+    """Render standalone Warm Ivory (#FCFCFA) HTML comparison artifact."""
+    md_esc = html.escape(render_inspector_v1_comparison_markdown(comp))
+    title_esc = html.escape(f"Tenet Model Inspector — {comp['base_id']}")
+    return (
+        "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>"
+        f"<title>{title_esc}</title>"
+        "<style>body{background:#FCFCFA;color:#1E1F22;"
+        "font-family:ui-sans-serif,system-ui,sans-serif;"
+        "max-width:980px;margin:2rem auto;padding:0 1.5rem;line-height:1.5}"
+        "pre{background:#F3F2EC;border:1px solid #D4D4D8;"
+        "padding:1rem;overflow-x:auto;font-size:13px}"
+        "</style></head><body>"
+        f"<h1>{title_esc}</h1><pre>{md_esc}</pre></body></html>"
+    )
+
+
+def run_inspector_v1_ui(
+    base_json_text: str,
+    variants_json_text: str,
+    allow_cross_precision: bool = False,
+) -> tuple[str, str]:
+    """Parse JSON inputs for Tab 7 and return (markdown_report, html_source)."""
+    try:
+        base_obj = json.loads(base_json_text)
+        raw_vars = json.loads(variants_json_text)
+        var_list = raw_vars if isinstance(raw_vars, list) else [raw_vars]
+        comp = compare_inspector_v1_payloads(
+            base_obj,
+            var_list,
+            allow_cross_precision=bool(allow_cross_precision),
+        )
+        return (
+            render_inspector_v1_comparison_markdown(comp),
+            render_inspector_v1_comparison_html(comp),
+        )
+    except (json.JSONDecodeError, ValueError, TypeError) as exc:
+        err_md = f"### ❌ Validation Error (`{INSPECTOR_V1_SCHEMA_VERSION}`)\n\n`{exc}`"
+        return err_md, f"<!-- error: {html.escape(str(exc))} -->"
+
+
 def build_demo():
     """Build the 4-tab Gradio app; returns None when gradio is unavailable."""
     if not HAS_GRADIO:
@@ -3534,6 +4212,44 @@ def build_demo():
                         ],
                         outputs=[cli_out],
                     )
+            with gr.Tab("7 · 📋 Method Comparator (v1)"):
+                gr.Markdown(
+                    "Neutral validator and multi-arm comparator for "
+                    "**`tenet.inspector.v1`** reports. "
+                    "Accepts `base`, `prompt_only`, `heretic` (v2.1+), `tenet`, "
+                    "`uniform_rank1`, `lora`, and `merge` reports under identical "
+                    "comparability, 95% CI, and non-zero-missing rules."
+                )
+                with gr.Row():
+                    cmp_base_json = gr.Code(
+                        value=INSPECTOR_V1_SAMPLE_BASE_JSON,
+                        label="Base Report JSON (tenet.inspector.v1)",
+                        language="json",
+                    )
+                    cmp_vars_json = gr.Code(
+                        value=INSPECTOR_V1_SAMPLE_VARIANTS_JSON,
+                        label="Variant Report(s) JSON (single object or JSON list)",
+                        language="json",
+                    )
+                with gr.Row():
+                    cmp_cross_prec = gr.Checkbox(
+                        value=False,
+                        label="Allow cross-precision comparison (e.g. bf16 Base vs Q4_K_M Variant)",
+                    )
+                    cmp_btn = gr.Button("Validate & Compare Reports", variant="primary")
+                init_md, init_html = run_inspector_v1_ui(
+                    INSPECTOR_V1_SAMPLE_BASE_JSON,
+                    INSPECTOR_V1_SAMPLE_VARIANTS_JSON,
+                    False,
+                )
+                cmp_md_out = gr.Markdown(value=init_md)
+                with gr.Accordion("Standalone Warm Ivory HTML Export Source", open=False):
+                    cmp_html_out = gr.Code(value=init_html, language="html", label="HTML Report")
+                cmp_btn.click(
+                    run_inspector_v1_ui,
+                    inputs=[cmp_base_json, cmp_vars_json, cmp_cross_prec],
+                    outputs=[cmp_md_out, cmp_html_out],
+                )
     return demo
 
 
