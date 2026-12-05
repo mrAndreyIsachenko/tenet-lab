@@ -15,7 +15,11 @@ services:
       - "--port"
       - "8080"
       - "-c"
-      - "${TENET_CTX_SIZE:-8192}"
+      - "${TENET_CTX_SIZE:-12288}"
+      - "--reasoning-format"
+      - "none"
+      - "--reasoning-budget"
+      - "${TENET_REASONING_BUDGET:-768}"
     networks:
       - appsec_airgap
 
