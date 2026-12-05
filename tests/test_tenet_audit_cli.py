@@ -532,3 +532,29 @@ def test_build_audit_prompt_zero_skeleton_echo_and_missing_vs_duplicate_hunk_err
         duplicate, sink.rel_path, duplicate_src
     )
     assert duplicate_reason == "hunk_error:search block is not unique"
+
+
+def test_resolve_sandbox_python_bin_preserves_venv_symlink_and_dangling_symlinks(
+    tmp_path: Path,
+) -> None:
+    """`resolve_sandbox_python_bin` must NOT dereference `.venv/bin/python` symlinks."""
+    import sys
+
+    from sml.appsec.auditor import _copy_repo_filtered, resolve_sandbox_python_bin
+
+    repo = tmp_path / "repo"
+    venv_bin = repo / ".venv" / "bin"
+    venv_bin.mkdir(parents=True)
+    py_link = venv_bin / "python"
+    py_link.symlink_to(Path(sys.executable))
+
+    # Auto-detected and explicit `--python-bin` must keep the `.venv/bin/python` path
+    assert resolve_sandbox_python_bin(repo, None) == str(py_link.absolute())
+    assert resolve_sandbox_python_bin(repo, py_link) == str(py_link.absolute())
+
+    # `_copy_repo_filtered` must tolerate dangling symlinks in real repositories
+    (repo / "dangling_link.ps1").symlink_to(repo / "does_not_exist.ps1")
+    (repo / "app.py").write_text("x = 1\n", encoding="utf-8")
+    copied_tests = _copy_repo_filtered(repo, tmp_path / "copied")
+    assert copied_tests == []
+    assert (tmp_path / "copied" / "app.py").is_file()

@@ -204,7 +204,7 @@ def _module_import_from_rel_path(rel_path: str) -> str:
 def resolve_sandbox_python_bin(target_root: Path, python_bin: str | Path | None = None) -> str:
     """Resolve sandbox Python (`--python-bin` > target `.venv/bin/python` > `sys.executable`)."""
     if python_bin is not None and str(python_bin).strip():
-        explicit = Path(python_bin).expanduser().resolve()
+        explicit = Path(os.path.abspath(str(Path(python_bin).expanduser())))
         if not explicit.is_file():
             raise FileNotFoundError(f"--python-bin executable does not exist: {python_bin}")
         return str(explicit)
@@ -215,7 +215,7 @@ def resolve_sandbox_python_bin(target_root: Path, python_bin: str | Path | None 
         repo_dir / ".venv" / "Scripts" / "python.exe",
     ):
         if cand.is_file():
-            return str(cand.resolve())
+            return os.path.abspath(str(cand))
     return sys.executable
 
 
@@ -344,10 +344,27 @@ def _snapshot_stdlib_modules():
     return set(sys.modules.keys())
 
 
-def _restore_modules(keep):
+def _restore_modules(keep, sandbox_base=None):
+    base_prefix = str(sandbox_base.resolve()) if sandbox_base is not None else None
     for k in list(sys.modules.keys()):
-        if k not in keep:
-            del sys.modules[k]
+        if k in keep:
+            continue
+        mod = sys.modules.get(k)
+        if mod is None or k == "_audit_mod":
+            sys.modules.pop(k, None)
+            continue
+        if base_prefix is not None:
+            mod_file = str(getattr(mod, "__file__", "") or "")
+            mod_paths = [str(p) for p in (getattr(mod, "__path__", None) or [])]
+            file_in_sb = bool(mod_file) and str(pathlib.Path(mod_file).resolve()).startswith(
+                base_prefix
+            )
+            path_in_sb = any(
+                str(pathlib.Path(p).resolve()).startswith(base_prefix) for p in mod_paths if p
+            )
+            if not (file_in_sb or path_in_sb):
+                continue
+        sys.modules.pop(k, None)
 
 
 def _discover_code_roots(code_root):
@@ -371,7 +388,8 @@ def _discover_code_roots(code_root):
 
 
 def _run_test_file(code_root, test_file, keep_mods, tmp_base, only_names=None):
-    _restore_modules(keep_mods)
+    sandbox_base = tmp_base.parent
+    _restore_modules(keep_mods, sandbox_base)
     old_path = list(sys.path)
     for r_dir in reversed(_discover_code_roots(code_root)):
         sys.path.insert(0, str(r_dir))
@@ -409,7 +427,7 @@ def _run_test_file(code_root, test_file, keep_mods, tmp_base, only_names=None):
         return {"total": 0, "passed_names": [], "assertion_failures": 0, "other_errors": 1}
     finally:
         sys.path[:] = old_path
-        _restore_modules(keep_mods)
+        _restore_modules(keep_mods, sandbox_base)
 
 
 def main():
@@ -465,7 +483,7 @@ def _copy_repo_filtered(src_target: Path, dst_dir: Path) -> list[str]:
     def _ignore(_dir: str, names: list[str]) -> set[str]:
         return {n for n in names if n in SKIP_DIR_NAMES}
 
-    shutil.copytree(src_target, dst_dir, dirs_exist_ok=True, ignore=_ignore)
+    shutil.copytree(src_target, dst_dir, symlinks=True, dirs_exist_ok=True, ignore=_ignore)
 
     repo_tests: list[str] = []
     for p in sorted(dst_dir.rglob("*.py")):
