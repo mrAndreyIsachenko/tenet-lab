@@ -366,14 +366,38 @@ def _default_rollout_group(
     try:
         with torch.no_grad():
             if callable(gen_fn):
-                for _ in range(group_size):
-                    out_ids = gen_fn(
-                        input_t,
+                if temperature > 0.0 and group_size > 1:
+                    batched_in = input_t.repeat(group_size, 1)
+                    pad_id = getattr(tokenizer, "pad_token_id", None) or getattr(
+                        tokenizer, "eos_token_id", 0
+                    )
+                    out_batch = gen_fn(
+                        batched_in,
+                        attention_mask=torch.ones_like(batched_in),
+                        pad_token_id=int(pad_id or 0),
                         max_new_tokens=max_new_tokens,
-                        do_sample=temperature > 0.0,
+                        do_sample=True,
                         temperature=max(1e-4, temperature),
                     )
-                    gen_slice = out_ids[0, len(prompt_ids) :].tolist()
+                    rows_out = (
+                        [out_batch[i] for i in range(group_size)]
+                        if out_batch.shape[0] == group_size
+                        else [out_batch[0]]
+                    )
+                else:
+                    rows_out = []
+                while len(rows_out) < group_size:
+                    gen_kw: dict[str, Any] = {
+                        "max_new_tokens": max_new_tokens,
+                        "do_sample": temperature > 0.0,
+                    }
+                    if temperature > 0.0:
+                        gen_kw["temperature"] = max(1e-4, temperature)
+                    out_single = gen_fn(input_t, **gen_kw)
+                    rows_out.append(out_single[0])
+
+                for row_ids in rows_out:
+                    gen_slice = row_ids[len(prompt_ids) :].tolist()
                     txt = tokenizer.decode(gen_slice, skip_special_tokens=False)
                     if rendered.rstrip().endswith("<think>") and not txt.lstrip().startswith(
                         "<think>"

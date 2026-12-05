@@ -233,8 +233,16 @@ def tokenize_dpo_pair(
             prompt_messages = [
                 {"role": "user", "content": str(row.get("prompt_text") or raw_prompt or "")}
             ]
-    chosen_text = str(row["chosen_text"])
-    rejected_text = str(row["rejected_text"])
+    chosen_raw = row.get("chosen_text") if row.get("chosen_text") is not None else row.get("chosen")
+    rejected_raw = (
+        row.get("rejected_text") if row.get("rejected_text") is not None else row.get("rejected")
+    )
+    if chosen_raw is None or rejected_raw is None:
+        raise KeyError(
+            "DPO row must define ('chosen_text', 'rejected_text') or ('chosen', 'rejected')"
+        )
+    chosen_text = str(chosen_raw)
+    rejected_text = str(rejected_raw)
 
     if row.get("require_think") is not None:
         require_think = bool(row["require_think"])
