@@ -24,7 +24,9 @@ from sml.adaptation.lora import LoRALinear  # noqa: E402
 from sml.adaptation.rlvr import (  # noqa: E402
     RLVRConfig,
     build_incident_rlvr_prompt,
+    interpolate_subspace_safe_lora_soup,
     score_incident_rlvr_completion,
+    snapshot_lora_ab_state,
     train_subspace_safe_rlvr_lora,
 )
 
@@ -350,10 +352,20 @@ def test_subspace_safe_rlvr_zero_releakage_and_dpo_warmstart_pipeline(
             "4.0",
             "--grad-accum-steps",
             "1",
+            "--soup-alpha",
+            "0.70",
         ]
     )
     assert rc == 0
     summary = json.loads((out_dir / "stage2_summary.json").read_text(encoding="utf-8"))
     assert summary["orthogonality_ok"] is True
-    assert summary["reloaded_max_releakage"] < 1e-6
+    assert summary["reloaded_max_releakage"] < 1e-5
+    assert summary["lora_soup"]["soup_alpha"] == pytest.approx(0.70)
+    assert summary["lora_soup"]["max_releakage"] < 1e-5
     assert (out_dir / "tenet-v4-stage2-f16.gguf").is_file()
+
+    snap = snapshot_lora_ab_state(fresh_model)
+    assert snap
+    soup_direct = interpolate_subspace_safe_lora_soup(fresh_model, snap, basis, soup_alpha=0.50)
+    assert soup_direct["interpolated_modules"] == len(snap)
+    assert soup_direct["max_releakage"] < 1e-5

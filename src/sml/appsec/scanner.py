@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -85,6 +85,8 @@ class SinkCandidate:
     confidence: str
     summary: str
     sink_line: int
+    entrypoint_snippet: str = ""
+    repo_precedent_snippet: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -199,6 +201,98 @@ def _attr_chain(node: ast.AST) -> str:
     if isinstance(cur, ast.Name):
         parts.append(cur.id)
     return ".".join(reversed(parts))
+
+
+_TOOL_DECORATOR_LEAVES: frozenset[str] = frozenset(
+    {"tool", "get", "post", "put", "delete", "route", "command"}
+)
+
+
+def _function_guard_cwes(fn_node: ast.AST) -> set[str]:
+    guards: set[str] = set()
+    for node in ast.walk(fn_node):
+        if isinstance(node, ast.Call):
+            chain = _attr_chain(node.func)
+            leaf = chain.rsplit(".", 1)[-1]
+            if (
+                leaf == "is_relative_to"
+                or chain == "os.path.commonpath"
+                or leaf in _SAFE_PATH_HELPERS
+            ):
+                guards.add("CWE-22")
+            if leaf in _SQL_EXEC_METHODS and len(node.args) >= 2:
+                guards.add("CWE-89")
+            if leaf == "ip_address" or leaf in {"is_global", "is_private", "is_loopback"}:
+                guards.add("CWE-918")
+            if leaf == "Depends":
+                guards.add("CWE-639")
+        elif isinstance(node, ast.Compare):
+            attrs = {sub.attr for sub in ast.walk(node) if isinstance(sub, ast.Attribute)}
+            if attrs & _AUTHZ_ATTR_HINTS:
+                guards.add("CWE-639")
+    return guards
+
+
+def _guarded_snippet(source: str, fn_node: ast.AST) -> str:
+    seg = ast.get_source_segment(source, fn_node) or ""
+    return "\n".join(seg.splitlines()[:8]).strip()[:320].rstrip()
+
+
+def _decorator_leaf(dec: ast.expr) -> str:
+    expr = dec.func if isinstance(dec, ast.Call) else dec
+    return _attr_chain(expr).rsplit(".", 1)[-1]
+
+
+def _source_line(lines: list[str], lineno: int | None) -> str:
+    if lineno and 0 < lineno <= len(lines):
+        return lines[lineno - 1].strip()
+    return ""
+
+
+def _entrypoint_snippet(source: str, tree: ast.AST, function_name: str) -> str:
+    lines = source.splitlines()
+    callers: list[tuple[int, ast.AST, int]] = []
+    for node in ast.walk(tree):
+        if (
+            not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            or node.name == function_name
+        ):
+            continue
+        call_line = None
+        for sub in ast.walk(node):
+            if not isinstance(sub, ast.Call):
+                continue
+            fn = sub.func
+            if (isinstance(fn, ast.Name) and fn.id == function_name) or (
+                isinstance(fn, ast.Attribute) and fn.attr == function_name
+            ):
+                call_line = getattr(sub, "lineno", None)
+                break
+        if call_line is None:
+            continue
+        tool_decorated = any(
+            _decorator_leaf(d) in _TOOL_DECORATOR_LEAVES for d in node.decorator_list
+        )
+        callers.append((0 if tool_decorated else 1, node, call_line))
+    if not callers:
+        return ""
+    callers.sort(key=lambda item: (item[0], item[1].lineno))
+    _, caller, call_line = callers[0]
+    picked: list[tuple[int, str]] = []
+    for dec in caller.decorator_list[:3]:
+        picked.append(
+            (getattr(dec, "lineno", 0) or 0, _source_line(lines, getattr(dec, "lineno", None)))
+        )
+    picked.append((caller.lineno, _source_line(lines, caller.lineno)))
+    picked.append((call_line, _source_line(lines, call_line)))
+    ordered: list[str] = []
+    seen: set[int] = set()
+    for ln, text in sorted(picked):
+        if ln in seen or not text:
+            continue
+        seen.add(ln)
+        ordered.append(text)
+    return "\n".join(ordered[:12])[:400].rstrip()
 
 
 def _make_candidate(
@@ -472,14 +566,29 @@ def scan_python_sinks(
 ) -> list[SinkCandidate]:
     """Scan a Python file or repository directory for candidate security sinks."""
     files = iter_python_source_files(Path(target), exclude_tests=exclude_tests, max_files=max_files)
-    candidates: list[SinkCandidate] = []
+    parsed: list[tuple[str, str, ast.AST]] = []
     for abs_path, rel_path in files:
         try:
             source = abs_path.read_text(encoding="utf-8")
             tree = ast.parse(source, filename=rel_path)
         except (OSError, UnicodeDecodeError, SyntaxError):
             continue
+        parsed.append((rel_path, source, tree))
 
+    precedents: dict[str, str] = {}
+    for rel_path, source, tree in parsed:
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            for cwe_id in _function_guard_cwes(node):
+                if cwe_id in precedents:
+                    continue
+                snippet = _guarded_snippet(source, node)
+                if snippet:
+                    precedents[cwe_id] = f"# {rel_path}\n{snippet}"
+
+    candidates: list[SinkCandidate] = []
+    for rel_path, source, tree in parsed:
         module_imports: set[str] = set()
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
@@ -489,8 +598,16 @@ def scan_python_sinks(
                 module_imports.add(node.module.split(".", 1)[0])
 
         for node in ast.walk(tree):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                candidates.extend(_scan_function_node(rel_path, node, module_imports))
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            for cand in _scan_function_node(rel_path, node, module_imports):
+                candidates.append(
+                    replace(
+                        cand,
+                        entrypoint_snippet=_entrypoint_snippet(source, tree, cand.function_name),
+                        repo_precedent_snippet=precedents.get(cand.cwe_id, ""),
+                    )
+                )
 
     conf_rank = {"high": 0, "medium": 1, "low": 2}
     candidates.sort(

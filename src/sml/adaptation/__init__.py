@@ -39,11 +39,27 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
         "sml.adaptation.secgym",
         "evaluate_secgym_completion_detailed",
     ),
+    "generate_paired_safe_episode": (
+        "sml.adaptation.secgym",
+        "generate_paired_safe_episode",
+    ),
     "generate_secgym_dpo_pairs": (
         "sml.adaptation.secgym",
         "generate_secgym_dpo_pairs",
     ),
     "generate_secgym_episodes": ("sml.adaptation.secgym", "generate_secgym_episodes"),
+    "generate_secgym_self_repair_dpo_pairs": (
+        "sml.adaptation.secgym",
+        "generate_secgym_self_repair_dpo_pairs",
+    ),
+    "interpolate_subspace_safe_lora_soup": (
+        "sml.adaptation.rlvr",
+        "interpolate_subspace_safe_lora_soup",
+    ),
+    "snapshot_lora_ab_state": (
+        "sml.adaptation.rlvr",
+        "snapshot_lora_ab_state",
+    ),
     "score_incident_rlvr_completion": (
         "sml.adaptation.rlvr",
         "score_incident_rlvr_completion",
@@ -123,8 +139,11 @@ __all__ = [
     "evaluate_secgym_completion_detailed",
     "format_trajectory_for_sft",
     "fuse_stage1_and_stage2_peft_bundles",
+    "generate_paired_safe_episode",
     "generate_secgym_dpo_pairs",
     "generate_secgym_episodes",
+    "generate_secgym_self_repair_dpo_pairs",
+    "interpolate_subspace_safe_lora_soup",
     "load_lancet_basis_tensors",
     "lora_parameter_summary",
     "merge_lora_weights",
@@ -138,6 +157,7 @@ __all__ = [
     "score_incident_rlvr_completion",
     "score_rlvr_completion",
     "score_secgym_rlvr_completion",
+    "snapshot_lora_ab_state",
     "train_grpo_action_policy",
     "train_grpo_llm_policy",
     "train_lora_sft_llm",

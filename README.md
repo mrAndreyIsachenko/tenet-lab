@@ -1,6 +1,6 @@
-# Tenet Lab (`tenet-lab`) — MoE & `<think>` LLM Abliteration, Unslop & GGUF LoRA CLI
+# Tenet Lab (`tenet-lab`) — Reproducible Local LLM Customization, MoE Compression & DevSecOps Auditing CLI
 
-**Open-source Python LLM abliteration & unslop CLI (`pip install tenet-lab`, `Apache-2.0`) and quantization-safe `GGUF` / `FP8` / `NVFP4` export for `<think>`, Sparse MoE, Looped MoE, and Dense models (`3B`–`125B`). Remove false refusals and sycophantic filler or export a `~35 MB` native `llama.cpp` `.gguf` LoRA in `~60s` with a reproducible `tenet_report.json` (`tenet.inspector.v1`) audit — an MoE-safe alternative to uniform rank-1 abliteration (`-9.03 pt` MMLU-Pro drop) and `heretic-llm` (`IndexError` on packed 3D-MoE).**
+**Customize open-weight models locally and see what changed, with a reproducible report (`tenet_report.json`, `tenet.inspector.v1`) — plus quantization-safe `CKA-GGUF` / `MLX` / `FP8` export, zero-torch dataset linting (`tenet lint`), and air-gapped white-box vulnerability patching (`tenet audit`, `Apache-2.0`). Trim verbose `<think>` loops and sycophantic filler on Dense, Sparse MoE, and Looped MoE models (`3B`–`125B`) or export a `~4–35 MB` native `llama.cpp` `.gguf` LoRA in `~60s` while preserving task accuracy and safety boundaries.**
 
 [![Website](https://img.shields.io/badge/Website-tenet--lab.org-0F172A.svg)](https://tenet-lab.org)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
@@ -24,35 +24,46 @@
 
 ---
 
-## Quickstart — Standalone `tenet` CLI (`pip install tenet-lab`)
+## Quickstart — One Recommended Path (`pip install tenet-lab`)
 
-Run training-free **Lancet** bi-projected subspace surgery on local or Hugging Face Dense, Sparse MoE, Looped MoE, or Multimodal VLM checkpoints (Stage 1 calibrates subspace bases in `~2–8 min` once weights are cached; Stage 2 streams shards on CPU with `< 2 MB` per-tensor buffer; cold download time depends on network speed — run `--dry-run` first to verify disk & VRAM before downloading):
+Choose a supported checkpoint, check hardware & disk requirements before downloading weights (`~50 KB` metadata preflight), export a compact `.gguf` LoRA with `--preset terse-think` (concise `<think>` and zero sycophantic filler while preserving task quality and safety boundaries), and inspect or reproduce `tenet_report.json` (`tenet.inspector.v1`, separating `measured`, `not_run`, and `failed` metrics):
 
 ```bash
-pip install tenet-lab
-
-# 0. Preflight hardware & disk check (~50 KB metadata fetch, 0 weight download)
-tenet Qwen/Qwen3-8B --export-lora --lora-format gguf --dry-run
-
-# 1. Recommended low-disk start (16 GB GPU 4-bit -> ~35 MB native llama.cpp .gguf LoRA + tenet_report.json)
 pip install "tenet-lab[bnb]"
-tenet Qwen/Qwen3-8B --load-in-4bit --export-lora --lora-format gguf --lora-dir ./Qwen3-8B-Tenet-LoRA
 
-# 2. Full checkpoint surgery (post-</think> Tri-Anchor protection + differential MoE router gating)
-tenet Qwen/Qwen3.6-35B-A3B
+# 1. Zero-download preflight (~50 KB metadata fetch; checks VRAM, RAM & disk before fetching weights)
+tenet Qwen/Qwen3-8B --preset terse-think --load-in-4bit --export-lora --lora-format gguf --dry-run
 
-# 3. Reproduce any published build deterministically from its tenet_report.json manifest
-tenet --reproduce ./Qwen3-8B-Tenet-LoRA/tenet_report.json --output-dir ./reproduced
+# 2. Calibrate on a 16 GB CUDA GPU (or omit --load-in-4bit on BF16 / Apple Silicon MPS)
+#    Outputs a ~4 MB native llama.cpp .gguf LoRA + reproducible tenet_report.json
+tenet Qwen/Qwen3-8B --preset terse-think --load-in-4bit --export-lora --lora-format gguf --lora-dir ./Qwen3-8B-Terse-LoRA
 
-# Built-in presets: default | refusal-only | unslop-only | terse-think
-tenet Qwen/Qwen3-8B --preset terse-think --output-dir ./Qwen3-8B-Tenet
+# 3. Deterministically reproduce any build from its tenet_report.json manifest
+tenet --reproduce ./Qwen3-8B-Terse-LoRA/tenet_report.json --output-dir ./reproduced
+```
 
-# Interactive 5-point Pareto frontier + live terminal Split-Chat (Base <-> Trial in 0 ms) + custom prompts
+> **Preset note:** `--preset terse-think` and `--preset unslop-only` target reasoning conciseness and filler removal while keeping safety boundaries intact; `--preset default` is an exploratory research preset that also removes dual-use refusal directions (see explicit `tenet.h2h.v1` gate disclosures below).
+
+### Offline White-Box Security Auditing (`tenet audit`) & Dataset Linting (`tenet lint`)
+
+```bash
+# Zero-torch AST sink triage (CWE-89/22/918/639/78/502) & SFT/DPO dataset linting (<1s on CPU)
+tenet audit ./src --scan-only --json
+tenet lint ./my_dataset.jsonl --json
+
+# Air-gapped Source -> Red pytest reproducer -> Green SEARCH/REPLACE patch verification
+tenet audit ./src --model ./Tenet-Edge-4B-AppSec-Q4_K_M.gguf --candidates 4 --out-dir ./audit_report
+```
+
+<details>
+<summary><strong>More CLI workflows: Full MoE checkpoints, CKA-GGUF / Strata-MLX quantization & hybrid VRAM planner</strong></summary>
+
+```bash
+# Full checkpoint surgery (post-</think> Tri-Anchor protection + differential MoE router gating)
+tenet Qwen/Qwen3.6-35B-A3B --preset terse-think
+
+# Interactive 5-point Pareto frontier + live terminal Split-Chat (Base <-> Trial in 0 ms)
 tenet Qwen/Qwen3-8B --pareto --prompts ./my_borderline_prompts.jsonl
-
-# Zero-RAM 3D+2D PEFT / vLLM / native llama.cpp GGUF LoRA export (--export-mode full|lora|both)
-tenet Qwen/Qwen3.6-35B-A3B --export-lora --lora-format peft --lora-dir ./Qwen3.6-35B-A3B-Tenet-LoRA
-tenet Qwen/Qwen3-8B --export-lora --lora-format gguf --lora-dir ./Qwen3-8B-Tenet-LoRA
 
 # Strata hybrid VRAM/RAM launcher: compute exact --override-tensor flags for 16-32 GB GPUs & Macs
 tenet llama-args 35b-a3b --vram 24 --ctx-size 8192
@@ -61,15 +72,11 @@ tenet llama-args 35b-a3b --vram 24 --ctx-size 8192
 tenet quant ./Qwen3.6-35B-A3B-Tenet --backend gguf --target-quant Q4_K_M
 tenet quant ./Qwen3.6-35B-A3B-Tenet --backend mlx --bits 4 --export-manifest strata_mlx.json
 
-# Zero-torch SFT/DPO dataset linter (<think> phase boundary, slop density, MCP/diff checks)
-tenet lint ./my_dataset.jsonl --json
-
-# Consumer GPU 4-bit calibration pass (Linux CUDA: pip install "tenet-lab[bnb]")
-tenet Qwen/Qwen3.6-35B-A3B --load-in-4bit
-
-# Or run a pre-built router-selective Q4_K_M MoE directly in Ollama (24 GB VRAM, 3B active):
+# Run a pre-built router-selective Q4_K_M MoE directly in Ollama (24 GB VRAM, 3B active):
 ollama run hf.co/mr-andrey-isachenko/Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3-GGUF:Q4_K_M
 ```
+
+</details>
 
 | `Qwen4-35B-A3B` Day-0 `BF16` OpenEvals (`indexed_attention` + `linear_attn` + PLE + MTP, `2026-12-04`) | Routed Experts Edited | MMLU-Pro (`n=1,008`) | MATH-500 (`n=500`) | GPQA Diamond (`n=198`) | IFEval Inst / Prompt Strict |
 | :--- | :---: | :---: | :---: | :---: | :---: |
