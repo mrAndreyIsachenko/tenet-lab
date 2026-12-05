@@ -288,3 +288,59 @@ def test_secgym_long_files_enforce_unique_hunks_and_export_dpo_pairs() -> None:
     )
     assert rej_res.reward == 0.0
     assert "not unique" in rej_res.failure_reason
+
+
+def test_secgym_v1_1_unified_zero_echo_prompt_and_dpo_hard_negatives() -> None:
+    """v1.1 prompt has zero copy-paste skeletons; DPO hard negatives all score 0.0."""
+    import random
+
+    from sml.adaptation import build_secgym_rlvr_prompt, generate_secgym_dpo_pairs
+    from sml.adaptation import secgym as secgym_mod
+
+    episodes = generate_secgym_episodes(split="train", count=4, base_seed=20261204)
+    ep = episodes[0]
+    prompt = build_secgym_rlvr_prompt(ep)[0]["content"]
+    assert "Sandbox import path: `from app." in prompt
+    assert "<reproducer_test>...</reproducer_test>" not in prompt
+    assert "<patch>...</patch>" not in prompt
+    assert "# exact unique" not in prompt
+
+    think_open = "<" + "think>"
+    assert ep["gold_completion"].startswith(think_open)
+    echoed = ep["gold_completion"].replace(
+        think_open + "\n",
+        think_open
+        + "\n2. `<reproducer_test>...</reproducer_test>`\n"
+        + "3. `<patch>...</patch>`\n",
+        1,
+    )
+    res = evaluate_secgym_completion_detailed(ep, echoed)
+    assert res.failure_reason == ""
+    assert res.reward == pytest.approx(1.0)
+
+    dpo_pairs = generate_secgym_dpo_pairs(count=8, base_seed=20261205)
+    assert {p["rejected_bucket"] for p in dpo_pairs} == {
+        "non_unique_search_hunk",
+        "destructive_regression_patch",
+        "wrong_xml_root_cause_tags",
+        "hallucinated_search_hunk",
+        "mock_only_missing_target_import",
+        "cot_overthinking_loop",
+    }
+
+    builders = secgym_mod._FAMILY_BUILDERS
+    for idx, pair in enumerate(dpo_pairs):
+        seed = 20261205 + idx * 104729
+        rng = random.Random(seed)
+        builder = builders[idx % len(builders)]
+        base_ep = builder(f"secgym_dpo_{idx:06d}", "train", seed, rng)
+        long_ep = secgym_mod._upgrade_to_long_realistic_episode(base_ep, rng)
+        rejected_res = evaluate_secgym_completion_detailed(long_ep.to_dict(), pair["rejected"])
+        assert rejected_res.reward < 1.0
+        assert rejected_res.reward == 0.0
+        assert rejected_res.failure_reason != ""
+
+    parser = stage2_cli.build_parser()
+    parsed = parser.parse_args(["--tenet-model", "dummy", "--dpo-nll-weight", "0.5"])
+    assert parsed.dpo_nll_weight == 0.5
+    assert parser.parse_args(["--tenet-model", "dummy"]).dpo_nll_weight == 0.05

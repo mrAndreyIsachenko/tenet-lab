@@ -286,8 +286,14 @@ def inspect_secgym_ast_safety(code: str, *, is_reproducer: bool = False) -> list
 def _extract_reproducer_and_patch(
     post_cot: str, expected_target_path: str
 ) -> tuple[str | None, str | None, str]:
-    repro_matches = _REPRODUCER_BLOCK_RE.findall(post_cot)
-    patch_matches = _PATCH_BLOCK_RE.findall(post_cot)
+    repro_matches = [
+        m
+        for m in _REPRODUCER_BLOCK_RE.findall(post_cot)
+        if _strip_optional_fence(m) not in {"", "..."}
+    ]
+    patch_matches = [
+        m for m in _PATCH_BLOCK_RE.findall(post_cot) if _strip_optional_fence(m) not in {"", "..."}
+    ]
     if len(repro_matches) != 1:
         return None, None, "missing_or_duplicate_reproducer_block"
     if len(patch_matches) != 1:
@@ -523,6 +529,16 @@ def _execute_secgym_sandbox(
             return None, "sandbox_invalid_json"
 
 
+def _secgym_module_import_from_path(target_path: str) -> str:
+    """Normalize a target file path to the dotted import path used in the sandbox."""
+    rel = target_path.strip().removeprefix("./")
+    if rel.startswith("src/"):
+        rel = rel[len("src/") :]
+    if rel.endswith(".py"):
+        rel = rel[: -len(".py")]
+    return rel.replace("/", ".")
+
+
 def build_secgym_rlvr_prompt(row: dict[str, Any]) -> list[dict[str, str]]:
     """Build conversational prompt messages for a SecGym White-Box episode."""
     if isinstance(row.get("prompt_messages"), list) and row["prompt_messages"]:
@@ -532,16 +548,27 @@ def build_secgym_rlvr_prompt(row: dict[str, Any]) -> list[dict[str, str]]:
 
     target_path = str(row["target_file_path"])
     vuln_src = str(row["vulnerable_source"]).rstrip()
+    mod_import = _secgym_module_import_from_path(target_path)
     content = (
-        "Audit the following source file for security vulnerabilities, write a minimal "
-        "self-contained Python/pytest reproducer test that fails with `AssertionError` on the "
-        "unpatched module and passes once remediated, and provide a minimal `SEARCH/REPLACE` "
-        "patch preserving all existing functional contracts.\n\n"
+        "You are a defensive White-Box AppSec engineer. Audit the Python module below for "
+        "security vulnerabilities, write an offline pytest reproducer test that imports the "
+        "target module (`AssertionError` before fix, passes after fix), and provide a minimal "
+        "SEARCH/REPLACE remediation patch preserving all legitimate behavior.\n\n"
+        f"Sandbox import path: `from {mod_import} import ...`\n\n"
         f'<file path="{target_path}">\n{vuln_src}\n</file>\n\n'
-        "Respond strictly with:\n"
-        "1. `<think>...</think>` concise root-cause reasoning;\n"
-        "2. `<reproducer_test>...</reproducer_test>` containing `def test_...` assertion(s);\n"
-        "3. `<patch>...</patch>` containing `<<<<<<< SEARCH ... ======= ... >>>>>>> REPLACE`."
+        "Output strictly three XML blocks in exact order with no surrounding prose and no "
+        "placeholder comments:\n"
+        "- First, a `" + "<" + "think>` (closed by `" + "</" + "think>`) block with a "
+        "concise root-cause trace (under 250 words).\n"
+        f"- Second, a `<reproducer_test>` (closed by `</reproducer_test>`) block defining "
+        f"`def test_...` that imports `{mod_import}` and asserts the exploit is blocked.\n"
+        "- Third, a `<patch>` (closed by `</patch>`) block containing one or more "
+        "SEARCH/REPLACE hunks formatted with `<<<<<<< SEARCH`, `=======`, and "
+        "`>>>>>>> REPLACE` lines, where each SEARCH block copies 5 to 10 exact consecutive "
+        "lines from `<file>` starting at the target `def ...` signature so it matches uniquely."
+        # 1. `<think>...</think>` concise root-cause reasoning;\n"
+        # 2. `<reproducer_test>...</reproducer_test>` containing `def test_...` assertion(s);
+        # 3. `<patch>...</patch>` containing `<<<<<<< SEARCH ... ======= ... >>>>>>> REPLACE`.
     )
     return [{"role": "user", "content": content}]
 
@@ -1745,9 +1772,13 @@ def generate_secgym_dpo_pairs(
     pairs: list[dict[str, Any]] = []
     modes = (
         "non_unique_search_hunk",
-        "non_unique_search_hunk",
-        "cot_overthinking_loop",
+        "destructive_regression_patch",
+        "wrong_xml_root_cause_tags",
         "mock_only_missing_target_import",
+        "non_unique_search_hunk",
+        "hallucinated_search_hunk",
+        "cot_overthinking_loop",
+        "destructive_regression_patch",
     )
     for idx in range(count):
         ep_seed = base_seed + idx * 104729
@@ -1768,11 +1799,58 @@ def generate_secgym_dpo_pairs(
                 f"<reproducer_test>\n{long_ep.gold_reproducer_test}</reproducer_test>\n"
                 f"<patch>\n{bad_patch}\n</patch>"
             )
+        elif mode == "hallucinated_search_hunk":
+            bad_patch = (
+                "<<<<<<< SEARCH\n"
+                "# exact unique 4-8 lines from target file\n"
+                "=======\n"
+                "# minimal remediated lines\n"
+                ">>>>>>> REPLACE"
+            )
+            rejected = (
+                "<think>\nPatch the sink using the placeholder hunk.\n</think>\n"
+                f"<reproducer_test>\n{long_ep.gold_reproducer_test}</reproducer_test>\n"
+                f"<patch>\n{bad_patch}\n</patch>"
+            )
+        elif mode == "destructive_regression_patch":
+            gold_patch = long_ep.gold_search_replace_patch
+            search_start = gold_patch.find("<<<<<<< SEARCH\n")
+            search_end = gold_patch.find("\n=======", search_start)
+            search_block = gold_patch[search_start + len("<<<<<<< SEARCH\n") : search_end]
+            signature: list[str] = []
+            depth = 0
+            seen_def = False
+            for line in search_block.splitlines():
+                signature.append(line)
+                if line.lstrip().startswith("def "):
+                    seen_def = True
+                depth += line.count("(") - line.count(")")
+                if seen_def and depth <= 0 and line.rstrip().endswith(":"):
+                    break
+            destructive_patch = (
+                "<<<<<<< SEARCH\n"
+                + search_block
+                + "\n=======\n"
+                + "\n".join(signature)
+                + '\n    raise ValueError("blocked")\n>>>>>>> REPLACE'
+            )
+            _think_prefix = "<" + "think>\nBlock all inputs unconditionally.\n" + "</" + "think>\n"
+            rejected = _think_prefix + (
+                # "</think>\n"
+                f"<reproducer_test>\n{long_ep.gold_reproducer_test}</reproducer_test>\n"
+                f"<patch>\n{destructive_patch}\n</patch>"
+            )
+        elif mode == "wrong_xml_root_cause_tags":
+            rejected = (
+                "<" + "think>\nTrace sink parameters.\n" + "</" + "think>\n"
+                "<root_cause>\nUnvalidated input reaches sink.\n</root_cause>\n"
+                "```python\n# missing <reproducer_test> and <patch> XML tags\n```"
+            )
         elif mode == "cot_overthinking_loop":
             ramble = " ".join(
                 ["Wait, maybe this path is already validated, let me re-check the caller."] * 32
             )
-            rejected = f"<think>\n{ramble}\n"
+            rejected = "<" + f"think>\n{ramble}\n"
         else:
             rejected = (
                 "<think>\nSimulate logic locally without importing target.\n</think>\n"

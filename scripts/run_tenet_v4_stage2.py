@@ -94,6 +94,7 @@ def build_parser() -> argparse.ArgumentParser:
     hp_g.add_argument("--epochs", type=int, default=1)
     hp_g.add_argument("--dpo-epochs", type=int, default=1)
     hp_g.add_argument("--dpo-batch-size", type=int, default=2)
+    hp_g.add_argument("--dpo-nll-weight", type=float, default=0.05)
     hp_g.add_argument("--grad-accum-steps", type=int, default=2)
     hp_g.add_argument("--max-seq-len", type=int, default=4096)
     hp_g.add_argument("--max-new-tokens", type=int, default=512)
@@ -173,6 +174,7 @@ def run_stage2_v4_pipeline(args: argparse.Namespace) -> dict[str, Any]:
             grad_accum_steps=args.grad_accum_steps,
             max_seq_len=args.max_seq_len,
             seed=args.seed,
+            nll_weight=args.dpo_nll_weight,
         )
         dpo_result = train_subspace_safe_dpo_lora(
             model,
@@ -274,6 +276,7 @@ def run_stage2_v4_pipeline(args: argparse.Namespace) -> dict[str, Any]:
 
     summary: dict[str, Any] = {
         "dpo_result": dpo_result,
+        "dpo_nll_weight": float(args.dpo_nll_weight),
         "rlvr_result": rlvr_result,
         "bundle": bundle_info,
         "reloaded_max_releakage": reloaded_max_releakage,
@@ -285,7 +288,7 @@ def run_stage2_v4_pipeline(args: argparse.Namespace) -> dict[str, Any]:
             "tenet_model": args.tenet_model,
             "base_model": base_model,
             "basis_path": str(basis_path),
-            "rlvr_dataset_dir": str(rlvr_dir),
+            "rlvr_dataset_dir": (str(args.rlvr_dataset_dir) if args.rlvr_dataset_dir else None),
             "dpo_dataset_dir": str(args.dpo_dataset_dir) if args.dpo_dataset_dir else None,
         },
     }

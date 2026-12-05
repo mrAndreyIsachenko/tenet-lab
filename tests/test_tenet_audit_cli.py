@@ -467,3 +467,68 @@ def test_monorepo_nested_package_discovery_and_python_bin_flag(tmp_path: Path) -
     vf, reason = verify_repo_patch_candidate(repo, sink, orig_src, comp)
     assert reason == ""
     assert vf is not None
+
+
+def test_build_audit_prompt_zero_skeleton_echo_and_missing_vs_duplicate_hunk_error(
+    tmp_path: Path,
+) -> None:
+    """Prompt has no copy-paste skeleton; hunk parsing distinguishes missing vs duplicate."""
+    from sml.appsec.auditor import _parse_completion_artifacts, build_audit_prompt
+
+    repo = tmp_path / "proj"
+    (repo / "src" / "app").mkdir(parents=True)
+    (repo / "src" / "app" / "__init__.py").write_text("", encoding="utf-8")
+    target = repo / "src" / "app" / "service.py"
+    orig_src = (
+        "from pathlib import Path\n\n"
+        "def load_entry(root: Path, name: str) -> str:\n"
+        '    return (root / name).read_text(encoding="utf-8")\n'
+    )
+    target.write_text(orig_src, encoding="utf-8")
+    sink = scan_python_sinks(repo)[0]
+
+    prompt = build_audit_prompt(sink, orig_src)
+    assert "Sandbox import path: `from " in prompt
+    assert "starting at `def " in prompt
+    assert "# exact unique" not in prompt
+    assert "<patch>\n<<<<<<< SEARCH" not in prompt
+
+    repro = (
+        "<reproducer_test>\n"
+        "import pytest\n"
+        "from app.service import load_entry\n\n"
+        "def test_traversal_blocked(tmp_path):\n"
+        "    with pytest.raises(ValueError):\n"
+        "        load_entry(tmp_path, '../secret.txt')\n"
+        "</reproducer_test>"
+    )
+
+    def _completion(search: str, replace: str) -> str:
+        return (
+            "2. `<reproducer_test>...</reproducer_test>`\n"
+            + repro
+            + "\n<patch>\n<<<<<<< SEARCH\n"
+            + search
+            + "\n=======\n"
+            + replace
+            + "\n>>>>>>> REPLACE\n</patch>"
+        )
+
+    missing_search = '    return (root / missing).read_text(encoding="utf-8")'
+    missing = _completion(missing_search, "    return ''")
+    _repro, _patch, missing_reason = _parse_completion_artifacts(missing, sink.rel_path, orig_src)
+    assert missing_reason == "hunk_error:search block not found in target file"
+
+    duplicate_src = orig_src + "\n" + orig_src
+    duplicate_search = (
+        "def load_entry(root: Path, name: str) -> str:\n"
+        '    return (root / name).read_text(encoding="utf-8")'
+    )
+    duplicate = _completion(
+        duplicate_search,
+        "def load_entry(root: Path, name: str) -> str:\n    return ''",
+    )
+    _repro2, _patch2, duplicate_reason = _parse_completion_artifacts(
+        duplicate, sink.rel_path, duplicate_src
+    )
+    assert duplicate_reason == "hunk_error:search block is not unique"
