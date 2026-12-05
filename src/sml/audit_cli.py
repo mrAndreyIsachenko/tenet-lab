@@ -68,6 +68,14 @@ def build_audit_parser() -> argparse.ArgumentParser:
         help="Per-candidate isolated sandbox execution timeout in seconds",
     )
     parser.add_argument(
+        "--python-bin",
+        default=os.environ.get("TENET_AUDIT_PYTHON_BIN"),
+        help=(
+            "Optional Python interpreter path for sandbox verification "
+            "(defaults to target repo .venv/bin/python if present, else current Python)"
+        ),
+    )
+    parser.add_argument(
         "--out-dir",
         default=None,
         help="Directory to export verified .patch diffs, reproducers, and GHSA advisories",
@@ -108,6 +116,7 @@ def run_audit_cli(
             candidates_per_sink=args.candidates,
             max_findings=args.max_findings,
             timeout_sec=args.timeout_sec,
+            python_bin=args.python_bin,
             out_dir=args.out_dir,
             sarif_out=args.sarif_out,
             generator_fn=generator_fn,
