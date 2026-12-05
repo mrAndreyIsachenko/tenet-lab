@@ -29,18 +29,20 @@ sdk: static
 pinned: false
 ---
 
-# Tenet Lab — Surgical De-Refusal, Unslop & CKA-Protected Quantization
+# Tenet Lab — Sparse MoE Subspace Calibration, CKA-GGUF / Strata-MLX & Verifiable AppSec RL
 
-[![Website](https://img.shields.io/badge/Website-tenet--lab.org-0F172A.svg)](https://tenet-lab.org) [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/mrAndreyIsachenko/tenet-lab/blob/main/notebooks/tenet_1click_colab_t4.ipynb) [![PyPI](https://img.shields.io/pypi/v/tenet-lab.svg)](https://pypi.org/project/tenet-lab/) [![GitHub Stars](https://img.shields.io/github/stars/mrAndreyIsachenko/tenet-lab?style=social)](https://github.com/mrAndreyIsachenko/tenet-lab) [![Tenet Foundry](https://img.shields.io/badge/Tenet_Foundry-Dataset_Linter_%26_SFT%2FDPO-DF7C59)](https://foundry.tenet-lab.org)
+[![Website](https://img.shields.io/badge/Website-tenet--lab.org-0F172A.svg)](https://tenet-lab.org) [![Preprint DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24845085.svg)](https://doi.org/10.5281/zenodo.24845085) [![ORCID](https://img.shields.io/badge/ORCID-0009--0008--0461--4954-a6ce39.svg)](https://orcid.org/0009-0008-0461-4954) [![PyPI](https://img.shields.io/pypi/v/tenet-lab.svg)](https://pypi.org/project/tenet-lab/) [![GitHub Stars](https://img.shields.io/github/stars/mrAndreyIsachenko/tenet-lab?style=social)](https://github.com/mrAndreyIsachenko/tenet-lab) [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/mrAndreyIsachenko/tenet-lab/blob/main/notebooks/tenet_1click_colab_t4.ipynb) [![Tenet Foundry](https://img.shields.io/badge/Tenet_Foundry-Dataset_Linter_%26_SFT%2FDPO-DF7C59)](https://foundry.tenet-lab.org)
 
-> ⚡ **Run Tenet on any custom model or merge (`Apache-2.0` successor to archived `heretic`):** launch the **[1-Click Free 16 GB Colab T4 `.gguf` LoRA Studio](https://colab.research.google.com/github/mrAndreyIsachenko/tenet-lab/blob/main/notebooks/tenet_1click_colab_t4.ipynb)**, explore **[tenet-lab.org](https://tenet-lab.org)** & **[Tenet Foundry](https://foundry.tenet-lab.org)**, or run the CLI locally:
+> ⚡ **Open-source ML systems, over-refusal calibration & white-box AppSec lab (`Apache-2.0`):** run single-pass Sparse MoE / `<think>` calibration (`39.6×` faster than 100-trial Optuna search, zero packed 3D-MoE crashes), audit Python repos with `tenet audit`, lint SFT/DPO datasets on **[Tenet Foundry](https://foundry.tenet-lab.org)**, or launch the **[1-Click Free 16 GB Colab T4 `.gguf` LoRA Studio](https://colab.research.google.com/github/mrAndreyIsachenko/tenet-lab/blob/main/notebooks/tenet_1click_colab_t4.ipynb)**:
 
 ```bash
 pip install -U tenet-lab
-tenet Qwen/Qwen3.6-35B-A3B --load-in-4bit --export-lora --lora-format gguf
+tenet Qwen/Qwen4-35B-A3B --load-in-4bit --export-lora --lora-format gguf
+tenet audit ./my-service --scan-only --sarif-out audit.sarif.json
+tenet lint ./dataset.jsonl --json
 ```
 
-**Tenet** models are built with **Lancet** (norm-preserving, strata- & tier-aware subspace surgery) + **Gated Unslop GRPO** + **CKA-Protected Mixed-Precision GGUF & Strata-MLX** (router-frozen for MoE, CKA-protected sensitive layers kept at `Q6_K`/`Q8_0` or 6-bit MLX). No `trust_remote_code`, no `auto_map` — drop-in for `llama.cpp`, `ollama`, `LM Studio`, `mlx-lm` / `mlx-vlm` (Apple Silicon), `vLLM`, and `SGLang`.
+**Tenet** checkpoints combine **Lancet & Strata** (`H9–H23`: post-`</think>` Tri-Anchor orthogonal subspace calibration, routing-frequency MoE expert selectivity + Ally Column Gating leaving `90%–96%` of cold experts at exact `0.0` drift, and coupled `MTP` speculative drafter sync) + **Subspace-Safe Verifiable RL (`GRPO` on SQL & White-Box AppSec)** + **CKA-Protected Mixed-Precision GGUF & Strata-MLX**. Zero `trust_remote_code`, zero `auto_map` — drop-in for `llama.cpp`, `ollama`, `LM Studio`, `mlx-lm` / `mlx-vlm` (Apple Silicon), `vLLM`, and `SGLang`.
 
 ---
 
@@ -52,20 +54,15 @@ tenet Qwen/Qwen3.6-35B-A3B --load-in-4bit --export-lora --lora-format gguf
 {JUST_DROPPED}
 ---
 
-## Collections, Open Datasets & Tooling
+## Collections, Open Benchmarks & Developer Tooling
 
-- **[Tenet v3 Collection](https://huggingface.co/collections/mr-andrey-isachenko/tenet-v3-strata-and-tier-aware-moe-lancet-h21-h22-6b095c687e525659415bd6f1)** — Strata & Tier-Aware MoE Lancet (`H21`/`H22`) + MTP-ready MoE checkpoints, GGUFs & Strata-MLX
-- **[Tenet v2 Collection](https://huggingface.co/collections/mr-andrey-isachenko/tenet-v2-thinking-safe-tri-anchor-unslop-and-domain-cka-gguf-6b00aec98d01429c224654d4)** — Thinking-Safe Tri-Anchor Unslop, Domain CKA-GGUF & Strata-MLX (`Qwen3`, `Mistral-Small-3.1`, `Gemma-4`)
-- **[Tenet v1 Collection](https://huggingface.co/collections/mr-andrey-isachenko/tenet-v1-bi-projected-unslop-and-fp8-safe-llm-family-6afed2048ba13a74fb7e0fac)** — Bi-Projected Unslop & FP8-Safe LLM Family
-- **Open Datasets:** [Tenet-Unslop-Arena-Bench](https://huggingface.co/datasets/mr-andrey-isachenko/Tenet-Unslop-Arena-Bench) · [Tenet-Contrast-TriAnchor](https://huggingface.co/datasets/mr-andrey-isachenko/Tenet-Contrast-TriAnchor) · [Tenet-Incident-SQL-RLVR](https://huggingface.co/datasets/mr-andrey-isachenko/Tenet-Incident-SQL-RLVR)
-- **[FP8 & Abliteration Inspector Space](https://huggingface.co/spaces/mr-andrey-isachenko/fp8-abliteration-inspector)** — Interactive layer-wise refusal projection, crest factor & surgical telemetry
-- **[PyPI: `pip install tenet-lab`](https://pypi.org/project/tenet-lab/)** · **[GitHub: mrAndreyIsachenko/tenet-lab](https://github.com/mrAndreyIsachenko/tenet-lab)** · **[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/mrAndreyIsachenko/tenet-lab/blob/main/notebooks/tenet_1click_colab_t4.ipynb)** — Open-source surgery CLI (MoE-safe & `<think>`-safe successor to archived `heretic`), free 16 GB T4 `.gguf` LoRA studio, OpenEvals harness, CKA-GGUF & Strata-MLX builders
-
-```bash
-pip install tenet-lab
-tenet Qwen/Qwen3.6-35B-A3B --preset default
-tenet Qwen/Qwen3-8B --load-in-4bit --export-lora --lora-format gguf
-```
+- **[Preprint v3.1.0 (`Lancet & Strata`, DOI: `10.5281/zenodo.24845085`)](https://doi.org/10.5281/zenodo.24845085)** — 23 pre-registered hypotheses (`H1–H23`) across `3B–125B` Dense & Hybrid MoE models, `Qwen4-35B-A3B` Day-0 results, and controlled `tenet.h2h.v1` head-to-head benchmarks
+- **[Tenet v3 Collection](https://huggingface.co/collections/mr-andrey-isachenko/tenet-v3-strata-and-tier-aware-moe-lancet-h21-h22-6b095c687e525659415bd6f1)** — Strata Tier-Aware MoE (`H21–H23`) + MTP-synced checkpoints (`Qwen4-35B-A3B`, `Qwen3.6-35B-A3B`, `GLM-4.7-Flash`, `GLM-4.5-Air-106B`, `Qwen3.8-125B`, `Inkling-2`)
+- **[Tenet v2 Collection](https://huggingface.co/collections/mr-andrey-isachenko/tenet-v2-thinking-safe-tri-anchor-unslop-and-domain-cka-gguf-6b00aec98d01429c224654d4)** — Thinking-Safe Tri-Anchor Calibration, Domain CKA-GGUF & Strata-MLX (`Qwen3`, `Mistral-Small-3.1`, `Gemma-4`)
+- **[Tenet v1 Collection](https://huggingface.co/collections/mr-andrey-isachenko/tenet-v1-bi-projected-unslop-and-fp8-safe-llm-family-6afed2048ba13a74fb7e0fac)** — Bi-Projected & FP8-Safe Dense LLM Family
+- **Open Verifiable Datasets:** [Tenet-Contrast-TriAnchor](https://huggingface.co/datasets/mr-andrey-isachenko/Tenet-Contrast-TriAnchor) · [Tenet-Unslop-Arena-Bench](https://huggingface.co/datasets/mr-andrey-isachenko/Tenet-Unslop-Arena-Bench) · [Tenet-Incident-SQL-RLVR](https://huggingface.co/datasets/mr-andrey-isachenko/Tenet-Incident-SQL-RLVR)
+- **[FP8 & Subspace Survival Inspector Space](https://huggingface.co/spaces/mr-andrey-isachenko/fp8-abliteration-inspector)** — Interactive layer-wise projection telemetry, crest-factor audit & `tenet.h2h.v1` comparisons
+- **[PyPI: `pip install tenet-lab`](https://pypi.org/project/tenet-lab/)** · **[GitHub: mrAndreyIsachenko/tenet-lab](https://github.com/mrAndreyIsachenko/tenet-lab)** · **[tenet-lab.org](https://tenet-lab.org)** — MoE/`<think>` calibration CLI, white-box `tenet audit` security patch verifier, SFT/DPO dataset linter, CKA-GGUF & Strata-MLX builders
 """
 
 NEW_V3_GGUF_REPOS = (
