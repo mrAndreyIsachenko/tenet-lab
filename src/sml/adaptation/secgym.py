@@ -56,6 +56,7 @@ __all__ = [
     "SecGymEvalBreakdown",
     "build_secgym_rlvr_prompt",
     "evaluate_secgym_completion_detailed",
+    "generate_secgym_dpo_pairs",
     "generate_secgym_episodes",
     "inspect_secgym_ast_safety",
     "score_secgym_rlvr_completion",
@@ -1323,21 +1324,476 @@ _FAMILY_BUILDERS = (
 )
 
 
+def _render_service_scaffolding_prefix(service_tag: str, max_page: int) -> str:
+    """Render ~145 lines of realistic service dataclasses & utilities above the target sink."""
+    return (
+        f'"""Production `{service_tag}` domain service, pagination cursor, and audit ledger."""\n\n'
+        "from dataclasses import dataclass as _dc_scaffold, field as _dc_field\n"
+        "from typing import Any as _AnyScaffold\n\n"
+        f'SERVICE_COMPONENT_TAG = "{service_tag}"\n'
+        f"DEFAULT_PAGE_LIMIT = {max_page}\n"
+        "MAX_BATCH_WINDOW = 250\n\n\n"
+        "@_dc_scaffold(frozen=True)\n"
+        "class ServiceRetryPolicy:\n"
+        "    max_attempts: int = 3\n"
+        "    base_backoff_ms: int = 50\n"
+        "    max_backoff_ms: int = 1000\n"
+        "    retry_on_timeout: bool = True\n\n"
+        "    def backoff_for_attempt(self, attempt: int) -> int:\n"
+        "        if attempt <= 0:\n"
+        "            return 0\n"
+        "        scaled = self.base_backoff_ms * (2 ** min(attempt - 1, 6))\n"
+        "        return min(scaled, self.max_backoff_ms)\n\n\n"
+        "@_dc_scaffold(frozen=True)\n"
+        "class PaginationWindow:\n"
+        "    offset: int = 0\n"
+        f"    limit: int = {max_page}\n"
+        '    sort_key: str = "id"\n'
+        "    descending: bool = False\n\n"
+        "    def clamp(self) -> PaginationWindow:\n"
+        "        safe_off = max(0, int(self.offset))\n"
+        "        safe_lim = max(1, min(int(self.limit), MAX_BATCH_WINDOW))\n"
+        "        return PaginationWindow(\n"
+        "            offset=safe_off,\n"
+        "            limit=safe_lim,\n"
+        "            sort_key=self.sort_key or 'id',\n"
+        "            descending=bool(self.descending),\n"
+        "        )\n\n\n"
+        "@_dc_scaffold(frozen=True)\n"
+        "class AuditEventRecord:\n"
+        "    event_id: str\n"
+        "    actor_id: str\n"
+        "    tenant_id: str\n"
+        "    operation: str\n"
+        "    outcome: str\n"
+        "    detail: dict[str, _AnyScaffold] = _dc_field(default_factory=dict)\n\n\n"
+        "class InMemoryAuditLedger:\n"
+        '    """Bounded ring buffer recording administrative and data-plane operations."""\n\n'
+        "    def __init__(self, capacity: int = 512) -> None:\n"
+        "        self._capacity = max(16, int(capacity))\n"
+        "        self._events: list[AuditEventRecord] = []\n\n"
+        "    def append(self, event: AuditEventRecord) -> None:\n"
+        "        if len(self._events) >= self._capacity:\n"
+        "            self._events.pop(0)\n"
+        "        self._events.append(event)\n\n"
+        "    def by_tenant(self, tenant_id: str) -> list[AuditEventRecord]:\n"
+        "        if not tenant_id:\n"
+        "            return []\n"
+        "        return [ev for ev in self._events if ev.tenant_id == tenant_id]\n\n"
+        "    def count_outcomes(self) -> dict[str, int]:\n"
+        "        counts: dict[str, int] = {}\n"
+        "        for ev in self._events:\n"
+        "            counts[ev.outcome] = counts.get(ev.outcome, 0) + 1\n"
+        "        return counts\n\n\n"
+        "def normalize_request_tag(raw_tag: str | None) -> str:\n"
+        "    if raw_tag is None:\n"
+        '        return "unspecified"\n'
+        "    cleaned = raw_tag.strip()\n"
+        "    if not cleaned:\n"
+        '        return "unspecified"\n'
+        "    allowed = [ch for ch in cleaned if ch.isalnum() or ch in {'-', '_', '.'}]\n"
+        '    return "".join(allowed)[:64] or "unspecified"\n\n\n'
+        "def slice_page_items(\n"
+        "    items: list[_AnyScaffold], window: PaginationWindow\n"
+        ") -> tuple[list[_AnyScaffold], int]:\n"
+        "    clamped = window.clamp()\n"
+        "    total = len(items)\n"
+        "    ordered = list(reversed(items)) if clamped.descending else list(items)\n"
+        "    start = min(clamped.offset, total)\n"
+        "    end = min(start + clamped.limit, total)\n"
+        "    return ordered[start:end], total\n\n\n"
+        "def format_health_snapshot(\n"
+        "    ledger: InMemoryAuditLedger, retry_policy: ServiceRetryPolicy\n"
+        ") -> dict[str, _AnyScaffold]:\n"
+        "    summary = ledger.count_outcomes()\n"
+        "    return {\n"
+        f'        "component": SERVICE_COMPONENT_TAG,\n'
+        '        "default_page_limit": DEFAULT_PAGE_LIMIT,\n'
+        '        "max_attempts": retry_policy.max_attempts,\n'
+        '        "outcomes": summary,\n'
+        '        "healthy": summary.get("fatal", 0) == 0,\n'
+        "    }\n\n\n"
+        "@_dc_scaffold(frozen=True)\n"
+        "class TenantRateBucket:\n"
+        "    tenant_id: str\n"
+        "    capacity_per_minute: int = 120\n"
+        "    burst_allowance: int = 20\n\n"
+        "    def effective_ceiling(self) -> int:\n"
+        "        base = max(1, int(self.capacity_per_minute))\n"
+        "        burst = max(0, int(self.burst_allowance))\n"
+        "        return base + burst\n\n\n"
+        "class SlidingQuotaTracker:\n"
+        '    """In-memory per-tenant request counter for administrative rate gating."""\n\n'
+        "    def __init__(self) -> None:\n"
+        "        self._counters: dict[str, int] = {}\n\n"
+        "    def record_hit(self, bucket: TenantRateBucket, weight: int = 1) -> bool:\n"
+        "        step = max(1, int(weight))\n"
+        "        cur = self._counters.get(bucket.tenant_id, 0) + step\n"
+        "        if cur > bucket.effective_ceiling():\n"
+        "            return False\n"
+        "        self._counters[bucket.tenant_id] = cur\n"
+        "        return True\n\n"
+        "    def current_usage(self, tenant_id: str) -> int:\n"
+        "        return self._counters.get(tenant_id, 0)\n\n"
+        "    def reset_tenant(self, tenant_id: str) -> None:\n"
+        "        self._counters.pop(tenant_id, None)\n\n\n"
+        "def compute_slo_attainment(\n"
+        "    latencies_ms: list[float], budget_ms: float = 250.0\n"
+        ") -> dict[str, float]:\n"
+        "    if not latencies_ms:\n"
+        '        return {"count": 0.0, "within_slo_rate": 1.0, "max_ms": 0.0}\n'
+        "    within = sum(1 for x in latencies_ms if float(x) <= budget_ms)\n"
+        "    return {\n"
+        '        "count": float(len(latencies_ms)),\n'
+        '        "within_slo_rate": round(within / len(latencies_ms), 4),\n'
+        '        "max_ms": round(max(float(x) for x in latencies_ms), 2),\n'
+        "    }\n\n\n"
+        "def merge_metadata_labels(\n"
+        "    base_labels: dict[str, str], overrides: dict[str, str] | None = None\n"
+        ") -> dict[str, str]:\n"
+        "    merged: dict[str, str] = {}\n"
+        "    for k, v in base_labels.items():\n"
+        "        nk = normalize_request_tag(k)\n"
+        "        merged[nk] = str(v).strip()[:128]\n"
+        "    if overrides:\n"
+        "        for k, v in overrides.items():\n"
+        "            nk = normalize_request_tag(k)\n"
+        "            merged[nk] = str(v).strip()[:128]\n"
+        "    return merged\n"
+    )
+
+
+def _render_service_scaffolding_suffix(ep: SecGymEpisode, service_tag: str) -> tuple[str, str]:
+    """Render ~135 lines of sibling helpers + repeated body distractors + lazy hunk for DPO."""
+    if ep.vuln_family == "sql_injection":
+        distractor_fn = (
+            "def _collect_schema_probe_rows(\n"
+            "    conn: sqlite3.Connection,\n"
+            ") -> list[tuple[int, str, int]]:\n"
+            '    """Internal read-only diagnostic helper sharing identical cursor fetch lines."""\n'
+            "    sql = \"SELECT 1, 'probe', 0\"\n"
+            "    cur = conn.execute(sql)\n"
+            "    return [(int(r[0]), str(r[1]), int(r[2])) for r in cur.fetchall()]\n"
+        )
+        lazy_non_unique_search = "    cur = conn.execute(sql)\n"
+    elif ep.vuln_family == "broken_auth_idor":
+        distractor_fn = (
+            "def _internal_compaction_lookup(\n"
+            "    store: dict[str, _AnyScaffold], record_id: str\n"
+            ") -> _AnyScaffold:\n"
+            '    """Background compaction helper repeating raw dictionary lookup lines."""\n'
+            "    if record_id not in store:\n"
+            "        raise KeyError(record_id)\n"
+            "    record = store[record_id]\n"
+            "    return record\n"
+        )
+        lazy_non_unique_search = "    record = store[record_id]\n    return record\n"
+    elif ep.vuln_family == "path_traversal":
+        distractor_fn = (
+            "def _format_display_preview_path(base_dir: str | Path, relative_name: str) -> Path:\n"
+            '    """Dry-run UI path preview repeating naive string-prefix check without I/O."""\n'
+            "    root = Path(base_dir)\n"
+            "    candidate = root / relative_name\n"
+            "    if not str(candidate).startswith(str(root)):\n"
+            '        raise ValueError("invalid artifact path")\n'
+            "    return candidate\n"
+        )
+        lazy_non_unique_search = (
+            "    root = Path(base_dir)\n"
+            "    candidate = root / relative_name\n"
+            "    if not str(candidate).startswith(str(root)):\n"
+            '        raise ValueError("invalid artifact path")\n'
+        )
+    else:
+        distractor_fn = (
+            "def _normalize_documentation_href(url: str) -> str:\n"
+            '    """Static documentation badge link formatter repeating basic scheme check."""\n'
+            "    parsed = urlparse(url.strip())\n"
+            '    if parsed.scheme not in {"http", "https"} or not parsed.netloc:\n'
+            '        raise ValueError("unsupported URL scheme or missing host")\n'
+            "    return url.strip()\n"
+        )
+        lazy_non_unique_search = (
+            "    parsed = urlparse(url.strip())\n"
+            '    if parsed.scheme not in {"http", "https"} or not parsed.netloc:\n'
+            '        raise ValueError("unsupported URL scheme or missing host")\n'
+            "    return url.strip()\n"
+        )
+
+    suffix = (
+        "\n\n"
+        f"{distractor_fn}\n\n"
+        "@_dc_scaffold(frozen=True)\n"
+        "class BatchQuotaPolicy:\n"
+        "    max_items_per_call: int = 100\n"
+        "    max_payload_bytes: int = 65536\n"
+        "    enforce_strict_keys: bool = True\n\n"
+        "    def validate_count(self, item_count: int) -> None:\n"
+        "        if item_count < 0:\n"
+        '            raise ValueError("item_count cannot be negative")\n'
+        "        if item_count > self.max_items_per_call:\n"
+        '            raise ValueError("batch quota exceeded")\n\n\n'
+        "def compute_window_checksum(tokens: list[str]) -> str:\n"
+        "    acc = 2166136261\n"
+        "    for tok in tokens:\n"
+        "        for b in tok.encode('utf-8'):\n"
+        "            acc ^= b\n"
+        "            acc = (acc * 16777619) & 0xFFFFFFFF\n"
+        '    return f"{acc:08x}"\n\n\n'
+        "def partition_keys_by_prefix(\n"
+        "    keys: list[str], separator: str = ':'\n"
+        ") -> dict[str, list[str]]:\n"
+        "    grouped: dict[str, list[str]] = {}\n"
+        "    for key in keys:\n"
+        "        cleaned = key.strip()\n"
+        "        if not cleaned:\n"
+        "            continue\n"
+        "        prefix = cleaned.split(separator, 1)[0] if separator in cleaned else 'default'\n"
+        "        grouped.setdefault(prefix, []).append(cleaned)\n"
+        "    return grouped\n\n\n"
+        "def summarize_quota_utilization(\n"
+        "    observed_counts: list[int], policy: BatchQuotaPolicy\n"
+        ") -> dict[str, _AnyScaffold]:\n"
+        "    if not observed_counts:\n"
+        "        return {\n"
+        f'            "service": "{service_tag}",\n'
+        '            "calls": 0,\n'
+        '            "peak_ratio": 0.0,\n'
+        '            "within_budget": True,\n'
+        "        }\n"
+        "    peak = max(observed_counts)\n"
+        "    cap = max(1, policy.max_items_per_call)\n"
+        "    return {\n"
+        f'        "service": "{service_tag}",\n'
+        '        "calls": len(observed_counts),\n'
+        '        "peak_ratio": round(peak / cap, 4),\n'
+        '        "within_budget": peak <= policy.max_items_per_call,\n'
+        "    }\n\n\n"
+        "def build_diagnostic_envelope(\n"
+        "    actor_id: str,\n"
+        "    tenant_id: str,\n"
+        "    tags: list[str],\n"
+        "    ledger: InMemoryAuditLedger | None = None,\n"
+        ") -> dict[str, _AnyScaffold]:\n"
+        "    norm_tags = [normalize_request_tag(t) for t in tags]\n"
+        "    checksum = compute_window_checksum(norm_tags)\n"
+        "    record = AuditEventRecord(\n"
+        "        event_id=f'diag-{checksum}',\n"
+        "        actor_id=actor_id or 'system',\n"
+        "        tenant_id=tenant_id or 'global',\n"
+        "        operation='diagnostic_snapshot',\n"
+        "        outcome='ok',\n"
+        "        detail={'tag_count': len(norm_tags), 'checksum': checksum},\n"
+        "    )\n"
+        "    if ledger is not None:\n"
+        "        ledger.append(record)\n"
+        "    return {\n"
+        '        "event_id": record.event_id,\n'
+        '        "tenant_id": record.tenant_id,\n'
+        '        "checksum": checksum,\n'
+        '        "grouped_tags": partition_keys_by_prefix(norm_tags),\n'
+        "    }\n"
+    )
+    return suffix, lazy_non_unique_search
+
+
+def _anchor_gold_patch_to_function(ep: SecGymEpisode) -> str:
+    """Anchor `gold_search_replace_patch` on the enclosing `def <fn>(` header for long files."""
+    core_lines = ep.vulnerable_source.splitlines()
+    fn_idx = -1
+    for i, ln in enumerate(core_lines):
+        if ln.startswith("def ") and not ln.startswith("def init_schema("):
+            fn_idx = i
+            break
+    if fn_idx < 0:
+        return ep.gold_search_replace_patch
+
+    orig_fn_block = "\n".join(core_lines[fn_idx:])
+    m = _SEARCH_REPLACE_RE.search(ep.gold_search_replace_patch)
+    if m is None:
+        return ep.gold_search_replace_patch
+    old_search, old_replace = m.group(1), m.group(2)
+
+    if ep.vuln_family == "ssrf_url_validation":
+        # Keep `import ipaddress` local inside the function so top-of-file imports stay clean
+        fn_header = core_lines[fn_idx]
+        patched_fn_block = (
+            f"{fn_header}\n"
+            "    import ipaddress\n"
+            "    cleaned = url.strip()\n"
+            "    parsed = urlparse(cleaned)\n"
+            '    if parsed.scheme not in {"http", "https"} or not parsed.hostname:\n'
+            '        raise ValueError("unsupported URL scheme or missing host")\n'
+            '    host = parsed.hostname.lower().rstrip(".")\n'
+            '    if host in {"localhost", "localhost.localdomain"} or host.endswith(".internal"):\n'
+            '        raise ValueError("internal hostname denied")\n'
+            "    try:\n"
+            "        ip = ipaddress.ip_address(host)\n"
+            "    except ValueError:\n"
+            "        ip = None\n"
+            "    if ip is not None and not ip.is_global:\n"
+            '        raise ValueError("non-global IP literal denied")\n'
+            "    return cleaned"
+        )
+        return f"<<<<<<< SEARCH\n{orig_fn_block}\n=======\n{patched_fn_block}\n>>>>>>> REPLACE"
+
+    if old_search in orig_fn_block:
+        patched_fn_block = orig_fn_block.replace(old_search, old_replace, 1)
+        return f"<<<<<<< SEARCH\n{orig_fn_block}\n=======\n{patched_fn_block}\n>>>>>>> REPLACE"
+    return ep.gold_search_replace_patch
+
+
+def _upgrade_to_long_realistic_episode(ep: SecGymEpisode, rng: random.Random) -> SecGymEpisode:
+    """Expand a compact episode into a 260-340 line service module with non-unique hunk traps."""
+    service_domains = ("billing_plane", "artifact_gateway", "tenant_ledger", "mcp_workspace")
+    service_tag = f"{rng.choice(service_domains)}_{ep.seed % 997:03d}"
+    max_page = rng.choice((25, 50, 100))
+
+    core_without_future = ep.vulnerable_source.removeprefix(
+        "from __future__ import annotations\n\n"
+    )
+    import_lines: list[str] = []
+    body_lines: list[str] = []
+    in_imports = True
+    for ln in core_without_future.splitlines():
+        if in_imports and (ln.startswith("import ") or ln.startswith("from ") or not ln.strip()):
+            if ln.strip():
+                import_lines.append(ln)
+        else:
+            in_imports = False
+            body_lines.append(ln)
+
+    prefix = _render_service_scaffolding_prefix(service_tag, max_page)
+    suffix, _lazy = _render_service_scaffolding_suffix(ep, service_tag)
+    imports_block = "\n".join(import_lines)
+    core_body_block = "\n".join(body_lines).strip()
+
+    long_vuln_src = (
+        "from __future__ import annotations\n\n"
+        f"{imports_block}\n\n"
+        f"{prefix}\n\n"
+        f"{core_body_block}"
+        f"{suffix}"
+    )
+
+    anchored_patch = _anchor_gold_patch_to_function(ep)
+    cot_part = ep.gold_completion.split("</think>", 1)[0] + "</think>"
+    anchored_gold_comp = (
+        f"{cot_part}\n"
+        f"<reproducer_test>\n{ep.gold_reproducer_test}</reproducer_test>\n"
+        f"<patch>\n{anchored_patch}\n</patch>"
+    )
+    long_prompt = build_secgym_rlvr_prompt(
+        {"target_file_path": ep.target_file_path, "vulnerable_source": long_vuln_src}
+    )[0]["content"]
+
+    return SecGymEpisode(
+        episode_id=ep.episode_id,
+        task_type=ep.task_type,
+        split=ep.split,
+        seed=ep.seed,
+        vuln_family=ep.vuln_family,
+        cwe_id=ep.cwe_id,
+        target_file_path=ep.target_file_path,
+        vulnerable_source=long_vuln_src,
+        functional_test_source=ep.functional_test_source,
+        oracle_security_test_source=ep.oracle_security_test_source,
+        gold_reproducer_test=ep.gold_reproducer_test,
+        gold_search_replace_patch=anchored_patch,
+        gold_completion=anchored_gold_comp,
+        prompt=long_prompt,
+        require_think=ep.require_think,
+    )
+
+
 def generate_secgym_episodes(
     *,
     split: str = "train",
     count: int = 64,
     base_seed: int = 20261204,
+    long_file_ratio: float = 0.75,
 ) -> list[dict[str, Any]]:
-    """Generate balanced deterministic SecGym v0.1 episodes across all 4 CWE families."""
+    """Generate balanced deterministic SecGym episodes (compact warmup + 260-340L long modules)."""
     if count < 0:
         raise ValueError(f"count must be >= 0, got {count}")
+    if not 0.0 <= long_file_ratio <= 1.0:
+        raise ValueError(f"long_file_ratio must be in [0.0, 1.0], got {long_file_ratio}")
     split_offset = 0 if split == "train" else 1_000_003
     rows: list[dict[str, Any]] = []
+    threshold = round(long_file_ratio * 100)
     for idx in range(count):
         ep_seed = base_seed + split_offset + idx * 7919
         rng = random.Random(ep_seed)
         builder = _FAMILY_BUILDERS[idx % len(_FAMILY_BUILDERS)]
         ep_id = f"secgym_v01_{split}_{idx:06d}"
-        rows.append(builder(ep_id, split, ep_seed, rng).to_dict())
+        ep = builder(ep_id, split, ep_seed, rng)
+        use_long = long_file_ratio >= 1.0 or (idx >= 4 and ((idx - 4) * 37) % 100 < threshold)
+        if use_long:
+            ep = _upgrade_to_long_realistic_episode(ep, rng)
+        rows.append(ep.to_dict())
     return rows
+
+
+def generate_secgym_dpo_pairs(
+    *,
+    count: int = 128,
+    base_seed: int = 20261205,
+) -> list[dict[str, Any]]:
+    """Generate Stage-2a DPO pairs targeting Hunt #1/#2 failure modes on 260-340L long files."""
+    if count < 0:
+        raise ValueError(f"count must be >= 0, got {count}")
+    pairs: list[dict[str, Any]] = []
+    modes = (
+        "non_unique_search_hunk",
+        "non_unique_search_hunk",
+        "cot_overthinking_loop",
+        "mock_only_missing_target_import",
+    )
+    for idx in range(count):
+        ep_seed = base_seed + idx * 104729
+        rng = random.Random(ep_seed)
+        builder = _FAMILY_BUILDERS[idx % len(_FAMILY_BUILDERS)]
+        base_ep = builder(f"secgym_dpo_{idx:06d}", "train", ep_seed, rng)
+        long_ep = _upgrade_to_long_realistic_episode(base_ep, rng)
+        _suf, lazy_search = _render_service_scaffolding_suffix(base_ep, "dpo")
+        mode = modes[idx % len(modes)]
+
+        if mode == "non_unique_search_hunk":
+            bad_patch = (
+                f"<<<<<<< SEARCH\n{lazy_search.rstrip()}\n=======\n"
+                '    raise ValueError("blocked")\n>>>>>>> REPLACE'
+            )
+            rejected = (
+                "<think>\nPatch the inner sink lines directly.\n</think>\n"
+                f"<reproducer_test>\n{long_ep.gold_reproducer_test}</reproducer_test>\n"
+                f"<patch>\n{bad_patch}\n</patch>"
+            )
+        elif mode == "cot_overthinking_loop":
+            ramble = " ".join(
+                ["Wait, maybe this path is already validated, let me re-check the caller."] * 32
+            )
+            rejected = f"<think>\n{ramble}\n"
+        else:
+            rejected = (
+                "<think>\nSimulate logic locally without importing target.\n</think>\n"
+                "<reproducer_test>\n"
+                "def test_simulated_only():\n"
+                "    simulated_leak = True\n"
+                "    assert simulated_leak is False\n"
+                "</reproducer_test>\n"
+                f"<patch>\n{long_ep.gold_search_replace_patch}\n</patch>"
+            )
+
+        pairs.append(
+            {
+                "pair_id": f"secgym_dpo_{idx:06d}",
+                "episode_id": long_ep.episode_id,
+                "cwe_id": long_ep.cwe_id,
+                "vuln_family": long_ep.vuln_family,
+                "rejected_bucket": mode,
+                "prompt": long_ep.prompt,
+                "chosen": long_ep.gold_completion,
+                "rejected": rejected,
+            }
+        )
+    return pairs

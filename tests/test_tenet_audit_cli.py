@@ -394,3 +394,76 @@ def test_auditor_recovers_placeholder_echo_blocks_mock_only_and_classifies_runti
     assert reason_ok == ""
     assert vf_ok is not None
     assert vf_ok.status == "verified"
+
+
+def test_monorepo_nested_package_discovery_and_python_bin_flag(tmp_path: Path) -> None:
+    """Monorepo `packages/*/src` imports resolve cleanly and `--python-bin` validates path."""
+    from sml.appsec.auditor import (
+        _module_import_from_rel_path,
+        resolve_sandbox_python_bin,
+        verify_repo_patch_candidate,
+    )
+
+    assert (
+        _module_import_from_rel_path("packages/oracle/src/auryn/ingestors/git_sync.py")
+        == "auryn.ingestors.git_sync"
+    )
+
+    repo = tmp_path / "monorepo"
+    pkg_dir = repo / "packages" / "vault" / "src" / "vault_pkg"
+    pkg_dir.mkdir(parents=True)
+    (pkg_dir / "__init__.py").write_text("", encoding="utf-8")
+    target = pkg_dir / "reader.py"
+    orig_src = (
+        "from pathlib import Path\n\n"
+        "def read_entry(root: Path, item: str) -> str:\n"
+        '    return (root / item).read_text(encoding="utf-8")\n'
+    )
+    target.write_text(orig_src, encoding="utf-8")
+
+    # Missing `--python-bin` returns EX_CONFIG (78)
+    rc_bad_py = run_audit_cli(
+        [str(repo), "--scan-only", "--python-bin", str(tmp_path / "missing_python")]
+    )
+    assert rc_bad_py == 78
+
+    # Auto-detects target `.venv/bin/python` symlink when present
+    fake_venv_bin = repo / ".venv" / "bin"
+    fake_venv_bin.mkdir(parents=True)
+    import sys as _sys
+
+    venv_py = fake_venv_bin / "python"
+    venv_py.symlink_to(_sys.executable)
+    assert Path(resolve_sandbox_python_bin(repo)).is_file()
+    venv_py.unlink()
+
+    sink = scan_python_sinks(repo)[0]
+    comp = (
+        "<think>Confine item inside root.</think>\n"
+        "<reproducer_test>\n"
+        "import pytest\n"
+        "from vault_pkg.reader import read_entry\n\n"
+        "def test_monorepo_traversal_blocked(tmp_path):\n"
+        "    (tmp_path / 'secret.txt').write_text('s', encoding='utf-8')\n"
+        "    sub = tmp_path / 'sub'\n"
+        "    sub.mkdir()\n"
+        "    with pytest.raises(ValueError):\n"
+        "        read_entry(sub, '../secret.txt')\n"
+        "</reproducer_test>\n"
+        "<patch>\n"
+        "<<<<<<< SEARCH\n"
+        "def read_entry(root: Path, item: str) -> str:\n"
+        '    return (root / item).read_text(encoding="utf-8")\n'
+        "=======\n"
+        "def read_entry(root: Path, item: str) -> str:\n"
+        "    r = root.resolve()\n"
+        "    cand = (r / item).resolve()\n"
+        "    if not cand.is_relative_to(r):\n"
+        "        raise ValueError('traversal')\n"
+        '    return cand.read_text(encoding="utf-8")\n'
+        ">>>>>>> REPLACE\n"
+        "</patch>"
+    )
+    vf, reason = verify_repo_patch_candidate(repo, sink, orig_src, comp)
+    assert reason == ""
+    assert vf is not None

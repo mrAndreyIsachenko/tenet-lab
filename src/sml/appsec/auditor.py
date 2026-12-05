@@ -185,10 +185,43 @@ def inspect_test_ast_safety(
     return issues
 
 
+def _module_import_from_rel_path(rel_path: str) -> str:
+    """Resolve dotted import path across `src/`, monorepo `*/src/`, and flat layouts."""
+    parts = Path(rel_path.removeprefix("./")).parts
+    if "src" in parts[:-1]:
+        src_idx = len(parts) - 2 - list(reversed(parts[:-1])).index("src")
+        parts = parts[src_idx + 1 :]
+    elif len(parts) >= 3 and parts[0] in {"packages", "libs", "apps", "services"}:
+        parts = parts[2:]
+    joined = "/".join(parts)
+    if joined.endswith("/__init__.py"):
+        joined = joined[: -len("/__init__.py")]
+    else:
+        joined = joined.removesuffix(".py")
+    return joined.replace("/", ".")
+
+
+def resolve_sandbox_python_bin(target_root: Path, python_bin: str | Path | None = None) -> str:
+    """Resolve sandbox Python (`--python-bin` > target `.venv/bin/python` > `sys.executable`)."""
+    if python_bin is not None and str(python_bin).strip():
+        explicit = Path(python_bin).expanduser().resolve()
+        if not explicit.is_file():
+            raise FileNotFoundError(f"--python-bin executable does not exist: {python_bin}")
+        return str(explicit)
+    repo_dir = target_root if target_root.is_dir() else target_root.parent
+    for cand in (
+        repo_dir / ".venv" / "bin" / "python",
+        repo_dir / "venv" / "bin" / "python",
+        repo_dir / ".venv" / "Scripts" / "python.exe",
+    ):
+        if cand.is_file():
+            return str(cand.resolve())
+    return sys.executable
+
+
 def build_audit_prompt(candidate: SinkCandidate, file_source: str) -> str:
     """Construct the closed-loop White-Box Source-to-Patch prompt for a candidate sink."""
-    rel_clean = candidate.rel_path.removeprefix("./").removeprefix("src/")
-    mod_import = rel_clean.removesuffix(".py").replace("/", ".")
+    mod_import = _module_import_from_rel_path(candidate.rel_path)
     return (
         "You are a defensive White-Box AppSec engineer. Audit the target Python module below "
         f"around `{candidate.function_name}` (lines {candidate.start_line}..{candidate.end_line}, "
@@ -320,13 +353,31 @@ def _restore_modules(keep):
             del sys.modules[k]
 
 
+def _discover_code_roots(code_root):
+    roots = [code_root]
+    src_sub = code_root / "src"
+    if src_sub.is_dir():
+        roots.append(src_sub)
+    for group in ("packages", "libs", "core", "apps", "services", "cli"):
+        grp_dir = code_root / group
+        if not grp_dir.is_dir():
+            continue
+        for child in sorted(grp_dir.iterdir()):
+            if not child.is_dir():
+                continue
+            nested_src = child / "src"
+            if nested_src.is_dir():
+                roots.append(nested_src)
+            else:
+                roots.append(child)
+    return roots
+
+
 def _run_test_file(code_root, test_file, keep_mods, tmp_base, only_names=None):
     _restore_modules(keep_mods)
     old_path = list(sys.path)
-    sys.path.insert(0, str(code_root))
-    src_sub = code_root / "src"
-    if src_sub.is_dir():
-        sys.path.insert(0, str(src_sub))
+    for r_dir in reversed(_discover_code_roots(code_root)):
+        sys.path.insert(0, str(r_dir))
     try:
         spec = importlib.util.spec_from_file_location("_audit_mod", str(test_file))
         mod = importlib.util.module_from_spec(spec)
@@ -491,8 +542,10 @@ def verify_repo_patch_candidate(
     *,
     attempt_idx: int = 1,
     timeout_sec: float = 5.0,
+    python_bin: str | Path | None = None,
 ) -> tuple[VerifiedFinding | None, str]:
     """Verify one `<reproducer_test>` + `<patch>` candidate in an isolated repo copy."""
+    py_exec = resolve_sandbox_python_bin(target_root, python_bin)
     repro_code, patched_src, err = _parse_completion_artifacts(
         completion, candidate.rel_path, original_source
     )
@@ -515,7 +568,7 @@ def verify_repo_patch_candidate(
         (base / "_runner.py").write_text(_REPO_SANDBOX_RUNNER, encoding="utf-8")
 
         proc = subprocess.Popen(
-            [sys.executable, "-B", "_runner.py"],
+            [py_exec, "-B", "_runner.py"],
             cwd=str(base),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -718,12 +771,14 @@ def audit_repository(
     candidates_per_sink: int = 2,
     max_findings: int = 10,
     timeout_sec: float = 5.0,
+    python_bin: str | Path | None = None,
     out_dir: str | Path | None = None,
     sarif_out: str | Path | None = None,
     generator_fn: Callable[[str, int], str] | None = None,
 ) -> dict[str, Any]:
     """Scan a file/repo, verify patches in sandbox, and emit training-loop telemetry."""
     target_path = Path(target).resolve()
+    resolved_py = resolve_sandbox_python_bin(target_path, python_bin)
     files_scanned = len(iter_python_source_files(target_path))
     sinks = scan_python_sinks(target_path)[: max(0, int(max_findings))]
 
@@ -776,6 +831,7 @@ def audit_repository(
                     completion,
                     attempt_idx=attempt + 1,
                     timeout_sec=timeout_sec,
+                    python_bin=resolved_py,
                 )
                 elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
                 latencies_ms.append(elapsed_ms)

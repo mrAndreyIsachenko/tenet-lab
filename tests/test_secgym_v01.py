@@ -251,3 +251,40 @@ def test_mixed_rlvr_dispatcher_and_stage2_secgym_cli(
     summary = json.loads((out_dir / "stage2_summary.json").read_text(encoding="utf-8"))
     assert summary["reloaded_max_releakage"] < 1e-5
     assert summary["rlvr_result"]["mean_train_reward"] == pytest.approx(0.5)
+
+
+def test_secgym_long_files_enforce_unique_hunks_and_export_dpo_pairs() -> None:
+    """Long 260-350L modules score 1.0 on anchored gold patch and 0.0 on non-unique lazy hunks."""
+    from sml.adaptation import generate_secgym_dpo_pairs
+
+    long_eps = generate_secgym_episodes(
+        split="train", count=4, base_seed=20261205, long_file_ratio=1.0
+    )
+    assert {ep["vuln_family"] for ep in long_eps} == set(SECGYM_VULN_FAMILIES)
+
+    for ep in long_eps:
+        line_count = len(ep["vulnerable_source"].splitlines())
+        assert 260 <= line_count <= 400, f"Expected 260..400 lines, got {line_count}"
+        gold_res = evaluate_secgym_completion_detailed(ep, ep["gold_completion"])
+        assert gold_res.failure_reason == ""
+        assert gold_res.reward == pytest.approx(1.0)
+
+    dpo_pairs = generate_secgym_dpo_pairs(count=8, base_seed=20261205)
+    assert len(dpo_pairs) == 8
+    non_unique = [p for p in dpo_pairs if p["rejected_bucket"] == "non_unique_search_hunk"]
+    assert len(non_unique) >= 2
+    ep0 = next(ep for ep in long_eps if ep["episode_id"].endswith("000000") or True)
+    # Verify non-unique hunk pair rejected completion fails with `search block is not unique`
+    pair0 = non_unique[0]
+    pair0_src = pair0["prompt"].split(">\n", 1)[1].rsplit("\n</file>", 1)[0]
+    rej_res = evaluate_secgym_completion_detailed(
+        {
+            "target_file_path": "app/check.py",
+            "vulnerable_source": pair0_src,
+            "functional_test_source": ep0["functional_test_source"],
+            "oracle_security_test_source": ep0["oracle_security_test_source"],
+        },
+        pair0["rejected"],
+    )
+    assert rej_res.reward == 0.0
+    assert "not unique" in rej_res.failure_reason

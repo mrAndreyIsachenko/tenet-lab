@@ -39,6 +39,10 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
         "sml.adaptation.secgym",
         "evaluate_secgym_completion_detailed",
     ),
+    "generate_secgym_dpo_pairs": (
+        "sml.adaptation.secgym",
+        "generate_secgym_dpo_pairs",
+    ),
     "generate_secgym_episodes": ("sml.adaptation.secgym", "generate_secgym_episodes"),
     "score_incident_rlvr_completion": (
         "sml.adaptation.rlvr",
@@ -119,6 +123,7 @@ __all__ = [
     "evaluate_secgym_completion_detailed",
     "format_trajectory_for_sft",
     "fuse_stage1_and_stage2_peft_bundles",
+    "generate_secgym_dpo_pairs",
     "generate_secgym_episodes",
     "load_lancet_basis_tensors",
     "lora_parameter_summary",
