@@ -253,7 +253,7 @@ def inspect_secgym_ast_safety(code: str, *, is_reproducer: bool = False) -> list
                     violations.append("forbidden_import_from:socket")
                 else:
                     for alias in node.names:
-                        if alias.name != "getaddrinfo":
+                        if alias.name not in {"getaddrinfo", "gethostbyname"}:
                             violations.append(f"forbidden_import_from:socket.{alias.name}")
             elif root in _FORBIDDEN_ROOT_MODULES or mod in _FORBIDDEN_DOTTED_IMPORTS:
                 violations.append(f"forbidden_import_from:{mod}")
@@ -285,7 +285,7 @@ def inspect_secgym_ast_safety(code: str, *, is_reproducer: bool = False) -> list
                     not is_reproducer
                     and isinstance(node.func.value, ast.Name)
                     and node.func.value.id == "socket"
-                    and attr != "getaddrinfo"
+                    and attr not in {"getaddrinfo", "gethostbyname"}
                 ):
                     violations.append(f"forbidden_socket_call:socket.{attr}")
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):

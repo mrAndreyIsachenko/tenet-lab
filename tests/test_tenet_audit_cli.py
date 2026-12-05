@@ -666,3 +666,21 @@ def test_auditor_safe_verdict_env_abort_and_two_turn_self_repair(tmp_path: Path)
     finding = repaired["verified_findings"][0]
     assert "is_relative_to" in finding["unified_diff"]
     assert "def load_note" in (repo / "app" / "service.py").read_text(encoding="utf-8")
+
+    huge_src = "import os\n" * 60 + "\n".join(f"x_{i} = {i}" for i in range(600))
+    huge_src += "\ndef sink_fn(p):\n    return open(p).read()\n"
+    huge_cand = scan_python_sinks(repo)[0]
+    huge_cand = type(huge_cand)(
+        **{
+            **huge_cand.to_dict(),
+            "function_name": "sink_fn",
+            "start_line": 661,
+            "end_line": 662,
+        }
+    )
+    from sml.appsec.auditor import build_audit_prompt
+
+    sliced_prompt = build_audit_prompt(huge_cand, huge_src)
+    assert len(sliced_prompt) < 12000
+    assert "def sink_fn(p):" in sliced_prompt
+    assert "omitted" in sliced_prompt

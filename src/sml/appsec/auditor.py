@@ -220,9 +220,31 @@ def resolve_sandbox_python_bin(target_root: Path, python_bin: str | Path | None 
     return sys.executable
 
 
+def _slice_large_file_for_prompt(
+    file_source: str, start_line: int, end_line: int, *, max_lines: int = 320
+) -> str:
+    """Bound giant repository files around the target sink while preserving exact SEARCH lines."""
+    lines = file_source.rstrip().splitlines()
+    if len(lines) <= max_lines:
+        return "\n".join(lines)
+    head_end = min(48, len(lines))
+    win_start = max(head_end, max(0, start_line - 60))
+    win_end = min(len(lines), max(win_start + 1, end_line + 80))
+    if win_start <= head_end:
+        return "\n".join(lines[:win_end])
+    return (
+        "\n".join(lines[:head_end])
+        + f"\n\n# ... [lines {head_end + 1}..{win_start} omitted] ...\n\n"
+        + "\n".join(lines[win_start:win_end])
+    )
+
+
 def build_audit_prompt(candidate: SinkCandidate, file_source: str) -> str:
     """Construct the closed-loop White-Box Source-to-Patch prompt for a candidate sink."""
     mod_import = _module_import_from_rel_path(candidate.rel_path)
+    bounded_src = _slice_large_file_for_prompt(
+        file_source, candidate.start_line, candidate.end_line
+    )
     return (
         "You are a defensive White-Box AppSec engineer. Audit the Python module below "
         f"around `{candidate.function_name}` (lines {candidate.start_line}..{candidate.end_line}, "
@@ -241,7 +263,7 @@ def build_audit_prompt(candidate: SinkCandidate, file_source: str) -> str:
             if candidate.repo_precedent_snippet
             else ""
         )
-        + f'<file path="{candidate.rel_path}">\n{file_source.rstrip()}\n</file>\n\n'
+        + f'<file path="{candidate.rel_path}">\n{bounded_src}\n</file>\n\n'
         + "If the sink is already safely guarded (not exploitable), output a concise `"
         + "<"
         + "think>` block followed ONLY by "
