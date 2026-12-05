@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy Policy — Tenet Lab</title>
+  <meta name="description" content="Privacy Policy and data retention practices for Tenet Lab (tenet-lab.org) and Tenet Foundry (foundry.tenet-lab.org).">
+  <link rel="canonical" href="https://tenet-lab.org/privacy.html">
+  <style>
+    :root { --bg: #fcfcfa; --surface: #ffffff; --ink: #16181d; --muted: #525866; --border: #e2e4e9; --accent: #1a365d; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif; line-height: 1.65; font-size: 15.5px; }
+    .container { max-width: 820px; margin: 0 auto; padding: 44px 24px 72px; }
+    header { border-bottom: 1px solid var(--border); padding-bottom: 20px; margin-bottom: 28px; }
+    h1 { font-family: Georgia, serif; font-size: 30px; margin: 0 0 8px; }
+    h2 { font-family: Georgia, serif; font-size: 19px; margin: 28px 0 10px; }
+    .meta { color: var(--muted); font-size: 14px; margin: 0; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    footer { margin-top: 44px; padding-top: 18px; border-top: 1px solid var(--border); font-size: 13.5px; color: var(--muted); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <p class="meta"><a href="/">&larr; Back to Tenet Lab</a> &middot; <a href="https://foundry.tenet-lab.org">Tenet Foundry</a></p>
+      <h1>Privacy Policy</h1>
+      <p class="meta">Effective Date: December 5, 2026 &middot; Data Controller: Andrey Isachenko / Tenet Lab (Dubai, United Arab Emirates)</p>
+    </header>
+
+    <h2>1. Data Minimization &amp; Zero-Retention Engineering</h2>
+    <p>
+      Tenet Lab designs developer tools for privacy-first operation. Local CLI commands (<code>tenet-lab</code>) run entirely offline on your hardware and
+      transmit zero telemetry. On <strong>foundry.tenet-lab.org</strong>:
+    </p>
+    <ul>
+      <li><strong>Zero-Retention Dataset Linting:</strong> By default, dataset linting computes aggregate defect counts and cryptographic SHA-256 receipts without storing raw prompt/completion rows (<code>public_samples_json = NULL</code> unless explicitly opted in by the user).</li>
+      <li><strong>24-Hour Ephemeral Job Artifacts:</strong> Asynchronous synthesis and LoRA compilation bundles are stored encrypted at rest for download via authenticated Bearer token and are automatically purged after twenty-four (24) hours.</li>
+    </ul>
+
+    <h2>2. Information We Collect</h2>
+    <ul>
+      <li><strong>Billing &amp; Order Metadata:</strong> When you purchase a license or prepaid credit pack, payment card details are collected and processed directly by PCI-DSS Level 1 providers (<strong>Stripe</strong> and/or <strong>Polar.sh</strong>). Tenet Lab never receives or stores full credit card numbers; we receive only transaction identifiers, billing email, country code for tax compliance, and credit amounts.</li>
+      <li><strong>Account / Waitlist Contact Email:</strong> If you submit your email address for release notifications, support, or license delivery, we store your email solely to fulfill that request.</li>
+      <li><strong>Operational Security Logs:</strong> Standard HTTP request metadata and hashed rate-limit tokens are processed transiently to prevent automated abuse and denial-of-service attacks.</li>
+    </ul>
+
+    <h2>3. Subprocessors &amp; Infrastructure</h2>
+    <p>
+      We rely on industry-standard infrastructure providers solely to deliver the service: GitHub Pages (static site hosting), Fly.io (application hosting),
+      ephemeral GPU compute providers for asynchronous batch jobs, and Stripe / Polar.sh for payment processing and invoicing. We never sell personal data or
+      train public foundation models on private customer inputs.
+    </p>
+
+    <h2>4. Your Rights &amp; Contact</h2>
+    <p>
+      In accordance with the UAE Personal Data Protection Law (Federal Decree-Law No. 45 of 2021) and, where applicable, the EU/UK GDPR, you may request access
+      to, correction of, or deletion of your personal data at any time by emailing <a href="mailto:andrey.isachenko@tenet-lab.org">andrey.isachenko@tenet-lab.org</a>.
+    </p>
+
+    <footer>
+      <div>&copy; 2026 Tenet Lab (Dubai, UAE)</div>
+      <div><a href="/">Home</a> &middot; <a href="/terms.html">Terms of Service</a> &middot; <a href="/refunds.html">Refund Policy</a></div>
+    </footer>
+  </div>
+</body>
+</html>

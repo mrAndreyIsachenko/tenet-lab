@@ -1,0 +1,42 @@
+# Tenet Lab (`tenet-lab`)
+
+> Developer CLI and ML systems toolkit (`pip install tenet-lab`, Apache-2.0) by Tenet Lab (Dubai, UAE) for defensive white-box code auditing, zero-LLM SFT/DPO dataset linting, Sparse MoE & `<think>` subspace calibration, native `llama.cpp` `.gguf` LoRA export, and CKA-guided mixed-precision quantization (`3B`–`125B`).
+
+## Quickstart (`tenet` CLI)
+
+```bash
+pip install tenet-lab
+
+# 1. Zero-torch SFT/DPO dataset linter (<think> boundaries, boilerplate density, MCP/diff checks):
+tenet lint ./my_dataset.jsonl --json
+
+# 2. Export a ~35 MB native llama.cpp .gguf LoRA in ~60s on a 16 GB GPU (4-bit calibration):
+pip install "tenet-lab[bnb]"
+tenet Qwen/Qwen3-8B --load-in-4bit --export-lora --lora-format gguf --lora-dir ./Qwen3-8B-Tenet-LoRA
+
+# 3. Router-selective Sparse MoE & <think> subspace calibration + MTP drafter sync:
+tenet Qwen/Qwen3.6-35B-A3B --preset terse-think --output-dir ./Qwen3.6-35B-Tenet
+
+# 4. Compute exact llama.cpp --override-tensor hybrid VRAM/RAM flags for MoE GGUFs:
+tenet llama-args 35b-a3b --vram 24 --ctx-size 8192
+```
+
+## Controlled Benchmark Summary (`tenet.h2h.v1` & `Qwen4-35B-A3B H23`)
+
+- **Hybrid MoE `Qwen/Qwen4-35B-A3B` (`bf16`, `H21+H22+H23`):**
+  - `534.0s` streaming calibration, `95.75%` cold experts untouched, `274 KiB` `.gguf` LoRA, MMLU-Pro `76.49%` (`+0.40 pp` vs Base), MATH-500 `86.80%` (`+0.20 pp`), GPQA Diamond `69.70%` (`+1.52 pp`).
+- **Packed 3D-MoE `Qwen/Qwen3.6-35B-A3B` (`bf16`):**
+  - Base: MMLU-Pro `71.33%`, MATH-500 `81.80%`, IFEval Strict `82.44%`
+  - Optuna TPE 100-trial baseline: crashes at `262.9s` (`IndexError` on packed 3D MoE tensor)
+  - `tenet --preset default`: `174.0s`, `686 KiB` `.gguf` LoRA, MMLU-Pro `74.70%` (`+3.37 pp`), MATH-500 `81.20%`, IFEval Strict `83.36%`
+- **Dense `Qwen/Qwen3-8B` (`bf16`):**
+  - `tenet --preset default`: `53.6s` (`39.6x` faster than 100-trial search), `4.0 MiB` `.gguf` LoRA, MMLU-Pro `60.91%`, MATH-500 `78.20%`, IFEval Strict `82.07%`
+
+## Products, Legal & Ecosystem Links
+
+- [Tenet Lab Website & Pricing](https://tenet-lab.org/#pricing): Community CLI (`$0`), AppSec Pro offline bundles (`$39–$79 USD`), and Foundry credits (`$10–$200 USD`)
+- [Tenet Foundry](https://foundry.tenet-lab.org/): Online zero-LLM Contrastive SFT/DPO Dataset Linter & Stage-2 subspace-safe LoRA foundry
+- [Terms of Service & Acceptable Use](https://tenet-lab.org/terms.html) | [Privacy Policy](https://tenet-lab.org/privacy.html) | [Refund Policy](https://tenet-lab.org/refunds.html)
+- [PyPI: tenet-lab](https://pypi.org/project/tenet-lab/) | [GitHub: mrAndreyIsachenko/tenet-lab](https://github.com/mrAndreyIsachenko/tenet-lab)
+- [Technical Report PDF (v3.1.0)](https://tenet-lab.org/papers/strata_lancet_v3.pdf): Lancet & Strata (`DOI: 10.5281/zenodo.24845085`)
+- Companion Sator Square CLIs: [retem-wire](https://pypi.org/project/retem-wire/), [edere-eval](https://pypi.org/project/edere-eval/), [ereme-box](https://pypi.org/project/ereme-box/), [meter-scan](https://pypi.org/project/meter-scan/)
