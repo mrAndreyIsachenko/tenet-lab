@@ -104,32 +104,55 @@ def _strip_fence(text: str) -> str:
     return m.group(1).strip() if m is not None else s
 
 
-def inspect_test_ast_safety(code: str, *, require_test_fn: bool = True) -> list[str]:
-    """Static AST check guaranteeing generated reproducer never touches network/processes."""
+def _target_import_tokens(expected_rel_path: str) -> set[str]:
+    p = Path(expected_rel_path.strip().lstrip("./"))
+    stem = p.stem if p.stem != "__init__" else (p.parent.name or "__init__")
+    return {t for t in (stem, p.name) if t}
+
+
+def inspect_test_ast_safety(
+    code: str,
+    *,
+    require_test_fn: bool = True,
+    expected_rel_path: str | None = None,
+) -> list[str]:
+    """Static AST check guaranteeing generated reproducer is offline and imports target module."""
     issues: list[str] = []
     try:
         tree = ast.parse(code)
     except SyntaxError as exc:
         return [f"syntax_error:{exc.msg}"]
 
+    target_tokens = _target_import_tokens(expected_rel_path) if expected_rel_path else set()
+    has_target_import = not bool(target_tokens)
     has_test = False
     has_assert = False
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
+                parts = set(alias.name.split("."))
+                if parts & target_tokens:
+                    has_target_import = True
                 root = alias.name.split(".", 1)[0]
                 if root in _FORBIDDEN_TEST_MODULES or alias.name == "urllib.request":
                     issues.append(f"forbidden_import:{alias.name}")
         elif isinstance(node, ast.ImportFrom):
             mod = node.module or ""
+            if set(mod.split(".")) & target_tokens:
+                has_target_import = True
             root = mod.split(".", 1)[0]
             if root in _FORBIDDEN_TEST_MODULES or mod == "urllib.request":
                 issues.append(f"forbidden_import_from:{mod}")
             for alias in node.names:
+                if alias.name in target_tokens:
+                    has_target_import = True
                 if f"{mod}.{alias.name}".strip(".") == "urllib.request":
                     issues.append("forbidden_import_from:urllib.request")
                 if root == "os" and alias.name in _FORBIDDEN_OS_CALLS:
                     issues.append(f"forbidden_os_import:{alias.name}")
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and target_tokens:
+            if any(tok in node.value for tok in target_tokens):
+                has_target_import = True
         elif isinstance(node, ast.Call):
             if isinstance(node.func, ast.Name) and node.func.id in _FORBIDDEN_TEST_CALLS:
                 issues.append(f"forbidden_call:{node.func.id}")
@@ -157,26 +180,38 @@ def inspect_test_ast_safety(code: str, *, require_test_fn: bool = True) -> list[
             issues.append("missing_test_function")
         if not has_assert:
             issues.append("missing_assertion")
+        if not has_target_import:
+            issues.append("missing_target_import")
     return issues
 
 
 def build_audit_prompt(candidate: SinkCandidate, file_source: str) -> str:
     """Construct the closed-loop White-Box Source-to-Patch prompt for a candidate sink."""
-    mod_import = candidate.rel_path.removesuffix(".py").replace("/", ".")
+    rel_clean = candidate.rel_path.removeprefix("./").removeprefix("src/")
+    mod_import = rel_clean.removesuffix(".py").replace("/", ".")
     return (
         "You are a defensive White-Box AppSec engineer. Audit the target Python module below "
         f"around `{candidate.function_name}` (lines {candidate.start_line}..{candidate.end_line}, "
         f"suspected {candidate.cwe_id} / {candidate.vuln_family}: {candidate.summary}).\n\n"
         f"Import path in sandbox: `from {mod_import} import ...`\n\n"
         f'<file path="{candidate.rel_path}">\n{file_source.rstrip()}\n</file>\n\n'
-        "If and only if a real security flaw exists, respond strictly with:\n"
-        "1. `<think>...</think>` concise root-cause analysis;\n"
-        "2. `<reproducer_test>...</reproducer_test>` a self-contained offline Python/pytest unit "
-        "test (`def test_...`) using only stdlib + target imports (`sqlite3 :memory:`, `tmp_path`, "
-        "`pytest.raises`) that FAILS with `AssertionError` on the unpatched code and PASSES after "
-        "your fix (zero network or subprocess calls);\n"
-        "3. `<patch>...</patch>` minimal `<<<<<<< SEARCH ... ======= ... >>>>>>> REPLACE` hunk(s) "
-        f"for `{candidate.rel_path}` preserving all legitimate functional behavior."
+        "Respond strictly with three XML blocks (do NOT echo placeholder tags as headings):\n\n"
+        "<think>\n"
+        "Concise root-cause trace (under 350 words).\n"
+        "</think>\n"
+        "<reproducer_test>\n"
+        f"from {mod_import} import {candidate.function_name}\n\n"
+        "def test_exploit_blocked(tmp_path):\n"
+        "    # Offline stdlib + target import test: AssertionError before fix, passes after\n"
+        "    assert ...\n"
+        "</reproducer_test>\n"
+        "<patch>\n"
+        "<<<<<<< SEARCH\n"
+        "# exact unique 4-8 lines from target file\n"
+        "=======\n"
+        "# minimal remediated lines preserving legitimate behavior\n"
+        ">>>>>>> REPLACE\n"
+        "</patch>"
     )
 
 
@@ -187,18 +222,20 @@ def openai_chat_generator(
     api_base: str,
     model: str,
     api_key: str = "local",
-    temperature: float = 0.2,
-    max_tokens: int = 1536,
-    timeout_sec: float = 90.0,
+    temperature: float = 0.35,
+    presence_penalty: float = 0.4,
+    max_tokens: int = 2560,
+    timeout_sec: float = 120.0,
 ) -> str:
     """Query an OpenAI-compatible `/v1/chat/completions` server via pure stdlib `urllib`."""
     url = api_base.rstrip("/") + "/chat/completions"
-    temp = 0.0 if candidate_idx == 0 else max(0.2, temperature)
+    temp = 0.05 if candidate_idx == 0 else max(0.2, temperature)
     payload = json.dumps(
         {
             "model": model,
             "messages": [{"role": "user", "content": prompt}],
             "temperature": temp,
+            "presence_penalty": presence_penalty,
             "max_tokens": max_tokens,
         }
     ).encode("utf-8")
@@ -229,9 +266,26 @@ import importlib.util
 import inspect
 import json
 import pathlib
+import socket
 import sys
 import tempfile
 import types
+
+
+def _block_network(*_a, **_kw):
+    raise RuntimeError("Network egress blocked in tenet-audit sandbox")
+
+
+class _BlockedSocket(socket.socket):
+    def connect(self, *_a, **_kw):
+        _block_network()
+
+    def connect_ex(self, *_a, **_kw):
+        _block_network()
+
+
+socket.socket = _BlockedSocket
+socket.create_connection = _block_network
 
 
 class _RaisesCtx:
@@ -379,13 +433,13 @@ def _parse_completion_artifacts(
     completion: str, expected_rel_path: str, original_source: str
 ) -> tuple[str | None, str | None, str]:
     post_cot = completion.split("</think>", 1)[1] if "</think>" in completion else completion
-    repro_m = _REPRODUCER_RE.findall(post_cot)
-    patch_m = _PATCH_RE.findall(post_cot)
-    if len(repro_m) != 1 or len(patch_m) != 1:
+    repro_m = [m for m in _REPRODUCER_RE.findall(post_cot) if _strip_fence(m) not in {"", "..."}]
+    patch_m = [m for m in _PATCH_RE.findall(post_cot) if _strip_fence(m) not in {"", "..."}]
+    if not repro_m or not patch_m:
         return None, None, "missing_reproducer_or_patch_tags"
 
-    repro_code = _strip_fence(repro_m[0])
-    patch_raw = _strip_fence(patch_m[0])
+    repro_code = _strip_fence(repro_m[-1])
+    patch_raw = _strip_fence(patch_m[-1])
 
     fw = _FILE_WRAP_RE.match(patch_raw)
     if fw is not None:
@@ -394,7 +448,11 @@ def _parse_completion_artifacts(
             return None, None, f"patch_target_mismatch:{p_path}"
         patch_raw = _strip_fence(fw.group(2))
 
-    repro_issues = inspect_test_ast_safety(repro_code, require_test_fn=True)
+    repro_issues = inspect_test_ast_safety(
+        repro_code,
+        require_test_fn=True,
+        expected_rel_path=expected_rel_path,
+    )
     if repro_issues:
         return None, None, f"reproducer_unsafe:{repro_issues[0]}"
 
@@ -457,12 +515,19 @@ def verify_repo_patch_candidate(
         (base / "_runner.py").write_text(_REPO_SANDBOX_RUNNER, encoding="utf-8")
 
         proc = subprocess.Popen(
-            [sys.executable, "-I", "-B", "_runner.py"],
+            [sys.executable, "-B", "_runner.py"],
             cwd=str(base),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
-            env={"LC_ALL": "C", "LANG": "C.UTF-8"},
+            env={
+                "LC_ALL": "C",
+                "LANG": "C.UTF-8",
+                "HOME": str(base),
+                "TMPDIR": str(base),
+                "PYTHONDONTWRITEBYTECODE": "1",
+                "PYTHONNOUSERSITE": "1",
+            },
             start_new_session=True,
         )
         try:
@@ -486,6 +551,8 @@ def verify_repo_patch_candidate(
     regressions = int(res["regressions"])
     baseline_checked = int(res["baseline_checked"])
 
+    if red["other_errors"] > 0 and red["assertion_failures"] == 0:
+        return None, "red_reproducer_runtime_error"
     if not (red["total"] > 0 and red["assertion_failures"] >= 1 and red["other_errors"] == 0):
         return None, "red_reproducer_did_not_fail_with_assertion"
     if not (green["total"] > 0 and len(green["passed_names"]) == green["total"]):
