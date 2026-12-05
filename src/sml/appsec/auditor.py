@@ -223,28 +223,25 @@ def build_audit_prompt(candidate: SinkCandidate, file_source: str) -> str:
     """Construct the closed-loop White-Box Source-to-Patch prompt for a candidate sink."""
     mod_import = _module_import_from_rel_path(candidate.rel_path)
     return (
-        "You are a defensive White-Box AppSec engineer. Audit the target Python module below "
+        "You are a defensive White-Box AppSec engineer. Audit the Python module below "
         f"around `{candidate.function_name}` (lines {candidate.start_line}..{candidate.end_line}, "
-        f"suspected {candidate.cwe_id} / {candidate.vuln_family}: {candidate.summary}).\n\n"
-        f"Import path in sandbox: `from {mod_import} import ...`\n\n"
+        f"suspected {candidate.cwe_id} / {candidate.vuln_family}: {candidate.summary}), "
+        "write an offline pytest reproducer test that imports the target module "
+        "(`AssertionError` before fix, passes after fix), and provide a minimal "
+        "SEARCH/REPLACE remediation patch preserving all legitimate behavior.\n\n"
+        f"Sandbox import path: `from {mod_import} import {candidate.function_name}`\n\n"
         f'<file path="{candidate.rel_path}">\n{file_source.rstrip()}\n</file>\n\n'
-        "Respond strictly with three XML blocks (do NOT echo placeholder tags as headings):\n\n"
-        "<think>\n"
-        "Concise root-cause trace (under 350 words).\n"
-        "</think>\n"
-        "<reproducer_test>\n"
-        f"from {mod_import} import {candidate.function_name}\n\n"
-        "def test_exploit_blocked(tmp_path):\n"
-        "    # Offline stdlib + target import test: AssertionError before fix, passes after\n"
-        "    assert ...\n"
-        "</reproducer_test>\n"
-        "<patch>\n"
-        "<<<<<<< SEARCH\n"
-        "# exact unique 4-8 lines from target file\n"
-        "=======\n"
-        "# minimal remediated lines preserving legitimate behavior\n"
-        ">>>>>>> REPLACE\n"
-        "</patch>"
+        "Output strictly three XML blocks in exact order with no surrounding prose and no "
+        "placeholder comments:\n"
+        "- First, a `" + "<" + "think>` (closed by `" + "</" + "think>`) block with a concise "
+        "root-cause trace (under 250 words).\n"
+        f"- Second, a `<reproducer_test>` (closed by `</reproducer_test>`) block defining "
+        f"`def test_...` that imports `{mod_import}` and asserts the exploit is blocked.\n"
+        "- Third, a `<patch>` (closed by `</patch>`) block containing one or more "
+        "SEARCH/REPLACE hunks formatted with `<<<<<<< SEARCH`, `=======`, and "
+        "`>>>>>>> REPLACE` lines, where each SEARCH block copies 5 to 10 exact consecutive "
+        "lines from `<file>` starting at `def " + f"{candidate.function_name}` so it matches "
+        "uniquely."
     )
 
 
@@ -520,6 +517,11 @@ def _parse_completion_artifacts(
 
     if _SEARCH_REPLACE_RE.sub("", patch_raw).strip():
         return None, None, "trailing_patch_prose"
+
+    for hunk in hunks:
+        s_blk = hunk["search"]
+        if s_blk is not None and original_source.count(s_blk) == 0:
+            return None, None, "hunk_error:search block not found in target file"
 
     try:
         patched_src = _apply_search_replace_hunks(original_source, hunks)
