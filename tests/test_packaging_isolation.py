@@ -98,6 +98,7 @@ def test_pyproject_dependency_groups() -> None:
 
     only_include = data["tool"]["hatch"]["build"]["targets"]["sdist"]["only-include"]
     assert "results" not in only_include
+    assert "site" not in only_include
 
     assert project["requires-python"] == ">=3.11,<3.14"
     assert {"abliteration", "heretic", "moe", "gguf", "lora", "unslop"}.issubset(
