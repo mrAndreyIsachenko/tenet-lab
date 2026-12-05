@@ -90,6 +90,15 @@ def build_parser() -> argparse.ArgumentParser:
     hp_g.add_argument("--group-size", type=int, default=4)
     hp_g.add_argument("--ppo-epochs", type=int, default=1)
     hp_g.add_argument("--clip-eps", type=float, default=0.20)
+    hp_g.add_argument("--clip-eps-high", type=float, default=0.28)
+    hp_g.add_argument("--normalize-adv-std", action="store_true")
+    hp_g.add_argument("--secgym-safe-ratio", type=float, default=0.25)
+    hp_g.add_argument(
+        "--soup-alpha",
+        type=float,
+        default=0.75,
+        help="RLVR weight in Stage-2a/2b Subspace-Safe LoRA Soup; 1.0 disables interpolation",
+    )
     hp_g.add_argument("--beta-kl", type=float, default=0.04)
     hp_g.add_argument("--epochs", type=int, default=1)
     hp_g.add_argument("--dpo-epochs", type=int, default=1)
@@ -137,8 +146,10 @@ def run_stage2_v4_pipeline(args: argparse.Namespace) -> dict[str, Any]:
     )
     from sml.adaptation.rlvr import (
         RLVRConfig,
+        interpolate_subspace_safe_lora_soup,
         score_incident_rlvr_completion,
         score_rlvr_completion,
+        snapshot_lora_ab_state,
         train_subspace_safe_rlvr_lora,
     )
     from sml.adaptation.secgym import generate_secgym_episodes, score_secgym_rlvr_completion
@@ -160,6 +171,7 @@ def run_stage2_v4_pipeline(args: argparse.Namespace) -> dict[str, Any]:
     d_model = int(text_cfg.get("hidden_size") or 0)
 
     dpo_result: dict[str, Any] | None = None
+    dpo_snapshot: dict[str, tuple[torch.Tensor, torch.Tensor]] | None = None
     if args.dpo_dataset_dir:
         dpo_dir = Path(args.dpo_dataset_dir)
         dpo_train = _load_split_rows(dpo_dir, "train", args.dpo_limit)
@@ -186,6 +198,7 @@ def run_stage2_v4_pipeline(args: argparse.Namespace) -> dict[str, Any]:
             num_hidden_layers=num_hidden_layers,
             d_model=d_model,
         )
+        dpo_snapshot = snapshot_lora_ab_state(model)
 
     if args.rlvr_dataset_dir:
         rlvr_dir = Path(args.rlvr_dataset_dir)
@@ -194,14 +207,25 @@ def run_stage2_v4_pipeline(args: argparse.Namespace) -> dict[str, Any]:
     elif args.rlvr_task == "secgym":
         train_n = args.limit if args.limit is not None else args.secgym_train_count
         eval_n = args.eval_limit if args.eval_limit is not None else args.secgym_eval_count
-        rlvr_train = generate_secgym_episodes(split="train", count=train_n, base_seed=args.seed)
-        rlvr_eval = generate_secgym_episodes(split="eval", count=eval_n, base_seed=args.seed)
+        rlvr_train = generate_secgym_episodes(
+            split="train",
+            count=train_n,
+            base_seed=args.seed,
+            safe_twin_ratio=args.secgym_safe_ratio,
+        )
+        rlvr_eval = generate_secgym_episodes(
+            split="eval", count=eval_n, base_seed=args.seed, safe_twin_ratio=args.secgym_safe_ratio
+        )
     else:
         raise ValueError("--rlvr-dataset-dir is required unless --rlvr-task secgym is selected")
 
     if args.rlvr_task == "secgym":
         reward_fn = lambda r, c: score_secgym_rlvr_completion(  # noqa: E731
-            r, c, require_think=bool(r.get("require_think", True)), max_cot_words=args.max_cot_words
+            r,
+            c,
+            require_think=bool(r.get("require_think", True)),
+            max_cot_words=args.max_cot_words,
+            shaped_reward=True,
         )
     elif args.rlvr_task == "incident_sql":
         reward_fn = lambda r, c: score_incident_rlvr_completion(  # noqa: E731
@@ -219,6 +243,8 @@ def run_stage2_v4_pipeline(args: argparse.Namespace) -> dict[str, Any]:
         group_size=args.group_size,
         ppo_epochs=args.ppo_epochs,
         clip_eps=args.clip_eps,
+        clip_eps_high=args.clip_eps_high,
+        normalize_adv_std=args.normalize_adv_std,
         beta_kl=args.beta_kl,
         epochs=args.epochs,
         grad_accum_steps=args.grad_accum_steps,
@@ -239,6 +265,12 @@ def run_stage2_v4_pipeline(args: argparse.Namespace) -> dict[str, Any]:
         num_hidden_layers=num_hidden_layers,
         d_model=d_model,
     )
+
+    soup_report: dict[str, Any] | None = None
+    if dpo_snapshot is not None and 0.0 <= args.soup_alpha < 1.0:
+        soup_report = interpolate_subspace_safe_lora_soup(
+            model, dpo_snapshot, basis_per_layer, soup_alpha=args.soup_alpha
+        )
 
     base_model = _infer_base_model(args.tenet_model, args.base_model)
     addon_dir = out_dir / "addon_peft"
@@ -278,6 +310,7 @@ def run_stage2_v4_pipeline(args: argparse.Namespace) -> dict[str, Any]:
         "dpo_result": dpo_result,
         "dpo_nll_weight": float(args.dpo_nll_weight),
         "rlvr_result": rlvr_result,
+        "lora_soup": soup_report,
         "bundle": bundle_info,
         "reloaded_max_releakage": reloaded_max_releakage,
         "orthogonality_ok": reloaded_max_releakage < 1e-5,

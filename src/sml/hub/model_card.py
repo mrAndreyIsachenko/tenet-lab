@@ -96,8 +96,14 @@ _TENET_NAME_PATTERN = re.compile(
     r"(?P<seo_size>\d+(?:\.\d+)?)B"
     r"(?:-A(?P<seo_active>\d+(?:\.\d+)?)B)?"
     r"(?:-(?P<seo_post>[A-Za-z0-9][A-Za-z0-9.\-]*))?"
-    r"-Abliterated-Unslop-"
+    r"-(?:Abliterated|Terse)-Unslop-"
     r"(?P<seo_version>v\d+(?:\.\d+)?)"
+    r"|"
+    r"Tenet-(?P<tier>Edge|Compact)-"
+    r"(?P<tier_size>\d+(?:\.\d+)?)B"
+    r"(?:-A(?P<tier_active>\d+(?:\.\d+)?)B)?"
+    r"(?:-(?P<tier_track>[A-Za-z0-9][A-Za-z0-9.\-]*))?-"
+    r"(?P<tier_version>v\d+(?:\.\d+)?)"
     r")$"
 )
 
@@ -1078,14 +1084,17 @@ def parse_tenet_model_name(model_id: str) -> dict[str, Any]:
             "'Tenet-<size>B-<base>-Unslop-v<revision>', e.g. " + examples
         )
     match = _TENET_NAME_PATTERN.match(model_id)
-    size = match.group("size") or match.group("seo_size")
-    active_token = match.group("active") or match.group("seo_active")
+    size = match.group("size") or match.group("seo_size") or match.group("tier_size")
+    active_token = match.group("active") or match.group("seo_active") or match.group("tier_active")
     active_params = f"A{active_token}B" if active_token is not None else None
     family = match.group("family")
-    if family is None:
+    if family is None and match.group("tier") is not None:
+        tier_parts = [p for p in (match.group("tier"), match.group("tier_track")) if p]
+        family = "-".join(tier_parts)
+    elif family is None:
         seo_segments = [p for p in (match.group("seo_pre"), match.group("seo_post")) if p]
         family = "-".join(seo_segments)
-    version = match.group("version") or match.group("seo_version")
+    version = match.group("version") or match.group("seo_version") or match.group("tier_version")
     return {
         "total_params": float(size),
         "active_params": active_params,
@@ -1844,15 +1853,16 @@ def _solo_lab_support_callout(
         f"intact or saved VRAM, **please click Like above and [follow "
         f"@{hf_namespace}]({_hf_url(hf_namespace)})** — community likes "
         f"directly decide which models get quantized next!\n"
-        f"> ⚡ **Customize any model/preset in ~60s "
-        f"(`unslop-only` | `terse-think` | `.gguf` LoRA):** "
+        f"> ⚡ **Customize any model/preset in ~60s (`terse-think` | `unslop-only` | `.gguf` LoRA) "
+        f"& run offline DevSecOps patching (`tenet audit` / Tenet v4 Edge & Compact):** "
         f"{COLAB_BADGE_MD} · **[PyPI (`tenet-lab`)](https://pypi.org/project/tenet-lab/)** · "
         f"**[tenet-lab.org](https://tenet-lab.org)** · "
         f"**[Tenet Foundry](https://foundry.tenet-lab.org)** · "
         f"[⭐ Star on GitHub](https://github.com/mrAndreyIsachenko/tenet-lab)\n\n"
         f"```bash\n"
         f"pip install tenet-lab\n"
-        f"tenet {cli_target} --load-in-4bit --export-lora --lora-format gguf\n"
+        f"tenet {cli_target} --preset terse-think --load-in-4bit --export-lora --lora-format gguf\n"
+        f"tenet audit ./src --scan-only --json\n"
         f"```\n\n"
     )
 

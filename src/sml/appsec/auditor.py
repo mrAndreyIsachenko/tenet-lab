@@ -31,6 +31,7 @@ _REPRODUCER_RE = re.compile(r"<reproducer_test>\s*(.*?)\s*</reproducer_test>", r
 _PATCH_RE = re.compile(r"<patch>\s*(.*?)\s*</patch>", re.DOTALL)
 _FENCE_RE = re.compile(r"^```(?:[a-zA-Z0-9_+-]+)?\r?\n(.*?)\r?\n```$", re.DOTALL)
 _FILE_WRAP_RE = re.compile(r'^<file\s+path="([^"]+)">\s*(.*?)\s*</file>$', re.DOTALL)
+_VERDICT_RE = re.compile(r"<verdict>\s*(.*?)\s*</verdict>", re.DOTALL | re.IGNORECASE)
 
 _FORBIDDEN_TEST_MODULES: frozenset[str] = frozenset(
     {
@@ -230,7 +231,22 @@ def build_audit_prompt(candidate: SinkCandidate, file_source: str) -> str:
         "(`AssertionError` before fix, passes after fix), and provide a minimal "
         "SEARCH/REPLACE remediation patch preserving all legitimate behavior.\n\n"
         f"Sandbox import path: `from {mod_import} import {candidate.function_name}`\n\n"
-        f'<file path="{candidate.rel_path}">\n{file_source.rstrip()}\n</file>\n\n'
+        + (
+            f"<entrypoint>\n{candidate.entrypoint_snippet}\n</entrypoint>\n\n"
+            if candidate.entrypoint_snippet
+            else ""
+        )
+        + (
+            f"<repo_precedent>\n{candidate.repo_precedent_snippet}\n</repo_precedent>\n\n"
+            if candidate.repo_precedent_snippet
+            else ""
+        )
+        + f'<file path="{candidate.rel_path}">\n{file_source.rstrip()}\n</file>\n\n'
+        + "If the sink is already safely guarded (not exploitable), output a concise `"
+        + "<"
+        + "think>` block followed ONLY by "
+        + "`<verdict>SAFE: <concise guard summary></verdict>` (no `<reproducer_test>` "
+        + "or `<patch>`).\n"
         "Output strictly three XML blocks in exact order with no surrounding prose and no "
         "placeholder comments:\n"
         "- First, a `" + "<" + "think>` (closed by `" + "</" + "think>`) block with a concise "
@@ -299,7 +315,18 @@ import pathlib
 import socket
 import sys
 import tempfile
+import traceback
 import types
+
+
+def _clean_trace(exc, sandbox_base, tmp_base):
+    try:
+        msg = traceback.format_exception_only(type(exc), exc)[-1].strip()
+    except Exception:
+        msg = f"{type(exc).__name__}: {exc}"
+    for p in (str(tmp_base), str(sandbox_base)):
+        msg = msg.replace(p, "<sandbox>")
+    return msg[:360]
 
 
 def _block_network(*_a, **_kw):
@@ -405,6 +432,8 @@ def _run_test_file(code_root, test_file, keep_mods, tmp_base, only_names=None):
         passed_names = []
         assertion_failures = 0
         other_errors = 0
+        error_trace = ""
+        missing_module = ""
         for name, fn in fns:
             kw = {}
             sig = inspect.signature(fn)
@@ -415,16 +444,35 @@ def _run_test_file(code_root, test_file, keep_mods, tmp_base, only_names=None):
                 passed_names.append(name)
             except AssertionError:
                 assertion_failures += 1
-            except Exception:
+            except Exception as exc:
                 other_errors += 1
+                if not error_trace:
+                    error_trace = _clean_trace(exc, sandbox_base, tmp_base)
+                if isinstance(exc, ModuleNotFoundError) and getattr(exc, "name", None):
+                    tb_files = [f.filename for f in traceback.extract_tb(exc.__traceback__)]
+                    if any(str(code_root) in fn_path for fn_path in tb_files):
+                        missing_module = missing_module or exc.name
         return {
             "total": len(fns),
             "passed_names": passed_names,
             "assertion_failures": assertion_failures,
             "other_errors": other_errors,
+            "error_trace": error_trace,
+            "missing_module": missing_module,
         }
-    except Exception:
-        return {"total": 0, "passed_names": [], "assertion_failures": 0, "other_errors": 1}
+    except Exception as exc:
+        from_repo = False
+        if isinstance(exc, ModuleNotFoundError) and getattr(exc, "name", None):
+            tb_files = [f.filename for f in traceback.extract_tb(exc.__traceback__)]
+            from_repo = any(str(code_root) in fn_path for fn_path in tb_files)
+        return {
+            "total": 0,
+            "passed_names": [],
+            "assertion_failures": 0,
+            "other_errors": 1,
+            "error_trace": _clean_trace(exc, sandbox_base, tmp_base) if from_repo else "",
+            "missing_module": (getattr(exc, "name", "") or "") if from_repo else "",
+        }
     finally:
         sys.path[:] = old_path
         _restore_modules(keep_mods, sandbox_base)
@@ -501,6 +549,12 @@ def _parse_completion_artifacts(
     post_cot = completion.split("</think>", 1)[1] if "</think>" in completion else completion
     repro_m = [m for m in _REPRODUCER_RE.findall(post_cot) if _strip_fence(m) not in {"", "..."}]
     patch_m = [m for m in _PATCH_RE.findall(post_cot) if _strip_fence(m) not in {"", "..."}]
+    if not repro_m and not patch_m:
+        verdict = _VERDICT_RE.search(post_cot)
+        if verdict is not None:
+            verdict_text = verdict.group(1).strip()
+            if verdict_text.upper().startswith("SAFE"):
+                return None, None, f"verdict_safe:{verdict_text[:120]}"
     if not repro_m or not patch_m:
         return None, None, "missing_reproducer_or_patch_tags"
 
@@ -547,9 +601,16 @@ def _parse_completion_artifacts(
         return None, None, f"hunk_error:{exc}"
 
     try:
-        ast.parse(patched_src)
+        patched_tree = ast.parse(patched_src)
     except SyntaxError as exc:
         return None, None, f"patched_syntax_error:{exc.msg}"
+    for node in ast.walk(patched_tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id in {"__import__", "compile", "eval", "exec"}
+        ):
+            return None, None, f"patched_unsafe_call:{node.func.id}"
 
     return repro_code, patched_src, ""
 
@@ -624,12 +685,30 @@ def verify_repo_patch_candidate(
     regressions = int(res["regressions"])
     baseline_checked = int(res["baseline_checked"])
 
+    red_trace = str(red.get("error_trace") or "")
+    red_missing = str(red.get("missing_module") or "")
+    if red_missing:
+        base_root = target_root if target_root.is_dir() else target_root.parent
+        top_mod = red_missing.split(".", 1)[0]
+        if not (base_root / top_mod).is_dir() and not (base_root / f"{top_mod}.py").is_file():
+            return None, f"env_missing_dependency:{red_missing}"
     if red["other_errors"] > 0 and red["assertion_failures"] == 0:
-        return None, "red_reproducer_runtime_error"
+        return (
+            None,
+            f"red_reproducer_runtime_error:{red_trace}"
+            if red_trace
+            else "red_reproducer_runtime_error",
+        )
     if not (red["total"] > 0 and red["assertion_failures"] >= 1 and red["other_errors"] == 0):
         return None, "red_reproducer_did_not_fail_with_assertion"
     if not (green["total"] > 0 and len(green["passed_names"]) == green["total"]):
-        return None, "green_reproducer_failed_after_patch"
+        green_trace = str(green.get("error_trace") or "")
+        return (
+            None,
+            f"green_reproducer_failed_after_patch:{green_trace}"
+            if green_trace
+            else "green_reproducer_failed_after_patch",
+        )
     if regressions > 0:
         return None, f"repo_test_regressions:{regressions}"
 
@@ -748,6 +827,10 @@ def classify_failure_bucket(reason: str) -> str:
     """Map granular verifier failure code to actionable Stage-2 training taxonomy."""
     if not reason:
         return "verified"
+    if reason.startswith("verdict_safe:"):
+        return "safe_abstention"
+    if reason.startswith("env_missing_dependency:"):
+        return "env_missing_dependency"
     if reason.startswith(
         (
             "missing_reproducer_or_patch_tags",
@@ -808,6 +891,7 @@ def audit_repository(
         )
     )
 
+    candidates_per_sink = max(1, int(candidates_per_sink))  # attempts per sink
     segmenter = PhaseSegmenter.for_format("think")
     verified: list[VerifiedFinding] = []
     unverified_reasons: dict[str, str] = {}
@@ -821,6 +905,8 @@ def audit_repository(
         "green_patch_incomplete": 0,
         "functional_regression": 0,
         "sandbox_runtime_or_timeout": 0,
+        "safe_abstention": 0,
+        "env_missing_dependency": 0,
     }
     per_cwe_stats: dict[str, dict[str, Any]] = {}
     for s in sinks:
@@ -837,11 +923,13 @@ def audit_repository(
         for sink in sinks:
             src_file = target_path if target_path.is_file() else (target_path / sink.rel_path)
             original_source = src_file.read_text(encoding="utf-8")
-            prompt = build_audit_prompt(sink, original_source)
+            base_prompt = build_audit_prompt(sink, original_source)
+            prompt = base_prompt
+            max_attempts = max(1, int(candidates_per_sink))
 
             last_reason = "no_attempts"
             failed_completions_on_sink: list[tuple[str, str, str]] = []
-            for attempt in range(max(1, int(candidates_per_sink))):
+            for attempt in range(max_attempts):
                 t0 = time.perf_counter()
                 completion = gen(prompt, attempt)
                 vf, reason = verify_repo_patch_candidate(
@@ -910,6 +998,24 @@ def audit_repository(
                 cwe_fb = per_cwe_stats[sink.cwe_id]["failure_buckets"]
                 cwe_fb[bucket] = cwe_fb.get(bucket, 0) + 1
                 last_reason = reason
+                if reason.startswith(("verdict_safe:", "env_missing_dependency:")):
+                    break
+                if attempt + 1 < max_attempts and reason.startswith(
+                    (
+                        "red_reproducer_runtime_error",
+                        "green_reproducer_failed_after_patch",
+                        "repo_test_regressions:",
+                        "hunk_error:",
+                        "red_reproducer_did_not_fail_with_assertion",
+                    )
+                ):
+                    prompt = base_prompt + (
+                        "\n\n<previous_attempt>\n"
+                        f"<sandbox_feedback>{reason[:360]}</sandbox_feedback>\n"
+                        "Fix `<reproducer_test>` and `<patch>` against `<file>` to resolve "
+                        "the sandbox failure above.\n"
+                        "</previous_attempt>"
+                    )
             if last_reason:
                 unverified_reasons[sink.candidate_id] = last_reason
 

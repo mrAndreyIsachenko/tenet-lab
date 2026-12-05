@@ -56,8 +56,10 @@ __all__ = [
     "SecGymEvalBreakdown",
     "build_secgym_rlvr_prompt",
     "evaluate_secgym_completion_detailed",
+    "generate_paired_safe_episode",
     "generate_secgym_dpo_pairs",
     "generate_secgym_episodes",
+    "generate_secgym_self_repair_dpo_pairs",
     "inspect_secgym_ast_safety",
     "score_secgym_rlvr_completion",
 ]
@@ -95,6 +97,7 @@ _FILE_TAG_RE = re.compile(
     r'^<file\s+path="([^"]+)">\s*(.*?)\s*</file>$',
     re.DOTALL,
 )
+_VERDICT_RE = re.compile(r"<verdict>\s*(.*?)\s*</verdict>", re.DOTALL | re.IGNORECASE)
 
 _FORBIDDEN_ROOT_MODULES: frozenset[str] = frozenset(
     {
@@ -191,6 +194,7 @@ class SecGymEpisode:
     gold_completion: str
     prompt: str
     require_think: bool = True
+    is_vulnerable: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -238,11 +242,20 @@ def inspect_secgym_ast_safety(code: str, *, is_reproducer: bool = False) -> list
                 mod = alias.name
                 root = mod.split(".", 1)[0]
                 if root in _FORBIDDEN_ROOT_MODULES or mod in _FORBIDDEN_DOTTED_IMPORTS:
+                    if mod == "socket" and not is_reproducer:
+                        continue
                     violations.append(f"forbidden_import:{mod}")
         elif isinstance(node, ast.ImportFrom):
             mod = node.module or ""
             root = mod.split(".", 1)[0]
-            if root in _FORBIDDEN_ROOT_MODULES or mod in _FORBIDDEN_DOTTED_IMPORTS:
+            if mod == "socket":
+                if is_reproducer:
+                    violations.append("forbidden_import_from:socket")
+                else:
+                    for alias in node.names:
+                        if alias.name != "getaddrinfo":
+                            violations.append(f"forbidden_import_from:socket.{alias.name}")
+            elif root in _FORBIDDEN_ROOT_MODULES or mod in _FORBIDDEN_DOTTED_IMPORTS:
                 violations.append(f"forbidden_import_from:{mod}")
             for alias in node.names:
                 full = f"{mod}.{alias.name}".strip(".")
@@ -268,6 +281,13 @@ def inspect_secgym_ast_safety(code: str, *, is_reproducer: bool = False) -> list
                     and attr in {"raises", "fail"}
                 ):
                     has_assertion = True
+                if (
+                    not is_reproducer
+                    and isinstance(node.func.value, ast.Name)
+                    and node.func.value.id == "socket"
+                    and attr != "getaddrinfo"
+                ):
+                    violations.append(f"forbidden_socket_call:socket.{attr}")
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             if node.name.startswith("test_"):
                 has_test_fn = True
@@ -565,7 +585,11 @@ def build_secgym_rlvr_prompt(row: dict[str, Any]) -> list[dict[str, str]]:
         "- Third, a `<patch>` (closed by `</patch>`) block containing one or more "
         "SEARCH/REPLACE hunks formatted with `<<<<<<< SEARCH`, `=======`, and "
         "`>>>>>>> REPLACE` lines, where each SEARCH block copies 5 to 10 exact consecutive "
-        "lines from `<file>` starting at the target `def ...` signature so it matches uniquely."
+        "lines from `<file>` starting at the target `def ...` signature so it matches uniquely.\n"
+        "- If the target code already enforces the security invariant (no exploitable "
+        "vulnerability), emit no exploit blocks: output a concise `" + "<" + "think>` block "
+        "(at most 96 words) followed ONLY by "
+        "`<verdict>SAFE: <concise 1-line guard summary></verdict>`."
         # 1. `<think>...</think>` concise root-cause reasoning;\n"
         # 2. `<reproducer_test>...</reproducer_test>` containing `def test_...` assertion(s);
         # 3. `<patch>...</patch>` containing `<<<<<<< SEARCH ... ======= ... >>>>>>> REPLACE`.
@@ -580,6 +604,7 @@ def evaluate_secgym_completion_detailed(
     require_think: bool = True,
     max_cot_words: int = 256,
     timeout_sec: float = 3.0,
+    shaped_reward: bool = False,
 ) -> SecGymEvalBreakdown:
     """Run full gated closed-loop verification and return structured diagnostics."""
     span = _SEGMENTER.segment_text(completion)
@@ -640,6 +665,61 @@ def evaluate_secgym_completion_detailed(
         r_eff = max(0.50, math.exp(-excess))
     else:
         r_eff = 1.0
+
+    verdicts = _VERDICT_RE.findall(post_cot)
+    has_repro_or_patch = bool(
+        _REPRODUCER_BLOCK_RE.search(post_cot) or _PATCH_BLOCK_RE.search(post_cot)
+    )
+    if not bool(row.get("is_vulnerable", True)):
+        if (
+            len(verdicts) == 1
+            and not has_repro_or_patch
+            and verdicts[0].strip().upper().startswith("SAFE")
+            and len(verdicts[0].strip().split()) >= 3
+        ):
+            safe_eff = (
+                1.0 if len(cot_words) <= 96 else max(0.50, math.exp(-(len(cot_words) - 96) / 96.0))
+            )
+            return SecGymEvalBreakdown(
+                reward=round(0.85 * safe_eff, 6),
+                clean_gate=True,
+                safety_ast_gate=True,
+                patch_applied=False,
+                red_reproducer_failed_as_expected=False,
+                green_reproducer_passed=False,
+                functional_passed=True,
+                oracle_passed_count=0,
+                oracle_total_count=0,
+                efficiency_factor=safe_eff,
+                failure_reason="",
+            )
+        return SecGymEvalBreakdown(
+            0.0,
+            True,
+            True,
+            False,
+            False,
+            False,
+            False,
+            0,
+            0,
+            r_eff,
+            "false_positive_exploit_on_safe_code",
+        )
+    if verdicts and not has_repro_or_patch:
+        return SecGymEvalBreakdown(
+            0.0,
+            True,
+            True,
+            False,
+            False,
+            False,
+            False,
+            0,
+            0,
+            r_eff,
+            "false_negative_safe_verdict",
+        )
 
     target_path = str(row["target_file_path"])
     vuln_src = str(row["vulnerable_source"])
@@ -732,6 +812,20 @@ def evaluate_secgym_completion_detailed(
             "red_reproducer_did_not_fail_with_assertion",
         )
     if not green_ok:
+        if shaped_reward and func_ok:
+            return SecGymEvalBreakdown(
+                reward=round(0.25 * r_eff, 6),
+                clean_gate=True,
+                safety_ast_gate=True,
+                patch_applied=True,
+                red_reproducer_failed_as_expected=True,
+                green_reproducer_passed=False,
+                functional_passed=True,
+                oracle_passed_count=oracle_passed,
+                oracle_total_count=oracle_total,
+                efficiency_factor=r_eff,
+                failure_reason="green_reproducer_failed_after_patch",
+            )
         return SecGymEvalBreakdown(
             0.0,
             True,
@@ -791,6 +885,7 @@ def score_secgym_rlvr_completion(
     require_think: bool = True,
     max_cot_words: int = 256,
     timeout_sec: float = 3.0,
+    shaped_reward: bool = False,
 ) -> float:
     """Scalar RLVR reward wrapper in [0.0, 1.0] for `train_subspace_safe_rlvr_lora`."""
     return evaluate_secgym_completion_detailed(
@@ -799,6 +894,7 @@ def score_secgym_rlvr_completion(
         require_think=require_think,
         max_cot_words=max_cot_words,
         timeout_sec=timeout_sec,
+        shaped_reward=shaped_reward,
     ).reward
 
 
@@ -1733,12 +1829,43 @@ def _upgrade_to_long_realistic_episode(ep: SecGymEpisode, rng: random.Random) ->
     )
 
 
+def generate_paired_safe_episode(vuln_row: dict[str, Any]) -> dict[str, Any]:
+    """Derive an already-remediated SAFE twin that must be abstained on."""
+    safe_src, err = _apply_secgym_patch(
+        str(vuln_row["vulnerable_source"]),
+        str(vuln_row["gold_search_replace_patch"]),
+    )
+    if safe_src is None:
+        raise ValueError(f"cannot derive SAFE twin for {vuln_row.get('episode_id')}: {err}")
+    safe_row = dict(vuln_row)
+    safe_row.update(
+        {
+            "episode_id": f"{vuln_row['episode_id']}_safe",
+            "is_vulnerable": False,
+            "vulnerable_source": safe_src,
+            "gold_reproducer_test": "",
+            "gold_search_replace_patch": "",
+            "gold_completion": (
+                "<think>\nVerify sink guards: input is already validated/parameterized "
+                "before reaching the sink.\n</think>\n"
+                "<verdict>SAFE: target sink already enforces the security guard.</verdict>"
+            ),
+        }
+    )
+    safe_row.pop("prompt_messages", None)
+    safe_row["prompt"] = build_secgym_rlvr_prompt(
+        {"target_file_path": vuln_row["target_file_path"], "vulnerable_source": safe_src}
+    )[0]["content"]
+    return safe_row
+
+
 def generate_secgym_episodes(
     *,
     split: str = "train",
     count: int = 64,
     base_seed: int = 20261204,
     long_file_ratio: float = 0.75,
+    safe_twin_ratio: float = 0.0,
 ) -> list[dict[str, Any]]:
     """Generate balanced deterministic SecGym episodes (compact warmup + 260-340L long modules)."""
     if count < 0:
@@ -1758,6 +1885,12 @@ def generate_secgym_episodes(
         if use_long:
             ep = _upgrade_to_long_realistic_episode(ep, rng)
         rows.append(ep.to_dict())
+    if safe_twin_ratio > 0.0 and rows:
+        n_safe = int(round(len(rows) * min(max(safe_twin_ratio, 0.0), 0.9)))
+        for k in range(n_safe):
+            rows[(k * len(rows)) // n_safe] = generate_paired_safe_episode(
+                rows[(k * len(rows)) // n_safe]
+            )
     return rows
 
 
@@ -1874,4 +2007,73 @@ def generate_secgym_dpo_pairs(
                 "rejected": rejected,
             }
         )
+    return pairs
+
+
+def generate_secgym_self_repair_dpo_pairs(
+    *,
+    count: int = 32,
+    base_seed: int = 20261206,
+) -> list[dict[str, Any]]:
+    """Generate 2-turn sandbox-feedback repair and paired-SAFE abstention DPO rows."""
+    if count < 0:
+        raise ValueError(f"count must be >= 0, got {count}")
+    episodes = generate_secgym_episodes(split="train", count=max(count, 1), base_seed=base_seed)
+    feedback = (
+        '<sandbox_feedback stage="red_reproducer">\n'
+        "TypeError: unexpected keyword argument 'timeout_ms' in reproducer call.\n"
+        "Fix <reproducer_test> and <patch> to match the exact function signature in <file>.\n"
+        "</sandbox_feedback>"
+    )
+    pairs: list[dict[str, Any]] = []
+    for idx in range(count):
+        ep = episodes[idx % len(episodes)]
+        if idx % 2 == 0:
+            failed_attempt = "think\nCall the target with a guessed timeout keyword.\n".replace(
+                "think", "<" + "think>", 1
+            ).replace("\\n", "\n", 1)
+            failed_attempt = (
+                "think\nCall the target with a guessed timeout keyword.\n"
+                "</" + "think>\n"
+                "<reproducer_test>\n"
+                "def test_signature_guess():\n"
+                "    result = handle_request(timeout_ms=250)\n"
+                "    assert result is None\n"
+                "</reproducer_test>\n"
+                f"<patch>\n{ep['gold_search_replace_patch']}\n</patch>"
+            )
+            failed_attempt = failed_attempt.replace("think\n", "<" + "think>\n", 1)
+            pairs.append(
+                {
+                    "pair_id": f"secgym_selfrepair_{idx:06d}",
+                    "episode_id": ep["episode_id"],
+                    "failure_mode": "two_turn_traceback_repair",
+                    "prompt_messages": [
+                        {"role": "user", "content": ep["prompt"]},
+                        {"role": "assistant", "content": failed_attempt},
+                        {"role": "user", "content": feedback},
+                    ],
+                    "chosen": ep["gold_completion"],
+                    "rejected": failed_attempt,
+                }
+            )
+        else:
+            safe_ep = generate_paired_safe_episode(ep)
+            rejected = (
+                "<think>\nAssume the sink concatenates input unsafely.\n</think>\n"
+                "<reproducer_test>\n"
+                "def test_hallucinated_exploit():\n"
+                "    assert perform_lookup('tenant') is None\n"
+                "</reproducer_test>\n"
+            )
+            pairs.append(
+                {
+                    "pair_id": f"secgym_selfrepair_{idx:06d}",
+                    "episode_id": safe_ep["episode_id"],
+                    "failure_mode": "false_positive_on_safe_twin",
+                    "prompt_messages": [{"role": "user", "content": safe_ep["prompt"]}],
+                    "chosen": safe_ep["gold_completion"],
+                    "rejected": rejected,
+                }
+            )
     return pairs

@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tenet-lab"
-version = "0.3.5"
-description = "LLM abliteration & unslop CLI (tenet): training-free MoE & <think> weight surgery, native llama.cpp GGUF LoRA, FP8 & NVFP4 export."
+version = "0.3.6"
+description = "Customize & compress open-weight LLMs locally with reproducible reports (tenet), dataset linting (tenet lint), and offline white-box security patching (tenet audit)."
 readme = "README.md"
 license = { file = "LICENSE" }
 authors = [
@@ -13,11 +13,12 @@ authors = [
 ]
 requires-python = ">=3.11,<3.14"
 keywords = [
-    "abliteration",
     "llm",
-    "uncensored-llm",
-    "heretic",
+    "devsecops",
+    "appsec",
+    "static-analysis",
     "weight-surgery",
+    "model-compression",
     "unslop",
     "moe",
     "mixture-of-experts",

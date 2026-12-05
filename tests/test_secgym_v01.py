@@ -344,3 +344,62 @@ def test_secgym_v1_1_unified_zero_echo_prompt_and_dpo_hard_negatives() -> None:
     parsed = parser.parse_args(["--tenet-model", "dummy", "--dpo-nll-weight", "0.5"])
     assert parsed.dpo_nll_weight == 0.5
     assert parser.parse_args(["--tenet-model", "dummy"]).dpo_nll_weight == 0.05
+
+
+def test_secgym_v03_paired_safe_shaped_reward_and_self_repair() -> None:
+    """Verify socket.getaddrinfo in patches, Paired SAFE, shaped reward, and repair DPO."""
+    from sml.adaptation.secgym import (
+        generate_paired_safe_episode,
+        generate_secgym_self_repair_dpo_pairs,
+        inspect_secgym_ast_safety,
+    )
+
+    assert inspect_secgym_ast_safety("import socket\nx = socket.getaddrinfo('a', 80)\n") == []
+    assert inspect_secgym_ast_safety("from socket import getaddrinfo\n") == []
+    assert "forbidden_socket_call:socket.socket" in inspect_secgym_ast_safety(
+        "import socket\ns = socket.socket()\n"
+    )
+    assert "forbidden_import:socket" in inspect_secgym_ast_safety(
+        "import socket\ndef test_s():\n    assert socket is not None\n",
+        is_reproducer=True,
+    )
+
+    mixed = generate_secgym_episodes(split="train", count=8, base_seed=777, safe_twin_ratio=0.25)
+    safe_rows = [r for r in mixed if not r["is_vulnerable"]]
+    vuln_rows = [r for r in mixed if r["is_vulnerable"]]
+    assert len(safe_rows) == 2
+    assert len(vuln_rows) == 6
+
+    safe_ep = generate_paired_safe_episode(vuln_rows[0])
+    assert evaluate_secgym_completion_detailed(safe_ep, safe_ep["gold_completion"]).reward == 0.85
+    fp_res = evaluate_secgym_completion_detailed(safe_ep, vuln_rows[0]["gold_completion"])
+    assert fp_res.reward == 0.0
+    assert fp_res.failure_reason == "false_positive_exploit_on_safe_code"
+
+    fn_res = evaluate_secgym_completion_detailed(vuln_rows[0], safe_ep["gold_completion"])
+    assert fn_res.reward == 0.0
+    assert fn_res.failure_reason == "false_negative_safe_verdict"
+
+    # Shaped reward: valid Red PoC + 100% functional pass + incomplete Green patch -> 0.25
+    ep = generate_secgym_episodes(split="train", count=1, base_seed=101, long_file_ratio=0.0)[0]
+    first_line = ep["vulnerable_source"].splitlines()[0]
+    noop_comment_patch = (
+        f"<<<<<<< SEARCH\n{first_line}\n=======\n{first_line}  # audited\n>>>>>>> REPLACE"
+    )
+    incomplete_comp = (
+        "<think>\nReproduce SQLi cleanly.\n</think>\n"
+        f"<reproducer_test>\n{ep['gold_reproducer_test']}</reproducer_test>\n"
+        f"<patch>\n{noop_comment_patch}\n</patch>"
+    )
+    assert (
+        evaluate_secgym_completion_detailed(ep, incomplete_comp, shaped_reward=False).reward == 0.0
+    )
+    shaped_res = evaluate_secgym_completion_detailed(ep, incomplete_comp, shaped_reward=True)
+    assert shaped_res.reward == 0.25
+    assert shaped_res.failure_reason == "green_reproducer_failed_after_patch"
+
+    repair_dpo = generate_secgym_self_repair_dpo_pairs(count=4, base_seed=909)
+    assert len(repair_dpo) == 4
+    assert len(repair_dpo[0]["prompt_messages"]) == 3
+    assert "<sandbox_feedback" in repair_dpo[0]["prompt_messages"][2]["content"]
+    assert "</think>" in repair_dpo[1]["rejected"]

@@ -101,9 +101,11 @@ def test_pyproject_dependency_groups() -> None:
     assert "site" not in only_include
 
     assert project["requires-python"] == ">=3.11,<3.14"
-    assert {"abliteration", "heretic", "moe", "gguf", "lora", "unslop"}.issubset(
+    assert {"devsecops", "appsec", "moe", "gguf", "lora", "unslop"}.issubset(
         set(project["keywords"])
     )
+    assert "abliteration" not in project["keywords"]
+    assert "uncensored-llm" not in project["keywords"]
     assert len(project["classifiers"]) >= 12
     assert project["urls"]["Homepage"] == "https://tenet-lab.org"
     assert {"Documentation", "Issues", "Changelog", "Foundry"}.issubset(project["urls"].keys())

@@ -49,6 +49,8 @@ __all__ = [
     "build_incident_rlvr_prompt",
     "score_incident_rlvr_completion",
     "score_rlvr_completion",
+    "snapshot_lora_ab_state",
+    "interpolate_subspace_safe_lora_soup",
     "tokenize_rlvr_completion",
     "train_subspace_safe_rlvr_lora",
     "wrap_or_collect_agentic_2d_lora",
@@ -75,6 +77,9 @@ class RLVRConfig:
     group_size: int = 4
     ppo_epochs: int = 1
     clip_eps: float = 0.20
+    clip_eps_high: float = 0.28
+    normalize_adv_std: bool = False
+    secgym_shaped_reward: bool = True
     beta_kl: float = 0.04
     epochs: int = 1
     grad_accum_steps: int = 2
@@ -238,6 +243,7 @@ def score_rlvr_completion(
     *,
     require_think: bool = True,
     max_cot_words: int = 256,
+    shaped_reward: bool = False,
 ) -> float:
     """Unified RLVR scorer dispatching SecGym White-Box vs. Incident-SQL rows."""
     if row.get("task_type") == SECGYM_TASK_TYPE or (
@@ -248,6 +254,7 @@ def score_rlvr_completion(
             completion,
             require_think=require_think,
             max_cot_words=max_cot_words,
+            shaped_reward=shaped_reward,
         )
     return score_incident_rlvr_completion(
         row,
@@ -335,6 +342,77 @@ def wrap_or_collect_agentic_2d_lora(
         _set_submodule(model, name, wrapped)
         wrapped_list.append((name, wrapped, layer_idx))
     return wrapped_list, {name: l_idx for name, _, l_idx in wrapped_list}
+
+
+def snapshot_lora_ab_state(
+    model: nn.Module,
+) -> dict[str, tuple[torch.Tensor, torch.Tensor]]:
+    """Snapshot float32 CPU copies of every ``LoRALinear`` A/B pair keyed by module name."""
+    snapshot: dict[str, tuple[torch.Tensor, torch.Tensor]] = {}
+    for name, mod in model.named_modules():
+        if isinstance(mod, LoRALinear):
+            snapshot[name] = (
+                mod.lora_a.detach().float().cpu().clone(),
+                mod.lora_b.detach().float().cpu().clone(),
+            )
+    return snapshot
+
+
+def interpolate_subspace_safe_lora_soup(
+    model: nn.Module,
+    dpo_snapshot: dict[str, tuple[torch.Tensor, torch.Tensor]],
+    basis_per_layer: dict[int, torch.Tensor],
+    *,
+    soup_alpha: float = 0.75,
+) -> dict[str, Any]:
+    """Rank-``r`` exact LoRA soup of the DPO snapshot and current RLVR adapters.
+
+    ``soup_alpha`` weights the RLVR delta (``1.0`` = pure RLVR no-op, ``0.0`` =
+    pure DPO, ``0.75`` = ``0.25 * DeltaW_dpo + 0.75 * DeltaW_rlvr``) and the
+    result is re-projected onto the orthogonal complement of ``basis_per_layer``.
+    """
+    count = 0
+    max_rel = 0.0
+    for name, mod in list(model.named_modules()):
+        if not isinstance(mod, LoRALinear) or name not in dpo_snapshot:
+            continue
+        a_dpo, b_dpo = dpo_snapshot[name]
+        a_rlvr = mod.lora_a.detach().float().cpu()
+        b_rlvr = mod.lora_b.detach().float().cpu()
+        r = mod.rank
+        b_cat = torch.cat([(1.0 - soup_alpha) * b_dpo, soup_alpha * b_rlvr], dim=1)
+        a_cat = torch.cat([a_dpo, a_rlvr], dim=0)
+        qb, rb = torch.linalg.qr(b_cat, mode="reduced")
+        qa, ra = torch.linalg.qr(a_cat.T, mode="reduced")
+        u_s, s_s, vh_s = torch.linalg.svd(rb @ ra.T, full_matrices=False)
+        u_r = u_s[:, :r]
+        s_r = s_s[:r]
+        vh_r = vh_s[:r, :]
+        sqrt_s = torch.sqrt(s_r.clamp_min(0.0))
+        b_new = (qb @ u_r) * sqrt_s.unsqueeze(0)
+        a_new = torch.diag(sqrt_s) @ (vh_r @ qa.T)
+
+        match = re.search(r"layers\.(\d+)", name)
+        layer_idx = int(match.group(1)) if match is not None else None
+        ul = basis_per_layer.get(layer_idx) if layer_idx is not None else None
+        if ul is not None:
+            ul_f = ul.float().cpu()
+            b_new = _project_delta_orthogonal(b_new, ul_f)
+            # ``basis_per_layer`` stores rows as forbidden directions (k, d_out);
+            # normalize to a column basis before measuring residual re-leakage.
+            u_cols = ul_f if ul_f.shape[0] == b_new.shape[0] else ul_f.t()
+            max_rel = max(max_rel, float((u_cols.t() @ b_new).norm()))
+
+        with torch.no_grad():
+            mod.lora_a.copy_(a_new.to(device=mod.lora_a.device, dtype=mod.lora_a.dtype))
+            mod.lora_b.copy_(b_new.to(device=mod.lora_b.device, dtype=mod.lora_b.dtype))
+        count += 1
+
+    return {
+        "interpolated_modules": count,
+        "soup_alpha": float(soup_alpha),
+        "max_releakage": max_rel,
+    }
 
 
 def _default_rollout_group(
@@ -483,7 +561,11 @@ def train_subspace_safe_rlvr_lora(
 
     scorer = reward_fn or (
         lambda r, c: score_rlvr_completion(
-            r, c, require_think=bool(r.get("require_think", True)), max_cot_words=cfg.max_cot_words
+            r,
+            c,
+            require_think=bool(r.get("require_think", True)),
+            max_cot_words=cfg.max_cot_words,
+            shaped_reward=cfg.secgym_shaped_reward,
         )
     )
 
@@ -620,7 +702,10 @@ def train_subspace_safe_rlvr_lora(
                     skipped_zero_var += 1
                     continue
 
-                adv = (rewards_t - rewards_t.mean()) / (rewards_t.std(unbiased=False) + 1e-6)
+                if cfg.normalize_adv_std:
+                    adv = (rewards_t - rewards_t.mean()) / (rewards_t.std(unbiased=False) + 1e-6)
+                else:
+                    adv = rewards_t - rewards_t.mean()
 
                 # Reference mean logprobs (scaling = 0.0) & behavior policy old logprobs.
                 model.eval()
@@ -633,11 +718,12 @@ def train_subspace_safe_rlvr_lora(
                     old_lp = _group_mean_logprobs(tok_group).detach()
                 model.train()
 
+                eps_high = cfg.clip_eps_high if cfg.clip_eps_high is not None else cfg.clip_eps
                 for _ppo_step in range(max(1, cfg.ppo_epochs)):
                     cur_lp = _group_mean_logprobs(tok_group)
                     log_ratio = (cur_lp - old_lp).clamp(-10.0, 10.0)
                     ratio = torch.exp(log_ratio)
-                    clipped = torch.clamp(ratio, 1.0 - cfg.clip_eps, 1.0 + cfg.clip_eps)
+                    clipped = torch.clamp(ratio, 1.0 - cfg.clip_eps, 1.0 + eps_high)
                     surr = torch.minimum(ratio * adv, clipped * adv)
 
                     ref_diff = (ref_lp - cur_lp).clamp(-10.0, 10.0)

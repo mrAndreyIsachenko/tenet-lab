@@ -147,6 +147,7 @@ def build_day0_spec_from_headers(
     revision_tag: str = "v3",
     total_params_b: float | None = None,
     active_params_b: float | None = None,
+    naming_style: str | None = None,
 ) -> dict[str, Any]:
     """Build a Day-0 spec from raw Hub JSON headers (pure stdlib).
 
@@ -238,7 +239,19 @@ def build_day0_spec_from_headers(
     if active_params_b and not re.search(r"-A\d+(?:\.\d+)?B", stem):
         stem = f"{stem}-A{active_params_b:g}B"
 
-    model_id = f"Tenet-{stem}-Abliterated-Unslop-{revision_tag}"
+    resolved_style = naming_style
+    if resolved_style is None:
+        resolved_style = (
+            "terse" if re.match(r"^v(?:[4-9]|\d{2,})(?:\.|$)", revision_tag) else "abliterated"
+        )
+    if resolved_style == "terse":
+        suffix_token = "Terse-Unslop"
+    elif resolved_style == "abliterated":
+        suffix_token = "Abliterated-Unslop"
+    else:
+        raise ValueError(f"Unsupported Day-0 naming_style {resolved_style!r}")
+
+    model_id = f"Tenet-{stem}-{suffix_token}-{revision_tag}"
     gguf_repo_name = f"{model_id}-GGUF"
     mlx_repo_name = f"{model_id}-MLX-4bit"
 

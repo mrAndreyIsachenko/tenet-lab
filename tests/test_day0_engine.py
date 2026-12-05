@@ -428,3 +428,41 @@ def test_publish_include_mlx_and_require_mmproj_dry_run(
     assert result["ready"] is True
     assert any(repo.endswith("-MLX-4bit") for repo in result["published_repos"])
     assert api.update_repo_settings.call_count == 0
+
+
+def test_v4_terse_day0_and_flagship_naming() -> None:
+    from sml.hub.model_card import parse_tenet_model_name
+
+    config = {"hidden_size": 4096, "num_hidden_layers": 32, "num_experts": 64}
+    spec_v4 = build_day0_spec_from_headers(
+        "Qwen/Qwen4.5-35B-A3B",
+        config,
+        revision_tag="v4",
+        total_params_b=35.0,
+        active_params_b=3.0,
+    )
+    assert spec_v4["model_id"] == "Tenet-Qwen4.5-35B-A3B-Terse-Unslop-v4"
+    assert spec_v4["gguf_repo_name"] == "Tenet-Qwen4.5-35B-A3B-Terse-Unslop-v4-GGUF"
+
+    parsed_day0 = parse_tenet_model_name(spec_v4["model_id"])
+    assert parsed_day0["total_params"] == 35.0
+    assert parsed_day0["active_params"] == "A3B"
+    assert parsed_day0["version"] == "v4"
+
+    parsed_edge = parse_tenet_model_name("Tenet-Edge-4B-v4")
+    assert parsed_edge == {
+        "total_params": 4.0,
+        "active_params": None,
+        "family": "Edge",
+        "version": "v4",
+        "is_moe": False,
+    }
+
+    parsed_compact = parse_tenet_model_name("Tenet-Compact-16B-A3B-AppSec-Pro-v4")
+    assert parsed_compact == {
+        "total_params": 16.0,
+        "active_params": "A3B",
+        "family": "Compact-AppSec-Pro",
+        "version": "v4",
+        "is_moe": True,
+    }

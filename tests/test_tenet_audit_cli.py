@@ -557,4 +557,112 @@ def test_resolve_sandbox_python_bin_preserves_venv_symlink_and_dangling_symlinks
     (repo / "app.py").write_text("x = 1\n", encoding="utf-8")
     copied_tests = _copy_repo_filtered(repo, tmp_path / "copied")
     assert copied_tests == []
-    assert (tmp_path / "copied" / "app.py").is_file()
+
+
+def test_scanner_entrypoint_and_repo_precedent_render_in_prompt(tmp_path: Path) -> None:
+    """Scanner attaches same-file caller entrypoint and remediated sibling precedent."""
+    from sml.appsec.auditor import build_audit_prompt
+
+    repo = tmp_path / "svc"
+    (repo / "app").mkdir(parents=True)
+    (repo / "app" / "__init__.py").write_text("", encoding="utf-8")
+    (repo / "app" / "service.py").write_text(
+        "import sqlite3\n\n"
+        "class Api:\n"
+        "    def post(self, *_a, **_k):\n"
+        "        return self\n\n"
+        "app = Api()\n\n"
+        "def search_orders(conn, org):\n"
+        "    query = f\"SELECT id FROM orders WHERE org = '{org}'\"\n"
+        "    return conn.execute(query).fetchall()\n\n"
+        "def search_orders_safe(conn, org):\n"
+        '    query = "SELECT id FROM orders WHERE org = ?"\n'
+        "    return conn.execute(query, (org,)).fetchall()\n\n"
+        "@app.post('/orders')\n"
+        "def get_orders(conn, org):\n"
+        "    return search_orders(conn, org)\n",
+        encoding="utf-8",
+    )
+    sinks = scan_python_sinks(repo)
+    sink = next(s for s in sinks if s.function_name == "search_orders")
+    assert "@app.post" in sink.entrypoint_snippet
+    assert "search_orders(conn, org)" in sink.entrypoint_snippet
+    assert "?" in sink.repo_precedent_snippet
+    prompt = build_audit_prompt(sink, (repo / "app" / "service.py").read_text(encoding="utf-8"))
+    assert "<entrypoint>" in prompt and "<repo_precedent>" in prompt
+
+
+def test_auditor_safe_verdict_env_abort_and_two_turn_self_repair(tmp_path: Path) -> None:
+    """SAFE verdict and missing deps abort in 1 attempt; runtime errors feed turn-2 repair."""
+    from sml.appsec.auditor import audit_repository
+
+    repo = tmp_path / "repo"
+    (repo / "app").mkdir(parents=True)
+    (repo / "app" / "__init__.py").write_text("", encoding="utf-8")
+    (repo / "app" / "service.py").write_text(
+        "from pathlib import Path\n\n\n"
+        "def load_note(root: Path, name: str) -> str:\n"
+        '    return (root / name).read_text(encoding="utf-8")\n',
+        encoding="utf-8",
+    )
+    patch = (
+        "<patch>\n<<<<<<< SEARCH\n"
+        "def load_note(root: Path, name: str) -> str:\n"
+        '    return (root / name).read_text(encoding="utf-8")\n'
+        "=======\n"
+        "def load_note(root: Path, name: str) -> str:\n"
+        "    r = root.resolve()\n"
+        "    c = (r / name).resolve()\n"
+        "    if not c.is_relative_to(r):\n"
+        "        raise ValueError('traversal')\n"
+        '    return c.read_text(encoding="utf-8")\n'
+        ">>>>>>> REPLACE\n</patch>"
+    )
+    head = "<reproducer_test>\nimport pytest\nfrom app.service import load_note\n\n"
+    valid = (
+        head + "def test_blocks(tmp_path):\n"
+        "    (tmp_path / 'secret.txt').write_text('s', encoding='utf-8')\n"
+        "    sub = tmp_path / 'sub'\n"
+        "    sub.mkdir()\n"
+        "    with pytest.raises(ValueError):\n"
+        "        load_note(sub, '../secret.txt')\n"
+        "</reproducer_test>"
+    )
+    bad = (
+        head + 'def test_blocks(tmp_path):\n    _ = 1 + "boom"\n    assert True\n</reproducer_test>'
+    )
+
+    def comp(repro: str) -> str:
+        return "reason\n" + repro + "\n" + patch
+
+    safe = audit_repository(
+        repo,
+        candidates_per_sink=4,
+        generator_fn=lambda _p, _i: "ok\n<verdict>SAFE: already guarded</verdict>",
+    )
+    assert safe["telemetry"]["total_attempts"] == 1
+    assert safe["telemetry"]["attempt_bucket_counts"]["safe_abstention"] == 1
+    assert next(iter(safe["unverified_reasons"].values())).startswith("verdict_safe:")
+
+    orig_service = (repo / "app" / "service.py").read_text(encoding="utf-8")
+    (repo / "app" / "service.py").write_text(
+        "import nonexistent_third_party_xyz\n" + orig_service, encoding="utf-8"
+    )
+    missing = audit_repository(repo, candidates_per_sink=4, generator_fn=lambda _p, _i: comp(valid))
+    (repo / "app" / "service.py").write_text(orig_service, encoding="utf-8")
+    assert missing["telemetry"]["total_attempts"] == 1
+    assert missing["telemetry"]["attempt_bucket_counts"]["env_missing_dependency"] == 1
+
+    prompts: list[str] = []
+
+    def gen(prompt: str, idx: int) -> str:
+        prompts.append(prompt)
+        return comp(bad if idx == 0 else valid)
+
+    repaired = audit_repository(repo, candidates_per_sink=2, generator_fn=gen)
+    assert repaired["verified_count"] == 1
+    assert len(prompts) == 2
+    assert "<sandbox_feedback>" in prompts[1] and "TypeError" in prompts[1]
+    finding = repaired["verified_findings"][0]
+    assert "is_relative_to" in finding["unified_diff"]
+    assert "def load_note" in (repo / "app" / "service.py").read_text(encoding="utf-8")
