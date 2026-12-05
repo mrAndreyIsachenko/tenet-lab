@@ -11,6 +11,7 @@ from typing import Any
 SKIP_DIR_NAMES: frozenset[str] = frozenset(
     {
         ".git",
+        ".github",
         ".hg",
         ".mypy_cache",
         ".pytest_cache",
@@ -25,6 +26,27 @@ SKIP_DIR_NAMES: frozenset[str] = frozenset(
         "site-packages",
         "venv",
     }
+)
+
+_LOW_PRIORITY_DIR_NAMES: frozenset[str] = frozenset(
+    {
+        "bench",
+        "benchmark",
+        "benchmarks",
+        "demo",
+        "demos",
+        "docs",
+        "eval",
+        "evals",
+        "example",
+        "examples",
+        "migrations",
+        "scripts",
+        "tools",
+    }
+)
+_SAFE_PATH_HELPERS: frozenset[str] = frozenset(
+    {"resolve_under", "assert_within", "safe_join", "refuse_symlinks"}
 )
 
 _SQL_EXEC_METHODS: frozenset[str] = frozenset(
@@ -104,9 +126,59 @@ def iter_python_source_files(
     return collected
 
 
+def _is_str_constant(node: ast.AST) -> bool:
+    return isinstance(node, ast.Constant) and isinstance(node.value, str)
+
+
+def _is_qmark_placeholder_expr(node: ast.AST, safe_placeholder_vars: set[str]) -> bool:
+    """Return True for safe SQLite/SQL placeholder expansions like `','.join('?' * len(ids))`."""
+    if isinstance(node, ast.Name):
+        return node.id in safe_placeholder_vars or node.id.isupper()
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "join"
+        and _is_str_constant(node.func.value)
+        and set(str(node.func.value.value)).issubset({",", " "})
+        and len(node.args) == 1
+    ):
+        arg = node.args[0]
+        # `','.join('?' * n)`
+        if isinstance(arg, ast.BinOp) and isinstance(arg.op, ast.Mult):
+            for side in (arg.left, arg.right):
+                if _is_str_constant(side) and set(str(side.value)).issubset({"?", ",", " "}):
+                    return True
+        # `', '.join('?' for _ in items)` or `', '.join(['?'] * n)`
+        if (
+            isinstance(arg, (ast.GeneratorExp, ast.ListComp))
+            and _is_str_constant(arg.elt)
+            and set(str(arg.elt.value)).issubset({"?", "$", ",", " "})
+        ):
+            return True
+    return False
+
+
+def _is_safe_parameterized_sql_call(call_node: ast.Call, safe_placeholder_vars: set[str]) -> bool:
+    """Return True when dynamic SQL only interpolates `?` placeholders + constants with binds."""
+    if len(call_node.args) < 2:
+        return False
+    query_arg = call_node.args[0]
+    if isinstance(query_arg, ast.JoinedStr):
+        return all(
+            not isinstance(v, ast.FormattedValue)
+            or _is_qmark_placeholder_expr(v.value, safe_placeholder_vars)
+            for v in query_arg.values
+        )
+    return isinstance(query_arg, ast.Name) and query_arg.id in safe_placeholder_vars
+
+
 def _expr_is_dynamic_string(node: ast.AST, tainted_str_vars: set[str]) -> bool:
     if isinstance(node, ast.JoinedStr):
-        return any(isinstance(v, ast.FormattedValue) for v in node.values)
+        return any(
+            isinstance(v, ast.FormattedValue)
+            and not (isinstance(v.value, ast.Name) and v.value.id.isupper())
+            for v in node.values
+        )
     if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Mod)):
         return True
     if (
@@ -164,6 +236,7 @@ def _scan_function_node(
 
     # Track local variables assigned from dynamic f-strings / % / + / .format
     dynamic_str_vars: set[str] = set()
+    safe_placeholder_vars: set[str] = set()
     has_path_join = False
     path_join_line = fn_node.lineno
     has_file_io = False
@@ -178,17 +251,31 @@ def _scan_function_node(
     has_authz_comparison = False
 
     for node in ast.walk(fn_node):
-        if isinstance(node, ast.Assign) and _expr_is_dynamic_string(node.value, dynamic_str_vars):
-            for tgt in node.targets:
-                if isinstance(tgt, ast.Name):
-                    dynamic_str_vars.add(tgt.id)
+        if isinstance(node, ast.Assign):
+            if _is_qmark_placeholder_expr(node.value, safe_placeholder_vars) or (
+                isinstance(node.value, ast.JoinedStr)
+                and all(
+                    not isinstance(v, ast.FormattedValue)
+                    or _is_qmark_placeholder_expr(v.value, safe_placeholder_vars)
+                    for v in node.value.values
+                )
+            ):
+                for tgt in node.targets:
+                    if isinstance(tgt, ast.Name):
+                        safe_placeholder_vars.add(tgt.id)
+            elif _expr_is_dynamic_string(node.value, dynamic_str_vars):
+                for tgt in node.targets:
+                    if isinstance(tgt, ast.Name):
+                        dynamic_str_vars.add(tgt.id)
         elif (
             isinstance(node, ast.AnnAssign)
             and node.value is not None
             and isinstance(node.target, ast.Name)
-            and _expr_is_dynamic_string(node.value, dynamic_str_vars)
         ):
-            dynamic_str_vars.add(node.target.id)
+            if _is_qmark_placeholder_expr(node.value, safe_placeholder_vars):
+                safe_placeholder_vars.add(node.target.id)
+            elif _expr_is_dynamic_string(node.value, dynamic_str_vars):
+                dynamic_str_vars.add(node.target.id)
 
     for node in ast.walk(fn_node):
         # 1. CWE-89 SQL Injection
@@ -198,6 +285,7 @@ def _scan_function_node(
                 method in _SQL_EXEC_METHODS
                 and node.args
                 and _expr_is_dynamic_string(node.args[0], dynamic_str_vars)
+                and not _is_safe_parameterized_sql_call(node, safe_placeholder_vars)
             ):
                 found.append(
                     _make_candidate(
@@ -211,16 +299,26 @@ def _scan_function_node(
                     )
                 )
 
-        # 2. CWE-22 Path Traversal tracking
-        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        # 2. CWE-22 Path Traversal (ignore constant literal RHS like `root / "config.json"`)
+        if (
+            isinstance(node, ast.BinOp)
+            and isinstance(node.op, ast.Div)
+            and not _is_str_constant(node.right)
+        ):
             has_path_join = True
             path_join_line = getattr(node, "lineno", path_join_line)
         if isinstance(node, ast.Call):
             chain = _attr_chain(node.func)
             method_attr = node.func.attr if isinstance(node.func, ast.Attribute) else ""
-            if chain in {"os.path.join", "posixpath.join"}:
+            func_leaf = chain.rsplit(".", 1)[-1]
+            if chain in {"os.path.join", "posixpath.join"} and any(
+                not _is_str_constant(arg) for arg in node.args[1:]
+            ):
                 has_path_join = True
                 path_join_line = getattr(node, "lineno", path_join_line)
+            if func_leaf in _SAFE_PATH_HELPERS:
+                has_path_resolve = True
+                has_is_relative_to = True
             if method_attr == "resolve" or chain in {"os.path.realpath", "os.path.abspath"}:
                 has_path_resolve = True
             if method_attr == "is_relative_to" or chain == "os.path.commonpath":
@@ -395,5 +493,14 @@ def scan_python_sinks(
                 candidates.extend(_scan_function_node(rel_path, node, module_imports))
 
     conf_rank = {"high": 0, "medium": 1, "low": 2}
-    candidates.sort(key=lambda c: (conf_rank.get(c.confidence, 9), c.rel_path, c.start_line))
+    candidates.sort(
+        key=lambda c: (
+            1
+            if any(part.lower() in _LOW_PRIORITY_DIR_NAMES for part in Path(c.rel_path).parts[:-1])
+            else 0,
+            conf_rank.get(c.confidence, 9),
+            c.rel_path,
+            c.start_line,
+        )
+    )
     return candidates

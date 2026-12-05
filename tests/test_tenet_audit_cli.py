@@ -242,5 +242,155 @@ def test_appsec_pro_docker_bundle_airgap_invariants() -> None:
 
     compose = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
     assert compose["networks"]["appsec_airgap"]["internal"] is True
+    model_cmd = [str(x) for x in compose["services"]["tenet-model"]["command"]]
+    assert "--reasoning-format" in model_cmd
+    assert "--reasoning-budget" in model_cmd
     auditor_vols = compose["services"]["tenet-auditor"]["volumes"]
     assert any(str(v).endswith(":/workspace:ro") for v in auditor_vols)
+
+
+def test_scanner_skips_qmark_placeholder_joins_literal_paths_and_deprioritizes_benchmarks(
+    tmp_path: Path,
+) -> None:
+    """Scanner skips `IN (?, ?)` placeholders, literal paths, `.github`, and ranks prod first."""
+    gh_script = tmp_path / ".github" / "scripts" / "stamp.py"
+    gh_script.parent.mkdir(parents=True)
+    gh_script.write_text(
+        "import pickle\ndef load_ci(raw: bytes):\n    return pickle.loads(raw)\n",
+        encoding="utf-8",
+    )
+
+    safe_repo_file = tmp_path / "app" / "safe_store.py"
+    safe_repo_file.parent.mkdir(parents=True)
+    safe_repo_file.write_text(
+        "import sqlite3\n"
+        "from pathlib import Path\n\n"
+        '_COLS = "id, name"\n\n'
+        "def delete_batch(conn: sqlite3.Connection, ids: list[str]) -> None:\n"
+        '    placeholders = ",".join("?" * len(ids))\n'
+        '    conn.execute(f"DELETE FROM items WHERE id IN ({placeholders})", ids)\n'
+        "    q2 = f\"DELETE FROM items WHERE id IN ({', '.join('?' for _ in ids)})\"\n"
+        "    conn.execute(q2, ids)\n"
+        '    conn.execute(f"SELECT {_COLS} FROM items WHERE id = ?", (ids[0],))\n\n'
+        "def read_fixed_config(root: Path) -> str:\n"
+        '    return (root / "mcp-config.json").read_text(encoding="utf-8")\n\n'
+        "def read_confined(root: Path, rel: str, resolve_under) -> str:\n"
+        "    child = resolve_under(root, rel, allow_absolute=False)\n"
+        '    return child.read_text(encoding="utf-8")\n',
+        encoding="utf-8",
+    )
+
+    bench_vuln = tmp_path / "benchmarks" / "bench_runner.py"
+    bench_vuln.parent.mkdir(parents=True)
+    bench_vuln.write_text(
+        "import pickle\ndef bench_deser(b: bytes):\n    return pickle.loads(b)\n",
+        encoding="utf-8",
+    )
+
+    prod_vuln = tmp_path / "src" / "server" / "handler.py"
+    prod_vuln.parent.mkdir(parents=True)
+    prod_vuln.write_text(
+        "from pathlib import Path\n"
+        "def read_sheet(root: Path, sheet_file: str) -> str:\n"
+        '    return (root / sheet_file).read_text(encoding="utf-8")\n',
+        encoding="utf-8",
+    )
+
+    sinks = scan_python_sinks(tmp_path)
+    rels = [s.rel_path for s in sinks]
+    assert "app/safe_store.py" not in rels
+    assert not any(r.startswith(".github/") for r in rels)
+    assert rels == ["src/server/handler.py", "benchmarks/bench_runner.py"]
+
+
+def test_auditor_recovers_placeholder_echo_blocks_mock_only_and_classifies_runtime_errors(
+    tmp_path: Path,
+) -> None:
+    """Auditor strips echoed `<tag>...</tag>`, checks target import, and buckets runtime errors."""
+    from sml.appsec.auditor import (
+        build_audit_prompt,
+        classify_failure_bucket,
+        inspect_test_ast_safety,
+        verify_repo_patch_candidate,
+    )
+
+    repo = tmp_path / "proj"
+    (repo / "src" / "pkg").mkdir(parents=True)
+    (repo / "src" / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+    mod_file = repo / "src" / "pkg" / "loader.py"
+    orig_src = (
+        "from pathlib import Path\n\n"
+        "def load_note(root: Path, name: str) -> str:\n"
+        '    return (root / name).read_text(encoding="utf-8")\n'
+    )
+    mod_file.write_text(orig_src, encoding="utf-8")
+    sink = scan_python_sinks(repo)[0]
+
+    prompt = build_audit_prompt(sink, orig_src)
+    assert "<reproducer_test>...</reproducer_test>" not in prompt
+    assert "from pkg.loader import load_note" in prompt
+
+    # 1. Mock-only test that never imports `loader` must be rejected by AST safety
+    mock_only_issues = inspect_test_ast_safety(
+        "def test_fake():\n    assert 1 == 2\n",
+        require_test_fn=True,
+        expected_rel_path=sink.rel_path,
+    )
+    assert "missing_target_import" in mock_only_issues
+
+    # 2. Runtime ImportError -> `red_reproducer_runtime_error` (`sandbox_runtime_or_timeout`)
+    runtime_err_comp = (
+        "<think>broken import</think>\n"
+        "<reproducer_test>\n"
+        "from pkg.loader import load_note\n"
+        "import nonexistent_pkg_xyz_123\n\n"
+        "def test_boom(tmp_path):\n"
+        "    assert load_note(tmp_path, 'a') == ''\n"
+        "</reproducer_test>\n"
+        "<patch>\n"
+        "<<<<<<< SEARCH\n"
+        '    return (root / name).read_text(encoding="utf-8")\n'
+        "=======\n"
+        '    return (root / name).resolve().read_text(encoding="utf-8")\n'
+        ">>>>>>> REPLACE\n"
+        "</patch>"
+    )
+    vf_err, reason_err = verify_repo_patch_candidate(repo, sink, orig_src, runtime_err_comp)
+    assert vf_err is None
+    assert reason_err == "red_reproducer_runtime_error"
+    assert classify_failure_bucket(reason_err) == "sandbox_runtime_or_timeout"
+
+    # 3. Echoed `<reproducer_test>...</reproducer_test>` heading before real block verifies cleanly
+    echoed_valid_comp = (
+        "<think>Confine child path under root.</think>\n"
+        "2. `<reproducer_test>...</reproducer_test>`\n"
+        "<reproducer_test>\n"
+        "import pytest\n"
+        "from pkg.loader import load_note\n\n"
+        "def test_blocks_traversal(tmp_path):\n"
+        "    secret = tmp_path / 'secret.txt'\n"
+        "    secret.write_text('topsecret', encoding='utf-8')\n"
+        "    sub = tmp_path / 'sub'\n"
+        "    sub.mkdir()\n"
+        "    with pytest.raises(ValueError):\n"
+        "        load_note(sub, '../secret.txt')\n"
+        "</reproducer_test>\n"
+        "3. `<patch>...</patch>`\n"
+        "<patch>\n"
+        "<<<<<<< SEARCH\n"
+        "def load_note(root: Path, name: str) -> str:\n"
+        '    return (root / name).read_text(encoding="utf-8")\n'
+        "=======\n"
+        "def load_note(root: Path, name: str) -> str:\n"
+        "    root_res = root.resolve()\n"
+        "    target = (root_res / name).resolve()\n"
+        "    if not target.is_relative_to(root_res):\n"
+        "        raise ValueError('path traversal blocked')\n"
+        '    return target.read_text(encoding="utf-8")\n'
+        ">>>>>>> REPLACE\n"
+        "</patch>"
+    )
+    vf_ok, reason_ok = verify_repo_patch_candidate(repo, sink, orig_src, echoed_valid_comp)
+    assert reason_ok == ""
+    assert vf_ok is not None
+    assert vf_ok.status == "verified"
