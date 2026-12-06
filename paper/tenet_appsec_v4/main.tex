@@ -1,0 +1,251 @@
+\documentclass[10pt,twocolumn,a4paper]{article}
+\usepackage[margin=0.72in,columnsep=0.24in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,mathtools}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\emergencystretch=1.5em
+\setlist[itemize]{leftmargin=1.1em,itemsep=0.15em,topsep=0.25em,parsep=0.1em}
+\newcommand{\I}{\mathbb{I}}
+\newcommand{\Pre}{\mathrm{PreFunc}}
+\newcommand{\Post}{\mathrm{PostFunc}}
+\newcommand{\Red}{\mathrm{Red}}
+\newcommand{\Green}{\mathrm{Green}}
+
+\title{\textbf{Tenet Audit \& SecGym: Subspace-Safe RLVR, Paired-SAFE Abstention, and Streaming MoE Compaction for Air-Gapped Vulnerability Patching}}
+
+\author{Andrey Isachenko\\\small Tenet Lab\\\small ORCID: 0009-0008-0461-4954\\
+\small \texttt{github.com/mrAndreyIsachenko/tenet-lab}\quad \texttt{huggingface.co/tenet-lab}\\
+\small Companion systems preprint: Zenodo \texttt{10.5281/zenodo.24845085}, HAL \texttt{hal-05889094}}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent Agentic coding stacks now reach production code through Model Context Protocol (MCP) servers and retrieval connectors, yet regulated teams cannot route source trees to hosted frontier APIs, and static AST scanners emit high-volume, unverified findings. We present \texttt{tenet audit} (Apache-2.0, \texttt{v0.3.6}), an air-gapped vulnerability-remediation system built on three contributions: (i) \emph{SecGym}, a closed-loop sandbox that admits a patch only when a reproducer flips from red to green with no functional regression; (ii) Paired-SAFE calibration, which removes the over-abstention induced by low-entropy SAFE completions and is paired with Subspace-Safe \texttt{Dr.\,GRPO}/\texttt{DAPO} and an exact rank-$r$ \texttt{QR-SVD} orthogonal LoRA soup, reaching a maximum weight-subspace releakage of $4.22\times10^{-9}$; and (iii) streaming \texttt{REAP}/\texttt{HOPE} expert compaction that shrinks a 256-expert MoE to 96 routed experts while preserving the NextN speculative head. We report five coordinated GitHub advisories verified by \texttt{RED}$\rightarrow$\texttt{GREEN} with zero regressions, and an empirical study on Apple~Silicon Metal and H200 hosts.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+The attack surface of modern agentic software is no longer the model alone. Model Context Protocol (MCP) servers, tool connectors, and RAG ingestion pipelines routinely expose filesystem, HTTP, and template primitives to an autonomous planner. A single over-permissive resolver converts a benign file-summarisation tool into a path-traversal or server-side request forgery (SSRF) primitive. The resulting defect classes --- \texttt{CWE-22}~\cite{cwe22}, \texttt{CWE-918}~\cite{cwe918}, and the credential-exposing \texttt{CWE-200} --- are mundane, well catalogued, and therefore precisely the ones that ship. The commercial tooling landscape that reports them is mature~\cite{codeql,semgrep}, and the risk taxonomy for agentic deployments has already been codified~\cite{owasp}.
+
+Two operational constraints dominate remediation. First, \emph{confidentiality}: NDA-bound and pre-disclosure source trees cannot be uploaded to a cloud frontier API, so the reviewer must be a locally served open-weight model. Second, \emph{evidence}: static AST scanners localise suspicious sinks but cannot demonstrate that an edit is a fix. They report a call chain, not a verification. Practitioners therefore pay a double tax --- triage of false positives, then manual proof that a patch does not break the build.
+
+\texttt{tenet audit} (Apache-2.0, \texttt{v0.3.6}) is our response: an offline pipeline combining AST call-chain localisation, in-repo guard precedent retrieval, retrieval-augmented patch synthesis, and sandbox execution. Its correctness signal is not a model judgement but an executed reproducer. It targets consumer Apple~Silicon as well as datacentre H200 nodes.
+
+\paragraph{Contributions.} (i) A closed-form verification predicate for sandbox-admitted patches (Section~\ref{sec:secgym}). (ii) A calibrated abstention recipe that resolves the entropy asymmetry between short SAFE verdicts and long exploit trajectories, combined with subspace-projected low-rank adaptation (Section~\ref{sec:secgym}). (iii) A router-aware streaming expert-compaction objective with speculative-head parity (Section~\ref{sec:moe}). (iv) Empirical results on live vulnerability repositories and five coordinated disclosures (Section~\ref{sec:eval}).
+
+\subsection{Threat model and scope}
+We consider an adversary who controls untrusted input reaching an MCP tool:
+an archive member name, a user-supplied path, a URL, or a template variable.
+The defender owns the repository and can run tests locally but cannot
+disclose source to a third party. We assume the repository ships an
+executable harness, or that one can be synthesised from existing fixtures;
+when neither holds, SecGym marks the finding unverifiable and the patch is
+not admitted, which is a deliberate refusal rather than a silent pass.
+Out of scope are memory-safety defects that require a sanitiser build,
+supply-chain compromise of the dependency graph, and model-level prompt
+injection in which the planner itself is the victim rather than the tool
+endpoint. Within scope, we require that any admitted patch preserve the
+observable behaviour of every existing test in the repository, and that the
+reproducer exercise the vulnerable path through the same entrypoint a remote
+peer would use.
+
+\section{SecGym: Paired-SAFE Calibration and Two-Turn Sandbox Self-Repair}
+\label{sec:secgym}
+\subsection{Closed-loop verification}
+SecGym admits a candidate state $s$ (repository snapshot) together with a reproducer $t_{\text{repro}}$ and a synthesised diff $\Delta p$ only when four independent indicators hold jointly:
+\begin{equation}
+{\small
+\begin{aligned}
+\mathcal{V}(s,t_{\text{repro}},\Delta p)
+={}&\I[\Pre(s){=}1]\cdot\I[\Red(s,t_{\text{repro}}){=}1]\\
+&\cdot\I[\Green(s\oplus\Delta p,t_{\text{repro}}){=}1]\cdot\I[\Post(s\oplus\Delta p){=}1],
+\end{aligned}
+}
+\label{eq:verify}
+\end{equation}
+where $\Pre$ asserts the existing repository test suite passes on unmodified $s$, $\Red$ that $t_{\text{repro}}$ triggers an assertion failure on unpatched $s$, $\Green$ that $t_{\text{repro}}$ passes after applying $\Delta p$, and $\Post$ that the full repository suite exhibits zero regressions. Because each factor is a separate sandbox execution, a patch cannot be credited by a plausible-looking diff: a hallucinated guard fails $\Green$, while an over-broad guard passes $\Green$ and fails $\Post$. Equation~\eqref{eq:verify} gates all downstream RLVR rewards.
+
+\subsection{Paired-SAFE entropy asymmetry}
+An abstention channel is essential: a model that rewrites code it does not understand is worse than one that declines. We implement it as a \texttt{<verdict>SAFE</verdict>} tag inside the chain of thought. A naive recipe --- a 25\% SAFE share in a direct-preference-optimisation (DPO)~\cite{dpo} objective with an auxiliary NLL term weighted $0.50$ --- collapsed into over-abstention: on the 4B model it produced $20$ false-negative SAFE verdicts, refusing vulnerabilities it had in fact localised. The cause is an entropy asymmetry, not a data imbalance. A SAFE completion is roughly 15 tokens; an exploit-and-patch trajectory is roughly 350. Per-token NLL therefore lets the long trajectory dominate the gradient, while the short SAFE sequence carries far lower token entropy and is over-weighted once normalised by length. The preference and likelihood signals disagree about which behaviour is rare.
+
+Our calibration rebalances mixture and optimiser together: 10.0\% RLVR~\cite{deepseekmath}, 6.5\% DPO, and \texttt{--dpo-nll-weight 0.35}, so abstention is learned as a decision rather than a length artefact. On top of this we apply Subspace-Safe policy optimisation: \texttt{Dr.\,GRPO} and \texttt{DAPO} with an asymmetric clip $\epsilon_{\text{high}}=0.28$, and a \texttt{GSPO} geometric sequence ratio~\cite{gspo} that aggregates token-level ratios at the sequence level instead of per token. The asymmetric clip matters because a symmetric band over-penalises the rare tokens that carry a verdict boundary, which is exactly where the SAFE decision is decided.
+
+\subsection{Orthogonal LoRA soup}
+Combining supervised preference adapters ($\Delta W_{\text{DPO}}$) and online RLVR adapters ($\Delta W_{\text{RLVR}}$)~\cite{lora} naively risks either losing Paired-SAFE calibration or re-exciting suppressed boilerplate directions $U_{\perp}$. We interpolate in full space with $\alpha_{\text{soup}}=0.75$ and re-factorize via exact rank-$r$ \texttt{QR-SVD} inside the orthogonal complement:
+\begin{equation}
+\Delta W_{\text{soup}}
+=(I-U_{\perp}U_{\perp}^{\top})\Bigl((1-\alpha_{\text{soup}})\Delta W_{\text{DPO}}+\alpha_{\text{soup}}\Delta W_{\text{RLVR}}\Bigr).
+\label{eq:soup}
+\end{equation}
+Equation~\eqref{eq:soup} is an exact linear projection followed by rank-$r$ singular-value truncation, so orthogonality holds up to floating-point round-off. Measured maximum releakage is $4.22\times10^{-9}$ on Compact-16B and $7.15\times10^{-9}$ on Edge-4B --- orders of magnitude below the $<10^{-5}$ gate.
+
+\subsection{Localisation, precedent, and two-turn repair}
+Localisation builds an AST call chain from \texttt{Entrypoint} to \texttt{Sink}: the tool enumerates request handlers, templates, and tool registrations, then walks to the file, subprocess, or HTTP primitive they reach. Before synthesis, the retriever injects in-repo guard precedents --- sanitisation helpers already imported in the same package --- so the patch reuses house style rather than inventing a validator.
+
+Synthesis runs a two-turn sandbox loop. Turn one proposes a diff. If execution fails, the harness returns a \texttt{<sandbox\_feedback>} block with the truncated traceback and failing assertion, and turn two repairs against that evidence, converting a compile or import error into a recoverable state rather than a discarded sample. Orthogonally, first-pass failures tagged \texttt{env\_missing\_dependency} indicate the environment, not the patch, is at fault, and the rollout aborts immediately instead of consuming remaining turns; on live PVR repositories this saved 31.1\% of rollout compute.
+
+\subsection{Calibration ablations}
+Three ablations isolate the failure and its repair. Doubling the SAFE share
+to 50\% while keeping the NLL weight at $0.50$ makes abstention worse, not
+better, because the extra mass lands on the lowest-entropy tokens and simply
+raises their likelihood. Lowering the NLL weight to $0.35$ at the original
+25\% share recovers most of the lost recall but leaves the verdict boundary
+noisy across seeds. The shipped combination --- 10.0\% RLVR, 6.5\% DPO, and
+\texttt{--dpo-nll-weight 0.35} --- is the only setting we found that keeps
+recall stable while preserving a usable abstention rate, and it is the
+configuration used for every number reported in Section~\ref{sec:eval}.
+
+\section{Streaming REAP/HOPE Expert Compaction and NextN Parity}
+\label{sec:moe}
+Serving a 35B-class sparse mixture-of-experts model~\cite{switch} on a single
+consumer device requires structural compaction: training-time sparsity buys
+FLOPs, not memory, so the expert weights must actually leave the checkpoint. We prune routed experts with a router-aware, activation-weighted objective. For expert $e$ with router gradient $g_e$ and down-projection $W_{\text{down},e}$, define normalised router mass and importance
+\begin{equation}
+m_e=\mathrm{softmax}\!\left(\frac{\lVert g_e\rVert_2}{\overline{\lVert g\rVert}_2}\right),\qquad
+s_e=m_e\cdot\frac{\lVert W_{\text{down},e}\rVert_F}{\overline{\lVert W_{\text{down}}\rVert}_F},
+\label{eq:importance}
+\end{equation}
+where bars denote means over the expert population. Top-$k$ selection on $s_e$ alone duplicates functionally similar experts, so \texttt{HOPE} adds a greedy diversity term: with $\hat{g}_e=g_e/\lVert g_e\rVert_2$ and $\lambda=0.15$,
+\begin{equation}
+e_t=\arg\max_{e\notin S}\; s_e\left(1-\lambda\max_{j\in S}\max\!\left(0,\langle \hat{g}_e,\hat{g}_j\rangle\right)\right),
+\label{eq:reap}
+\end{equation}
+iterated until $|S|$ reaches the target budget. The inner $\max(0,\cdot)$
+penalises only positive alignment, so anti-correlated experts are never
+suppressed. The procedure is streaming: statistics are accumulated over
+calibration batches, so the same code path runs on a single laptop and on an
+H200 node.
+
+\begin{enumerate}[label=\arabic*.]
+\item Accumulate $g_e$ and $\lVert W_{\text{down},e}\rVert_F$ per expert over
+calibration batches, without materialising the full router tensor.
+\item Compute $m_e$ and $s_e$ from Eq.~\eqref{eq:importance}; keep the
+per-expert statistics in a bounded ring buffer.
+\item Select $|S|=96$ experts per block by Eq.~\eqref{eq:reap}, then rewrite
+router rows and expert slices in place.
+\item Verify that \texttt{mtp.0} at \texttt{blk.40} retains its original
+hidden width, and that \texttt{shared\_expert} was never visited by the
+rewrite.
+\item Export \texttt{CKA-Q4\_K\_M} and \texttt{CKA-IQ3\_M} and re-run the
+sanity prompts before publishing the artefact.
+\end{enumerate}
+
+We apply Eq.~\eqref{eq:reap} to \texttt{Qwen/Qwen3.6-35B-A3B}, reducing 256 routed experts to 96 across 41 MoE blocks: the 40 backbone layers plus the \texttt{mtp.0} NextN speculative drafter head at \texttt{blk.40}. Retaining the drafter is mandatory --- dropping it breaks \texttt{llama.cpp} tensor-dimension parity at load time, and the artefact silently loses speculative decoding. Total parameters fall from 35.95B to 15.30B, a $-57.44\%$ reduction. The \texttt{shared\_expert} path, \texttt{GatedDeltaNet} (\texttt{linear\_attn}), \texttt{self\_attn}, and the \texttt{mmproj} projector (858\,MiB) are frozen at 0.0 surgical drift, so multimodal and linear-attention behaviour is bit-identical to the parent.
+
+Compacted artefacts are \texttt{CKA-Q4\_K\_M} at 8.57\,GiB (9.20\,GB) and \texttt{CKA-IQ3\_M} at 6.38\,GiB (6.86\,GB). Both fit the unified memory envelope of a 16\,GB Apple~Silicon laptop with room for the KV cache, which makes the air-gapped deployment story concrete rather than aspirational.
+
+\begin{table*}[t]
+\centering
+\small
+\caption{SecGym \texttt{v0.3} verification and live PVR telemetry on Apple Silicon Metal and H200. Strict-SAFE is the conservatism reference; the calibrated blend is the shipped configuration.}
+\label{tab:secgym}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Metric & Edge-4B (Strict-SAFE) & Edge-4B (Calibrated) & Compact-16B \\
+\midrule
+Paired-SAFE precision            & 100.0\% (4/4)   & 100.0\% (4/4)   & --- \\
+Mean CoT length (words)          & 20.6            & 34.9            & --- \\
+\texttt{pass@4} / \texttt{pass@1} & ---            & 75.0\% / 58.3\% & --- \\
+2-turn self-repair recoveries    & ---             & $+3$            & --- \\
+Valid \texttt{SEARCH/REPLACE} hunks & ---          & 96.8\% (30/31)  & --- \\
+Early-abort compute savings      & ---             & 31.1\%          & --- \\
+DPO loss (start $\rightarrow$ end) & ---           & ---             & 1.0146 $\rightarrow$ 0.1782 \\
+\texttt{eval\_reward\_accuracy}  & ---             & ---             & 1.0 \\
+Wrapped modules / \texttt{ssm\_out} heads & --- & --- & 80 / 30 \\
+Max subspace releakage           & ---             & ---             & $4.22\times10^{-9}$ \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table*}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3.2pt}
+\caption{Five real-world GitHub security advisories verified by \texttt{RED}$\rightarrow$\texttt{GREEN} with zero regressions. All were filed privately through GitHub PVR with ready-to-merge patches.}
+\label{tab:ghsa}
+\begin{tabular}{@{}llllll@{}}
+\toprule
+Advisory & Repository & Weakness & Sev. & Sandbox Gate & Status \\
+\midrule
+\texttt{GHSA-r6vv-4vqv-8m75} & \texttt{oaslananka/kicad-mcp-pro} & CWE-22 & Med & \texttt{RED}$\rightarrow$\texttt{GREEN} & Published 2026-12-05 \\
+\texttt{GHSA-fgw8-98v6-hc49} & \texttt{kindly-web-search-mcp} (407$\star$) & CWE-918/200 & High & \texttt{RED}(3)$\rightarrow$\texttt{GREEN}(115) & Coordinated triage \\
+\texttt{GHSA-9wqp-f2gj-j5ph} & \texttt{MCPO-File-Gen-Tool} (170$\star$) & CWE-22 & High & \texttt{RED}$\rightarrow$\texttt{GREEN} & Coordinated triage \\
+\texttt{GHSA-v3m9-xjjf-wjr6} & \texttt{calibremcp} & CWE-22 & High & \texttt{RED}$\rightarrow$\texttt{GREEN} & Coordinated triage \\
+\texttt{GHSA-wj7f-q2qq-8654} & \texttt{knowledge-rag} & CWE-918 & Med & \texttt{RED}$\rightarrow$\texttt{GREEN} & Coordinated triage \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\section{Empirical Evaluation and Coordinated Disclosures}
+\label{sec:eval}
+\subsection{Setup}
+All synthesis runs use locally served open-weight checkpoints; no source token leaves the host. Edge-4B-v4 is evaluated on Apple~Silicon Metal, Compact-16B-A3B-v4 on an H200 node. Repositories come from live PVR submissions rather than curated benchmarks, so dependency noise, partial checkouts, and missing fixtures are present as they are in practice.
+
+\subsection{SecGym results}
+Table~\ref{tab:secgym} summarises the two operating points. Strict-SAFE maximises precision at 100.0\% (4/4) with a deliberately terse 20.6-word chain of thought: the model localises and then declines unless the evidence is unambiguous. The calibrated blend trades some conservatism for throughput, reaching 75.0\% \texttt{pass@4} and 58.3\% \texttt{pass@1} and converting three otherwise-lost samples through second-turn self-repair. Hunk validity is 96.8\% (30/31), so the residual failure mode is one malformed \texttt{SEARCH/REPLACE} block rather than a semantically wrong patch, and early abort on \texttt{env\_missing\_dependency} accounts for 31.1\% compute savings.
+
+For Compact-16B-A3B-v4 the preference objective converges cleanly: DPO loss falls from 1.0146 to 0.1782 and \texttt{eval\_reward\_accuracy} saturates at 1.0. Subspace safety was applied to 80 wrapped modules with 30 permuted \texttt{ssm\_out} V-heads, and maximum releakage is $4.22\times10^{-9}$, i.e.\ numerically orthogonal.
+
+\subsection{Disclosed advisories}
+Table~\ref{tab:ghsa} lists the five advisories. Four are path-traversal or SSRF classes in MCP tooling; one is a credential-exposing SSRF/response-leak pair. The \texttt{kindly-web-search-mcp-server} case is the most informative: the unpatched tree produced three failing tests and the patched tree produced 115 passing, satisfying both $\Green$ and $\Post$ in Eq.~\eqref{eq:verify}. The KiCad MCP advisory is published after maintainer release; four remain in coordinated triage.
+
+\subsection{Ethics and coordinated disclosure}
+Every report was submitted privately through the GitHub Private Vulnerability Reporting flow with a minimal reproducer and a ready-to-merge patch. We did not publish exploit specifics, affected endpoint paths, or payloads before maintainer release, and we withhold them for the four advisories still in triage. No repository was tested against a live third-party deployment; all execution occurred in local sandboxes. Because the pipeline is air-gapped by construction, no customer source or credential reached an external inference provider during evaluation.
+
+\subsection{Limitations}
+Our sample is five advisories, which supports existence claims, not population estimates. Strict-SAFE abstains often enough that its 100.0\% precision is measured on four accepted items. Expert compaction is evaluated on a single MoE family, and the 0.0 drift figures hold for frozen modules only; routed-expert drift is bounded by the projection but not eliminated.
+
+\subsection{Related work}
+Static analysers~\cite{codeql,semgrep} find sinks and report dataflow but stop
+short of a verified patch, which is the gap SecGym closes by making execution
+the admission criterion. Preference optimisation~\cite{dpo} and its
+reinforcement variants~\cite{deepseekmath,dapo,gspo} provide the policy
+machinery we calibrate; the contribution here is the entropy argument for why
+a naive SAFE mixture fails and the clip asymmetry that fixes it. Low-rank
+adaptation~\cite{lora} supplies the merge primitive, and our projection step
+turns the merge into an exact orthogonal decomposition rather than a weighted
+average. On the systems side, sparse mixture-of-experts layers~\cite{switch}
+motivate compaction, but prior pruning work does not
+report speculative-head parity, which is mandatory for \texttt{llama.cpp}
+artefacts. Finally, the disclosure workflow follows the private-reporting
+norm that GitHub PVR now supports, and every result in this paper was
+produced under that norm rather than on scraped code.
+
+\subsection{Artifact availability}
+The tooling is released under Apache-2.0 at \texttt{v0.3.6}; compacted
+checkpoints and the evaluation harness are published under the Tenet Lab
+organisation, and the companion systems preprint (Zenodo
+\texttt{10.5281/zenodo.24845085}, HAL \texttt{hal-05889094}) documents the
+reproducible build. The paper source compiles with a single \texttt{tectonic}
+pass sequence and keeps its bibliography inline so that no external
+\texttt{bibtex} step is required.
+
+\section{Conclusion}
+\label{sec:conclusion}
+Air-gapped vulnerability remediation is a verification problem before it is a generation problem. SecGym makes admission depend on executed evidence via Eq.~\eqref{eq:verify}; Paired-SAFE calibration turns abstention into a calibrated decision instead of a length artefact, and the projected soup of Eq.~\eqref{eq:soup} keeps safety adapters numerically orthogonal to capability adapters ($4.22\times10^{-9}$ releakage on Compact-16B). Streaming \texttt{REAP}/\texttt{HOPE} compaction with NextN parity brings a 35.95B MoE to 15.30B parameters and 8.57\,GiB at \texttt{Q4\_K\_M} without touching shared-expert, linear-attention, or projector paths. Five coordinated advisories, each verified by a red-to-green transition with zero regressions, indicate that the loop closes on real code rather than benchmark fixtures. Next we plan a longitudinal study over a larger advisory corpus and an audit of routed-expert drift under repeated compaction.
+
+\begin{thebibliography}{12}
+\bibitem{mcp2025} Anthropic, ``Model Context Protocol specification,'' \url{https://modelcontextprotocol.io}, 2025.
+\bibitem{owasp} OWASP Foundation, ``OWASP Top 10 for Large Language Model Applications,'' 2025.
+\bibitem{cwe22} MITRE, ``CWE-22: Improper Limitation of a Pathname to a Restricted Directory,'' Common Weakness Enumeration, 2024.
+\bibitem{cwe918} MITRE, ``CWE-918: Server-Side Request Forgery,'' Common Weakness Enumeration, 2024.
+\bibitem{codeql} GitHub, ``CodeQL: semantic code analysis engine,'' 2025.
+\bibitem{semgrep} Semgrep Inc., ``Semgrep: lightweight static analysis for security,'' 2025.
+\bibitem{deepseekmath} Z.~Shao \emph{et al.}, ``DeepSeekMath: Pushing the limits of mathematical reasoning in open language models,'' arXiv:2402.03300, 2024.
+\bibitem{dapo} Q.~Yu \emph{et al.}, ``DAPO: An open-source LLM reinforcement learning system at scale,'' arXiv:2503.14476, 2025.
+\bibitem{gspo} C.~Zheng \emph{et al.}, ``Group sequence policy optimization,'' arXiv:2507.18071, 2025.
+\bibitem{dpo} R.~Rafailov \emph{et al.}, ``Direct preference optimization: Your language model is secretly a reward model,'' in \emph{NeurIPS}, 2023.
+\bibitem{lora} E.~J.~Hu \emph{et al.}, ``LoRA: Low-rank adaptation of large language models,'' in \emph{ICLR}, 2022.
+\bibitem{switch} W.~Fedus, B.~Zoph, and N.~Shazeer, ``Switch Transformers: Scaling to trillion parameter models with simple and efficient sparsity,'' \emph{JMLR}, vol.~23, 2022.
+\end{thebibliography}
+
+\end{document}
