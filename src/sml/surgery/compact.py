@@ -21,6 +21,9 @@ _LAYER_RE = re.compile(
     r"^(?:model\.language_model\.model\.|model\.language_model\.|language_model\.model\.|"
     r"language_model\.|model\.llm\.|llm\.|model\.)?layers\.(\d+)\."
 )
+_MTP_LAYER_RE = re.compile(
+    r"^(?:model\.language_model\.|language_model\.|model\.)?mtp\.layers\.(\d+)\."
+)
 _ROUTER_RE = re.compile(r"^(?P<base>.*\.mlp\.(?:gate|router)(?:\.proj)?)\.(?P<kind>weight|bias)$")
 _BIAS_RE = re.compile(r"^.*\.mlp\.gate\.e_score_correction_bias$")
 _EXPERT_2D_RE = re.compile(r"^(?P<base>.*\.mlp\.experts)\.(?P<e>\d+)\.(?P<rest>.+)$")
@@ -35,7 +38,6 @@ _FROZEN = (
     "shared_expert_gate",
     "ple",
     "ngram_embedding",
-    "mtp",
     "visual",
     "vision_tower",
     "self_attn",
@@ -54,9 +56,18 @@ def _is_frozen(key: str) -> bool:
     return any(f".{token}." in padded for token in _FROZEN)
 
 
-def _layer_of(key: str) -> int | None:
-    match = _LAYER_RE.match(key)
-    return int(match.group(1)) if match else None
+def _layer_of(key: str) -> str | None:
+    if match := _LAYER_RE.match(key):
+        return str(int(match.group(1)))
+    if mtp_match := _MTP_LAYER_RE.match(key):
+        return f"mtp.{int(mtp_match.group(1))}"
+    return None
+
+
+def _layer_sort_key(layer_id: str) -> tuple[int, int]:
+    if layer_id.startswith("mtp."):
+        return (1, int(layer_id.split(".", 1)[1]))
+    return (0, int(layer_id))
 
 
 def _configs(config: dict[str, Any]) -> list[dict[str, Any]]:
@@ -119,17 +130,17 @@ def _get(model_dir: Path, where: dict[str, str], name: str):
         return handle.get_tensor(name).float()
 
 
-def _layer_ids(shapes: dict[str, tuple[int, ...]], experts: int) -> list[int]:
+def _layer_ids(shapes: dict[str, tuple[int, ...]], experts: int) -> list[str]:
     ids = set()
     for key, shape in shapes.items():
         if not _is_frozen(key) and _ROUTER_RE.match(key) and shape and shape[0] == experts:
             layer = _layer_of(key)
             if layer is not None:
                 ids.add(layer)
-    return sorted(ids)
+    return sorted(ids, key=_layer_sort_key)
 
 
-def _layer_weights(model_dir: Path, where, shapes, layer: int, experts: int):
+def _layer_weights(model_dir: Path, where, shapes, layer: str, experts: int):
     import torch
 
     keys = [k for k in shapes if _layer_of(k) == layer and not _is_frozen(k)]
@@ -177,14 +188,17 @@ def _layer_weights(model_dir: Path, where, shapes, layer: int, experts: int):
     return g_norm, g_hat, w_norm
 
 
-def _activity(profile: Any, layer: int, experts: int):
+def _activity(profile: Any, layer: str, experts: int):
     import torch
 
     if profile is None:
         return None
     values: list[float] | None = None
     if isinstance(profile, dict):
-        for key in (f"layer_{layer}", str(layer), layer):
+        lookup_keys: tuple[Any, ...] = (
+            (f"layer_{layer}", layer, int(layer)) if layer.isdigit() else (f"layer_{layer}", layer)
+        )
+        for key in lookup_keys:
             raw = profile.get(key)
             if isinstance(raw, dict):
                 raw = [raw.get(f"expert_{e}", raw.get(str(e), 0.0)) for e in range(experts)]
