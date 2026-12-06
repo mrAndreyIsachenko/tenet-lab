@@ -1,0 +1,85 @@
+name: Compatibility Bug Report
+description: Report model checkpoint, GGUF/MLX/FP8/LoRA export, or inference runtime compatibility issues
+title: "[Compat]: "
+labels: ["bug", "compatibility"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form for checkpoint surgery, quantization export (`CKA-GGUF`, `.gguf` LoRA, `Strata-MLX`, `FP8`/`NVFP4`), or downstream runtime (`llama.cpp`, `vLLM`, `Ollama`, `MLX`, `Transformers`) compatibility bugs. Model weights live on [Hugging Face (@tenet-lab)](https://huggingface.co/tenet-lab).
+
+  - type: input
+    id: model
+    attributes:
+      label: Model ID & Revision
+      description: Exact Hugging Face repo ID and commit SHA (or official `@tenet-lab` release artifact).
+      placeholder: Qwen/Qwen3-8B @ 82a05a1 (or tenet-lab/Tenet-Qwen3.6-16B-A3B-Compact-Terse-Unslop-v4-GGUF)
+    validations:
+      required: true
+
+  - type: input
+    id: tenet_version
+    attributes:
+      label: Tenet Version
+      description: Output of `tenet --version` or `pip show tenet-lab`.
+      placeholder: tenet-lab 0.3.6
+    validations:
+      required: true
+
+  - type: dropdown
+    id: export_format
+    attributes:
+      label: Export Format
+      options:
+        - GGUF LoRA adapter (.gguf)
+        - CKA-GGUF / i1-GGUF (quantized full weights)
+        - Safetensors (BF16 / FP16)
+        - PEFT / Safetensors LoRA
+        - Strata-MLX (Apple Silicon)
+        - FP8 / NVFP4
+        - N/A (preflight --dry-run / tenet audit / tenet lint)
+    validations:
+      required: true
+
+  - type: input
+    id: runtime
+    attributes:
+      label: Inference Runtime & Version
+      description: Downstream engine and build/version loading the exported artifact.
+      placeholder: llama.cpp b5120 / vLLM 0.8.5 / Ollama 0.6.2 / mlx-lm 0.22 / Transformers 4.51
+    validations:
+      required: true
+
+  - type: input
+    id: hardware
+    attributes:
+      label: Hardware, VRAM & OS
+      description: GPU/SoC model, VRAM/unified memory, OS, and CUDA/ROCm/macOS version.
+      placeholder: NVIDIA RTX 4090 24 GB (Ubuntu 24.04, CUDA 12.6) / Apple M3 Max 64 GB (macOS 15.4)
+    validations:
+      required: true
+
+  - type: textarea
+    id: command
+    attributes:
+      label: Exact Command & Traceback
+      description: Full CLI invocation and error output or unexpected runtime behavior.
+      render: shell
+      placeholder: |
+        tenet Qwen/Qwen3-8B --preset terse-think --load-in-4bit --export-lora --lora-format gguf --lora-dir ./out
+    validations:
+      required: true
+
+  - type: textarea
+    id: tenet_report
+    attributes:
+      label: Sanitized tenet_report.json (optional)
+      description: If `tenet_report.json` (`tenet.inspector.v1`) was written, paste it below after stripping any private local paths or secrets so we can run `tenet --reproduce`.
+      render: json
+      placeholder: |
+        {
+          "schema_version": "tenet.inspector.v1",
+          ...
+        }
+    validations:
+      required: false
