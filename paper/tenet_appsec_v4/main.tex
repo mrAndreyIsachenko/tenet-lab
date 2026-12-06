@@ -63,13 +63,11 @@ peer would use.
 \subsection{Closed-loop verification}
 SecGym admits a candidate state $s$ (repository snapshot) together with a reproducer $t_{\text{repro}}$ and a synthesised diff $\Delta p$ only when four independent indicators hold jointly:
 \begin{equation}
-{\small
 \begin{aligned}
-\mathcal{V}(s,t_{\text{repro}},\Delta p)
-={}&\I[\Pre(s){=}1]\cdot\I[\Red(s,t_{\text{repro}}){=}1]\\
-&\cdot\I[\Green(s\oplus\Delta p,t_{\text{repro}}){=}1]\cdot\I[\Post(s\oplus\Delta p){=}1],
+\mathcal{V} ={}&\I[\Pre(s){=}1]\cdot\I[\Red(s,t_{\text{repro}}){=}1]\\
+&\cdot\I[\Green(s\oplus\Delta p,t_{\text{repro}}){=}1]\\
+&\cdot\I[\Post(s\oplus\Delta p){=}1],
 \end{aligned}
-}
 \label{eq:verify}
 \end{equation}
 where $\Pre$ asserts the existing repository test suite passes on unmodified $s$, $\Red$ that $t_{\text{repro}}$ triggers an assertion failure on unpatched $s$, $\Green$ that $t_{\text{repro}}$ passes after applying $\Delta p$, and $\Post$ that the full repository suite exhibits zero regressions. Because each factor is a separate sandbox execution, a patch cannot be credited by a plausible-looking diff: a hallucinated guard fails $\Green$, while an over-broad guard passes $\Green$ and fails $\Post$. Equation~\eqref{eq:verify} gates all downstream RLVR rewards.
@@ -82,8 +80,10 @@ Our calibration rebalances mixture and optimiser together: 10.0\% RLVR~\cite{dee
 \subsection{Orthogonal LoRA soup}
 Combining supervised preference adapters ($\Delta W_{\text{DPO}}$) and online RLVR adapters ($\Delta W_{\text{RLVR}}$)~\cite{lora} naively risks either losing Paired-SAFE calibration or re-exciting suppressed boilerplate directions $U_{\perp}$. We interpolate in full space with $\alpha_{\text{soup}}=0.75$ and re-factorize via exact rank-$r$ \texttt{QR-SVD} inside the orthogonal complement:
 \begin{equation}
-\Delta W_{\text{soup}}
-=(I-U_{\perp}U_{\perp}^{\top})\Bigl((1-\alpha_{\text{soup}})\Delta W_{\text{DPO}}+\alpha_{\text{soup}}\Delta W_{\text{RLVR}}\Bigr).
+\begin{aligned}
+\Delta W_{\text{soup}} ={}&(I-U_{\perp}U_{\perp}^{\top})\bigl((1-\alpha_{\text{soup}})\Delta W_{\text{DPO}}\\
+&+\alpha_{\text{soup}}\Delta W_{\text{RLVR}}\bigr).
+\end{aligned}
 \label{eq:soup}
 \end{equation}
 Equation~\eqref{eq:soup} is an exact linear projection followed by rank-$r$ singular-value truncation, so orthogonality holds up to floating-point round-off. Measured maximum releakage is $4.22\times10^{-9}$ on Compact-16B and $7.15\times10^{-9}$ on Edge-4B --- orders of magnitude below the $<10^{-5}$ gate.
