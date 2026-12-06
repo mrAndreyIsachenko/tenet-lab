@@ -205,6 +205,10 @@ def build_parser() -> argparse.ArgumentParser:
         from sml.audit_cli import build_audit_parser
 
         return build_audit_parser()
+    if sys.argv[1:2] == ["compact"]:
+        from sml.surgery.compact import build_compact_parser
+
+        return build_compact_parser()
     if sys.argv[1:2] == ["lint"]:
         return _build_lint_parser()
     if sys.argv[1:2] == ["quant"]:
@@ -393,6 +397,52 @@ def _run_audit(argv: Sequence[str]) -> int:
     return run_audit_cli(argv)
 
 
+def _run_compact(argv: Sequence[str]) -> int:
+    import json
+    from pathlib import Path
+
+    from sml.surgery.compact import (
+        build_compact_parser,
+        compact_moe_checkpoint_streaming,
+        plan_moe_compaction,
+    )
+
+    args = build_compact_parser().parse_args(list(argv))
+    try:
+        profile = None
+        if args.profile_json:
+            profile = json.loads(Path(args.profile_json).expanduser().read_text(encoding="utf-8"))
+        if args.dry_run:
+            result = plan_moe_compaction(
+                args.model_dir,
+                target_experts=args.target_experts,
+                diversity_penalty=args.diversity_penalty,
+                activity_profile=profile,
+            )
+        else:
+            if not args.output_dir:
+                raise ValueError("--output-dir is required unless --dry-run is set")
+            result = compact_moe_checkpoint_streaming(
+                args.model_dir,
+                args.output_dir,
+                target_experts=args.target_experts,
+                diversity_penalty=args.diversity_penalty,
+                activity_profile=profile,
+            )
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"tenet compact error: {exc}", file=sys.stderr)
+        return 78
+    if args.json:
+        print(json.dumps(result, indent=2, sort_keys=True))
+    else:
+        print(
+            f"tenet compact: {result['num_experts']} -> {result['target_experts']} "
+            f"experts across {len(result['layers'])} MoE layers "
+            f"({result['params_after'] / 1e9:.2f}B / {result['params_before'] / 1e9:.2f}B params)"
+        )
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entry for ``tenet``, ``audit``, ``lint``, ``about``, ``llama-args``, and ``quant``."""
     args_list = list(sys.argv[1:] if argv is None else argv)
@@ -400,6 +450,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _run_about([])
     if args_list[0] == "audit":
         return _run_audit(args_list[1:])
+    if args_list[0] == "compact":
+        return _run_compact(args_list[1:])
     if args_list[0] == "lint":
         return _run_lint(args_list[1:])
     if args_list[0] in ("about", "square"):
