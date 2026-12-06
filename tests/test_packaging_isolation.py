@@ -35,6 +35,7 @@ mods = [
     'sml.surgery.live_hooks',
     'sml.surgery.lora_export',
     'sml.surgery.subspace',
+    'sml.surgery.compact',
     'sml.surgery.pareto',
     'sml.surgery.gguf_lora',
     'sml.adaptation',
