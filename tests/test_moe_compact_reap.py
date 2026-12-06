@@ -218,5 +218,42 @@ def test_tenet_compact_cli_dry_run_full_and_invalid(tmp_path: Path) -> None:
     assert invalid == 78
 
 
-def test_placeholder_smoke() -> None:
-    assert True
+def test_mtp_moe_layer_is_compacted_for_gguf_parity(tmp_path: Path) -> None:
+    root, src = _packed_checkpoint(tmp_path / "ckpt")
+    mtp_gate = torch.rand(8, 16) + 0.5
+    mtp_gate[[0, 2, 4, 6]] *= 10.0
+    mtp_gate_up = torch.rand(8, 24, 16) + 0.5
+    mtp_down = torch.rand(8, 16, 12) + 0.5
+    mtp_down[[0, 2, 4, 6]] *= 10.0
+    mtp_shared = torch.rand(16, 12)
+    mtp_fc = torch.rand(16, 32)
+    shard2 = load_file(str(root / "model-00002-of-00002.safetensors"))
+    mtp_tensors = {
+        "mtp.fc.weight": mtp_fc,
+        "mtp.layers.0.mlp.gate.weight": mtp_gate,
+        "mtp.layers.0.mlp.experts.gate_up_proj": mtp_gate_up,
+        "mtp.layers.0.mlp.experts.down_proj": mtp_down,
+        "mtp.layers.0.mlp.shared_expert.down_proj.weight": mtp_shared,
+    }
+    shard2.update(mtp_tensors)
+    save_file(shard2, str(root / "model-00002-of-00002.safetensors"))
+    index = json.loads((root / "model.safetensors.index.json").read_text(encoding="utf-8"))
+    for k in mtp_tensors:
+        index["weight_map"][k] = "model-00002-of-00002.safetensors"
+    (root / "model.safetensors.index.json").write_text(json.dumps(index), encoding="utf-8")
+
+    out = tmp_path / "out"
+    report = compact_moe_checkpoint_streaming(root, out, target_experts=4)
+    assert report["layers"]["0"]["keep_indices"] == [1, 3, 5, 7]
+    assert report["layers"]["mtp.0"]["keep_indices"] == [0, 2, 4, 6]
+
+    out_tensors = _load_all(out)
+    assert tuple(out_tensors["mtp.layers.0.mlp.gate.weight"].shape) == (4, 16)
+    assert tuple(out_tensors["mtp.layers.0.mlp.experts.gate_up_proj"].shape) == (4, 24, 16)
+    assert tuple(out_tensors["mtp.layers.0.mlp.experts.down_proj"].shape) == (4, 16, 12)
+    assert torch.equal(out_tensors["mtp.fc.weight"], mtp_fc)
+    assert torch.equal(out_tensors["mtp.layers.0.mlp.shared_expert.down_proj.weight"], mtp_shared)
+    assert torch.equal(
+        out_tensors["model.language_model.layers.0.mlp.shared_expert.down_proj.weight"],
+        src["model.language_model.layers.0.mlp.shared_expert.down_proj.weight"],
+    )
