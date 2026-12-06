@@ -200,8 +200,6 @@ EXPECTED_TAGS = (
     "vllm",
     "openrouter",
     "grpo",
-    "abliterated",
-    "uncensored",
     "agentic",
     "tool-use",
     "coding",
@@ -254,10 +252,10 @@ def test_frontmatter_contains_all_14_tags() -> None:
         if line.startswith("- ")
     ]
     assert tags == list(EXPECTED_TAGS)
-    assert len(tags) == 15
+    assert len(tags) == 13
+    assert "uncensored" not in tags
+    assert "abliterated" not in tags
     for tag in (
-        "abliterated",
-        "uncensored",
         "agentic",
         "tool-use",
         "coding",

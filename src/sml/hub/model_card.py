@@ -115,8 +115,6 @@ _TAGS = (
     "vllm",
     "openrouter",
     "grpo",
-    "abliterated",
-    "uncensored",
     "agentic",
     "tool-use",
     "coding",
@@ -2143,8 +2141,6 @@ ladder below retains these within measurement noise:
 - ollama
 - lmstudio
 - jan
-- abliterated
-- uncensored
 - unslop
 - tenet
 - lancet
@@ -2324,8 +2320,6 @@ def generate_tenet_mlx_model_card(
         "mlx",
         "apple-silicon",
         "lmstudio",
-        "abliterated",
-        "uncensored",
         "unslop",
         "tenet",
         "lancet",
