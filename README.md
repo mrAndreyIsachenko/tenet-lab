@@ -4,6 +4,8 @@
 
 [![Website](https://img.shields.io/badge/Website-tenet--lab.org-0F172A.svg)](https://tenet-lab.org)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![v4 Paper DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24945467.svg)](https://doi.org/10.5281/zenodo.24945467)
+[![v4 HAL Preprint](https://img.shields.io/badge/HAL-hal--05898766-1f4e79.svg)](https://hal.science/hal-05898766)
 [![Preprint DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24845085.svg)](https://doi.org/10.5281/zenodo.24845085)
 [![HAL Preprint](https://img.shields.io/badge/HAL-hal--05889094-1f4e79.svg)](https://hal.science/hal-05889094)
 [![ORCID](https://img.shields.io/badge/ORCID-0009--0008--0461--4954-a6ce39.svg)](https://orcid.org/0009-0008-0461-4954)
@@ -15,7 +17,8 @@
 [![CI](https://github.com/mrAndreyIsachenko/tenet-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/mrAndreyIsachenko/tenet-lab/actions/workflows/ci.yml)
 [![Hypotheses H1–H19](https://img.shields.io/badge/Hypotheses_H1--H19-18%2F19_Verified-success.svg)](reports/sprint1/summary.md)
 [![Hugging Face Org](https://img.shields.io/badge/HF_Org-tenet--lab-orange.svg)](https://huggingface.co/tenet-lab)
-[![Tenet v4 Compact-16B](https://img.shields.io/badge/Tenet_v4-Compact_16B_A3B_(8.57_GiB)-2563EB.svg)](https://huggingface.co/tenet-lab/Tenet-Qwen3.6-16B-A3B-Compact-Terse-Unslop-v4-GGUF)
+[![Tenet v4 Compact-16B](https://img.shields.io/badge/Tenet_v4-Qwen3.6_Compact_16B_(9.74_GiB)-2563EB.svg)](https://huggingface.co/tenet-lab/Tenet-Qwen3.6-16B-A3B-Compact-Terse-Unslop-v4-GGUF)
+[![Tenet v4 Gemma4-14B](https://img.shields.io/badge/Tenet_v4-Gemma_4_Compact_14B_(9.66_GiB)-0F766E.svg)](https://huggingface.co/tenet-lab/Tenet-Gemma-4-14B-A4B-Compact-Terse-Unslop-v4-GGUF)
 [![Model Fight Card 16](https://img.shields.io/badge/Model_Fight_Card_16-Majors_(8B)_%26_Minors_(3B)_Champions-f5c542.svg)](https://onlymodels.gg/cards/2026-11-20.html)
 
 <p align="center">
@@ -44,14 +47,21 @@ tenet --reproduce ./Qwen3-8B-Terse-LoRA/tenet_report.json --output-dir ./reprodu
 
 > **Preset note:** `--preset terse-think` and `--preset unslop-only` target reasoning conciseness and filler removal while keeping safety boundaries intact; `--preset default` is an exploratory research preset that also removes dual-use refusal directions (see explicit `tenet.h2h.v1` gate disclosures below).
 
-### Local MoE Compaction (`tenet fit` / `tenet compact --fit-vram`), Security Auditing (`tenet audit`) & Dataset Linting (`tenet lint`)
+### GGUF Health X-Ray (`tenet inspect`), Local MoE Compaction (`tenet fit` / `tenet compact`), Security Auditing (`tenet audit`) & Diagnostics (`tenet doctor`)
 
 ```bash
+# Instant zero-download MoE router / shared_expert / MTP quantization X-ray (<1s, 0 GB weights downloaded)
+tenet inspect tenet-lab/Tenet-Gemma-4-14B-A4B-Compact-Terse-Unslop-v4-GGUF
+
+# Diagnose local GPU/Metal VRAM, Ollama daemon, llama.cpp toolchain & Hugging Face cache (<1s, zero-torch)
+tenet doctor
+tenet upgrade --check
+eval "$(tenet completions zsh)"
+
 # Zero-download VRAM & MoE expert sizer (<1s, fetches only config.json — 0 GB weights downloaded)
-tenet fit Qwen/Qwen3.6-35B-A3B --vram 12
+tenet fit google/gemma-4-26B-A4B-it --vram 12
 
 # MoE expert compaction: auto-solve target experts for 12 GiB VRAM, export CKA-GGUF & register in Ollama
-# (or pass explicit --target-experts 96: 35.95B -> 15.30B, -57.44% across 40 layers + NextN MTP)
 tenet compact Qwen/Qwen3.6-35B-A3B --fit-vram 12 --output-dir ./compact-16b --ollama tenet-qwen36 --terse
 
 # Zero-torch AST sink triage (CWE-89/22/918/639/78/502) & SFT/DPO dataset linting (<1s on CPU)
@@ -59,7 +69,7 @@ tenet audit ./src --scan-only --json
 tenet lint ./my_dataset.jsonl --json
 
 # Air-gapped Source -> Red pytest reproducer -> Green SEARCH/REPLACE patch verification
-tenet audit ./src --model ./Tenet-Edge-4B-AppSec-Q4_K_M.gguf --candidates 4 --out-dir ./audit_report
+tenet audit ./src --api-base http://127.0.0.1:8000/v1 --candidates 4 --out-dir ./audit_report
 ```
 
 <details>
@@ -140,10 +150,11 @@ Every `tenet` output bundle automatically emits:
 
 ## Official Tenet v4 Releases & Verified DevSecOps Track Record (`huggingface.co/tenet-lab`)
 
-* **Organization Hub:** [`huggingface.co/tenet-lab`](https://huggingface.co/tenet-lab)
-* **[`tenet-lab/Tenet-Qwen3.6-16B-A3B-Compact-Terse-Unslop-v4-GGUF`](https://huggingface.co/tenet-lab/Tenet-Qwen3.6-16B-A3B-Compact-Terse-Unslop-v4-GGUF)** — `35.95B -> 15.30B` (`-57.44%`, `256 -> 96` routed experts across all 40 backbone layers + NextN MTP) compact MoE build (`8.57 GiB` `CKA-Q4_K_M`, `6.38 GiB` `CKA-IQ3_M`, `mmproj-model-f16.gguf` preserved) fitting 12–16 GB GPUs & 16 GB Macs with zero PCIe offload.
-* **[`tenet-lab/Tenet-Qwen3.5-4B-Terse-Unslop-v4-LoRA`](https://huggingface.co/tenet-lab/Tenet-Qwen3.5-4B-Terse-Unslop-v4-LoRA)** — Lightweight terse-reasoning edge adapter (`20.6`-word average `<think>` trace; `75.0%` SecGym `pass@4` and `100%` Paired-SAFE precision with `AppSec-Pro v4`).
-* **Verified Open-Source Security Advisories (`tenet audit`):** 4 triaged GitHub Security Advisories in open-source MCP/RAG servers (`GHSA-r6vv-4vqv-8m75`, `GHSA-wj7f-q2qq-8654`, `GHSA-v3m9-xjjf-wjr6`, `GHSA-9wqp-f2gj-j5ph`).
+* **Organization Hub:** [`huggingface.co/tenet-lab`](https://huggingface.co/tenet-lab) (3 open-weight `Apache-2.0` Stage-1 Community releases covering Edge 4–6 GB, 12 GB Qwen MoE, and 12 GB Western US/EU Gemma-4 MoE tiers)
+* **[`tenet-lab/Tenet-Qwen3.6-16B-A3B-Compact-Terse-Unslop-v4-GGUF`](https://huggingface.co/tenet-lab/Tenet-Qwen3.6-16B-A3B-Compact-Terse-Unslop-v4-GGUF)** — `35.95B -> 17.37B` (`-51.69%`, `256 -> 112` routed experts across all 40 backbone layers + NextN MTP `blk.40`) REAP + Top-64 Teacher Forward-KL compact MoE (`9.74 GiB` `CKA-Q4_K_M`, `7.23 GiB` `CKA-IQ3_M`, **`96.5%`** 35B coding & math retention, `mmproj-model-f16.gguf` preserved).
+* **[`tenet-lab/Tenet-Gemma-4-14B-A4B-Compact-Terse-Unslop-v4-GGUF`](https://huggingface.co/tenet-lab/Tenet-Gemma-4-14B-A4B-Compact-Terse-Unslop-v4-GGUF)** — US/EU `Apache-2.0` `25.81B -> 15.81B` (`-38.74%`, `128 -> 72` routed experts across all 30 layers) zero-padding REAP + Pure Teacher Top-64 Forward-KL compact MoE (`9.66 GiB` `CKA-Q4_K_M` at **`95.83%`** GSM8K+HumanEval Macro Avg; `7.37 GiB` `CKA-IQ3_M` at **`96.67%`** Macro Avg; `mmproj-model-f16.gguf` preserved; `100.0%` Paired-SAFE precision with `Gemma-AppSec-Pro v4`).
+* **[`tenet-lab/Tenet-Qwen3.5-4B-Terse-Unslop-v4-LoRA`](https://huggingface.co/tenet-lab/Tenet-Qwen3.5-4B-Terse-Unslop-v4-LoRA)** — Lightweight terse-reasoning edge adapter (`20–25`-word `<think>` trace; **`83.3%`** `SecGym v0.3` `vuln_pass@4` and **`100.0%`** `Paired-SAFE@1/@4` precision with single-adapter SwiGLU `Edge-4B AppSec-Pro v4`).
+* **Verified Open-Source Security Advisories (`tenet audit`):** **7** official GitHub Security Advisories discovered and sandbox-verified (`RED -> GREEN`, `0` regressions) across open-source MCP/RAG servers — `1` published ([`GHSA-r6vv-4vqv-8m75`](https://github.com/advisories/GHSA-r6vv-4vqv-8m75)) and `6` privately reported advisories under active maintainer triage.
 * **Open Datasets & Legacy `v1–v3` Archive:** [`Tenet-Incident-SQL-RLVR`](https://huggingface.co/datasets/mr-andrey-isachenko/Tenet-Incident-SQL-RLVR) (`10,000` DuckDB scenarios) · [`Tenet-Contrast-TriAnchor`](https://huggingface.co/datasets/mr-andrey-isachenko/Tenet-Contrast-TriAnchor) · [Archived `Tenet v1–v3` Research Checkpoints & Benchmarks](docs/archive/legacy-v1-v3-benchmarks.md).
 
 > **Legacy Release Cadence (archived — see [`docs/archive/legacy-v1-v3-benchmarks.md`](docs/archive/legacy-v1-v3-benchmarks.md)):** Major `Tenet vN` numbers represent distinct **algorithmic generations**, not incremental runs (`v1`: Dual-Anchor Bi-Projected Lancet + FP8 readiness on non-thinking Instruct models; `v2`: Phase-Segmented Tri-Anchor `<think>` surgery + Length-Calibrated GRPO + CKA-GGUF + Block-16 Quant-Snap & Router-Frozen MoE across `Qwen3`, `Mistral-Small-3.1`, and `Gemma-4 MoE`). Eval-harness updates and new quantization exports (`CKA-Q4_K_M`, `FP8`, `NVFP4`) update existing `vN` releases in place; recipe tuning within a generation uses point revisions (`v2.1`, `v2.2`); `v3` (released): the Strata Tier-Aware MoE + Drafter/Looped Sync generation — Activation-Contrastive Tier-Aware MoE Lancet (`H21`, [ADR-014](docs/decisions/014-strata-tier-aware-moe-lancet.md)) + Coupled Speculative Drafter / Looped-MoE `K=3` Surgery (`H22`, [ADR-015](docs/decisions/015-looped-moe-and-speculative-drafter-sync.md)) across hybrid DeltaNet / MoE / Looped MoE flagships `26B–125B` on Nebius H200 SXM.
@@ -355,4 +366,4 @@ M E T E R   -> meter-scan  (Web: Lighthouse-style Agent Web Readiness scanner)
 **Andrey Isachenko** — Research Engineer (LLM Systems & Post-Training Surgery):
 - **Core Focus:** Custom Triton/CUDA kernels (`@triton.jit` fused RMSNorm/SwiGLU/CrossEntropy), Subspace Surgery (`Lancet` bi-projected MGS & streaming 32B–70B `safetensors`), Subspace-Safe RL (`GRPO` with orthogonal LoRA & length-calibration), and Quantization-Aware Survival (`FP8 E4M3` Crest-Factor & `CKA-Q4_K_M` GGUF).
 - **Open To:** Research engineering collaborations, post-training/inference consulting, and full-time Research Engineer / ML Systems roles.
-- **Links:** [GitHub (`mrAndreyIsachenko/tenet-lab`)](https://github.com/mrAndreyIsachenko/tenet-lab) · [Hugging Face (@tenet-lab)](https://huggingface.co/tenet-lab) · [Zenodo Preprint](https://doi.org/10.5281/zenodo.24845085)
+- **Links:** [GitHub (`mrAndreyIsachenko/tenet-lab`)](https://github.com/mrAndreyIsachenko/tenet-lab) · [Hugging Face (@tenet-lab)](https://huggingface.co/tenet-lab) · [Tenet v4 Preprint (`10.5281/zenodo.24945467`)](https://doi.org/10.5281/zenodo.24945467) · [Lancet & Strata Preprint (`10.5281/zenodo.24845085`)](https://doi.org/10.5281/zenodo.24845085)
