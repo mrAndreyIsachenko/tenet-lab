@@ -1,3 +1,3 @@
 """Small Model Lab (sml) — End-to-End LLM Systems & Applied Research Package."""
 
-__version__ = "0.3.6"
+__version__ = "0.3.7"

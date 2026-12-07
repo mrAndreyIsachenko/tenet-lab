@@ -418,6 +418,7 @@ def _run_compact(argv: Sequence[str]) -> int:
                 target_experts=args.target_experts,
                 diversity_penalty=args.diversity_penalty,
                 activity_profile=profile,
+                revision=args.revision,
             )
         else:
             if not args.output_dir:
@@ -428,6 +429,7 @@ def _run_compact(argv: Sequence[str]) -> int:
                 target_experts=args.target_experts,
                 diversity_penalty=args.diversity_penalty,
                 activity_profile=profile,
+                revision=args.revision,
             )
     except (FileNotFoundError, ValueError) as exc:
         print(f"tenet compact error: {exc}", file=sys.stderr)

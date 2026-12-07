@@ -257,3 +257,38 @@ def test_mtp_moe_layer_is_compacted_for_gguf_parity(tmp_path: Path) -> None:
         out_tensors["model.language_model.layers.0.mlp.shared_expert.down_proj.weight"],
         src["model.language_model.layers.0.mlp.shared_expert.down_proj.weight"],
     )
+
+
+def test_compact_cli_resolves_hf_repo_id_via_snapshot_download(tmp_path: Path, monkeypatch) -> None:
+    import huggingface_hub
+
+    from sml.tenet_cli import main
+
+    root, _ = _packed_checkpoint(tmp_path / "ckpt")
+    calls: list[dict[str, object]] = []
+
+    def _fake_snapshot_download(**kwargs: object) -> str:
+        calls.append(dict(kwargs))
+        return str(root)
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", _fake_snapshot_download)
+
+    out_dir = tmp_path / "compact_out"
+    code = main(
+        [
+            "compact",
+            "Qwen/Qwen3.6-35B-A3B",
+            "--target-experts",
+            "4",
+            "--output-dir",
+            str(out_dir),
+            "--revision",
+            "rev-abc",
+            "--json",
+        ]
+    )
+    assert code == 0
+    assert len(calls) == 1
+    assert calls[0]["repo_id"] == "Qwen/Qwen3.6-35B-A3B"
+    assert calls[0]["revision"] == "rev-abc"
+    assert (out_dir / "compact_report.json").is_file()
