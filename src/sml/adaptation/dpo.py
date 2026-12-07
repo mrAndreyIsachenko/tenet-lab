@@ -35,6 +35,7 @@ from .lora import LoRALinear, _project_delta_orthogonal, _set_submodule
 
 __all__ = [
     "AGENTIC_2D_TARGET_SUFFIXES",
+    "AGENTIC_SWIGLU_GATE_UP_SUFFIXES",
     "DPOConfig",
     "compute_max_basis_releakage",
     "compute_sequence_logprobs_chunked",
@@ -69,6 +70,7 @@ class DPOConfig:
     lm_head_chunk_size: int = 256
     max_grad_norm: float = 1.0
     seed: int = 42
+    include_mlp_gate_up: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -130,6 +132,17 @@ AGENTIC_2D_TARGET_SUFFIXES: frozenset[str] = frozenset(
     }
 )
 
+AGENTIC_SWIGLU_GATE_UP_SUFFIXES: frozenset[str] = frozenset(
+    {
+        "mlp.gate_proj.weight",
+        "mlp.up_proj.weight",
+        "mlp.shared_expert.gate_proj.weight",
+        "mlp.shared_expert.up_proj.weight",
+        "mlp.shared_experts.gate_proj.weight",
+        "mlp.shared_experts.up_proj.weight",
+    }
+)
+
 _VLM_MARKERS = (
     "vision_tower",
     "visual",
@@ -145,14 +158,18 @@ def resolve_agentic_2d_lora_targets(
     *,
     num_hidden_layers: int,
     d_model: int,
+    include_mlp_gate_up: bool = False,
 ) -> list[tuple[str, int, nn.Linear]]:
     """Find the agentic 2D LoRA targets of ``model``.
 
     Returns ``[(module_name, layer_idx, linear_module), ...]`` for every
     ``nn.Linear`` with ``out_features == d_model`` whose weight key matches one
     of :data:`AGENTIC_2D_TARGET_SUFFIXES` under a known layer prefix and whose
-    layer index is inside ``[0, num_hidden_layers)``. VLM vision / audio /
-    projector / MTP subtrees are skipped.
+    layer index is inside ``[0, num_hidden_layers)``. When
+    ``include_mlp_gate_up`` is set, SwiGLU ``gate_proj`` / ``up_proj`` leaves
+    matching :data:`AGENTIC_SWIGLU_GATE_UP_SUFFIXES` are also returned when
+    their ``in_features == d_model`` (they map ``d_model -> d_ff``). VLM vision
+    / audio / projector / MTP subtrees are skipped.
     """
     from ..hub.validator import strip_layer_prefix
 
@@ -170,9 +187,13 @@ def resolve_agentic_2d_lora_targets(
             continue
         if module.weight.ndim != 2:
             continue
-        if module.out_features != d_model:
-            continue
-        if suffix not in AGENTIC_2D_TARGET_SUFFIXES:
+        if suffix in AGENTIC_2D_TARGET_SUFFIXES:
+            if module.out_features != d_model:
+                continue
+        elif include_mlp_gate_up and suffix in AGENTIC_SWIGLU_GATE_UP_SUFFIXES:
+            if module.in_features != d_model:
+                continue
+        else:
             continue
         targets.append((name, layer_idx, module))
     return targets
@@ -467,6 +488,8 @@ def compute_max_basis_releakage(
             if layer_idx is None or layer_idx not in basis_per_layer:
                 continue
             basis = basis_per_layer[layer_idx].to(device=module.lora_b.device, dtype=torch.float32)
+            if module.lora_b.shape[0] != basis.shape[1]:
+                continue
             u = _orthonormal_columns(basis.t().contiguous())  # (d_out, k)
             leak = float((u.t() @ module.lora_b.float()).norm())
             max_leak = max(max_leak, leak)
@@ -524,7 +547,10 @@ def train_subspace_safe_dpo_lora(
 
     # --- Resolve and wrap targets -----------------------------------------------
     targets = resolve_agentic_2d_lora_targets(
-        model, num_hidden_layers=num_hidden_layers, d_model=d_model
+        model,
+        num_hidden_layers=num_hidden_layers,
+        d_model=d_model,
+        include_mlp_gate_up=cfg.include_mlp_gate_up,
     )
     if not targets:
         raise ValueError("no agentic 2D LoRA targets resolved on the model")
@@ -700,7 +726,10 @@ def train_subspace_safe_dpo_lora(
         def _reproject_all() -> None:
             with torch.no_grad():
                 for _, m, layer_idx in lora_modules:
-                    if layer_idx in basis_per_layer:
+                    if (
+                        layer_idx in basis_per_layer
+                        and m.lora_b.shape[0] == basis_per_layer[layer_idx].shape[1]
+                    ):
                         m.lora_b.data.copy_(
                             _project_delta_orthogonal(m.lora_b.data, basis_per_layer[layer_idx])
                         )

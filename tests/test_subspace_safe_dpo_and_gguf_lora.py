@@ -82,6 +82,80 @@ def _toy_layer(d_model: int) -> nn.Module:
     return layer
 
 
+def _toy_layer_ff(d_model: int, d_ff: int, *, include_shared_expert: bool = True) -> nn.Module:
+    """SwiGLU layer whose ``gate``/``up`` map ``d_model -> d_ff`` and ``down`` maps back."""
+    layer = nn.Module()
+    specs = [
+        ("self_attn.q_proj", d_model, d_model),
+        ("self_attn.o_proj", d_model, d_model),
+        ("linear_attn.out_proj", d_model, d_model),
+        ("mlp.gate_proj", d_model, d_ff),
+        ("mlp.up_proj", d_model, d_ff),
+        ("mlp.down_proj", d_ff, d_model),
+    ]
+    if include_shared_expert:
+        specs += [
+            ("mlp.shared_expert.gate_proj", d_model, d_ff),
+            ("mlp.shared_expert.up_proj", d_model, d_ff),
+            ("mlp.shared_expert.down_proj", d_ff, d_model),
+        ]
+    for path, in_features, out_features in specs:
+        parent = layer
+        for part in path.split(".")[:-1]:
+            if not hasattr(parent, part):
+                setattr(parent, part, nn.Module())
+            parent = getattr(parent, part)
+        setattr(parent, path.split(".")[-1], nn.Linear(in_features, out_features, bias=False))
+    return layer
+
+
+def test_resolve_agentic_2d_targets_swiglu_gate_up_keeps_d_ff() -> None:
+    d_model, d_ff, num_layers = 16, 48, 2
+    lm = nn.Module()
+    lm.layers = nn.ModuleList([_toy_layer_ff(d_model, d_ff) for _ in range(num_layers + 1)])
+    root, model = nn.Module(), nn.Module()
+    root.language_model = lm
+    model.model = root
+
+    base_suffixes = (
+        "self_attn.o_proj",
+        "linear_attn.out_proj",
+        "mlp.down_proj",
+        "mlp.shared_expert.down_proj",
+    )
+    base_targets = resolve_agentic_2d_lora_targets(
+        model, num_hidden_layers=num_layers, d_model=d_model, include_mlp_gate_up=False
+    )
+    expected_base = sorted(
+        f"model.language_model.layers.{i}.{s}" for i in range(num_layers) for s in base_suffixes
+    )
+    assert sorted(name for name, _, _ in base_targets) == expected_base
+
+    gate_up_suffixes = (
+        "mlp.gate_proj",
+        "mlp.up_proj",
+        "mlp.shared_expert.gate_proj",
+        "mlp.shared_expert.up_proj",
+    )
+    expanded = resolve_agentic_2d_lora_targets(
+        model, num_hidden_layers=num_layers, d_model=d_model, include_mlp_gate_up=True
+    )
+    expected_expanded = sorted(
+        f"model.language_model.layers.{i}.{s}"
+        for i in range(num_layers)
+        for s in base_suffixes + gate_up_suffixes
+    )
+    assert sorted(name for name, _, _ in expanded) == expected_expanded
+
+    by_name = {name: module for name, _, module in expanded}
+    prefix = "model.language_model.layers.0"
+    assert by_name[f"{prefix}.mlp.gate_proj"].out_features == d_ff
+    assert by_name[f"{prefix}.mlp.up_proj"].out_features == d_ff
+    assert by_name[f"{prefix}.mlp.down_proj"].in_features == d_ff
+    assert by_name[f"{prefix}.mlp.down_proj"].out_features == d_model
+    assert by_name[f"{prefix}.mlp.shared_expert.gate_proj"].out_features == d_ff
+
+
 def test_resolve_agentic_2d_targets_filters_vlm_mtp_and_bounds() -> None:
     d_model, num_layers = 16, 2
     lm = nn.Module()
@@ -610,3 +684,139 @@ def test_export_peft_lora_to_gguf_architectures_and_permutation(tmp_path: Path) 
         peft, qwen_cfg, tmp_path / "roundtrip.gguf", base_gguf_path=shard1
     )
     assert roundtrip["arch"] == "qwen35" and roundtrip["num_modules"] == 1
+
+
+class _ToyFFBody(nn.Module):
+    def __init__(self, vocab: int, d_model: int, d_ff: int, num_layers: int) -> None:
+        super().__init__()
+        self.embed = nn.Embedding(vocab, d_model)
+        self.layers = nn.ModuleList(
+            [_toy_layer_ff(d_model, d_ff, include_shared_expert=False) for _ in range(num_layers)]
+        )
+
+    def forward(self, input_ids, attention_mask=None, use_cache=None):
+        hidden = self.embed(input_ids)
+        for layer in self.layers:
+            gated = torch.tanh(layer.mlp.gate_proj(hidden)) * layer.mlp.up_proj(hidden)
+            hidden = (
+                hidden
+                + layer.self_attn.o_proj(hidden)
+                + layer.mlp.down_proj(gated)
+                + layer.linear_attn.out_proj(hidden)
+            )
+        return SimpleNamespace(last_hidden_state=hidden)
+
+
+class _ToyFFLM(nn.Module):
+    def __init__(
+        self,
+        vocab: int = 64,
+        d_model: int = 16,
+        d_ff: int = 48,
+        num_layers: int = 1,
+    ) -> None:
+        super().__init__()
+        self.config = SimpleNamespace(
+            num_hidden_layers=num_layers,
+            hidden_size=d_model,
+            use_cache=True,
+            text_config=None,
+        )
+        self.model = _ToyFFBody(vocab, d_model, d_ff, num_layers)
+        self.lm_head = nn.Linear(d_model, vocab, bias=False)
+        self.to(torch.bfloat16)
+
+    def get_input_embeddings(self):
+        return self.model.embed
+
+    def gradient_checkpointing_enable(self, gradient_checkpointing_kwargs=None):
+        self.gc = gradient_checkpointing_kwargs
+
+    def forward(self, input_ids, attention_mask=None, use_cache=None):
+        out = self.model(input_ids, attention_mask=attention_mask, use_cache=use_cache)
+        return SimpleNamespace(logits=self.lm_head(out.last_hidden_state))
+
+
+def test_dpo_include_mlp_gate_up_trains_swiglu_and_exports_gguf(tmp_path: Path) -> None:
+    import gguf
+
+    from sml.surgery.gguf_lora import export_peft_lora_to_gguf
+
+    torch.manual_seed(0)
+    d_model, d_ff, num_layers = 16, 48, 1
+    model = _ToyFFLM(vocab=64, d_model=d_model, d_ff=d_ff, num_layers=num_layers)
+    tokenizer = _ToyTokenizer()
+    rows = [
+        {
+            "prompt_messages": [{"role": "user", "content": "q"}],
+            "chosen_text": "zz",
+            "rejected_text": "aa",
+            "require_think": False,
+        }
+    ]
+    basis = {i: torch.randn(2, d_model, dtype=torch.float32) for i in range(num_layers)}
+
+    result = train_subspace_safe_dpo_lora(
+        model,
+        tokenizer,
+        rows,
+        basis,
+        config=DPOConfig(
+            rank=4,
+            alpha=4.0,
+            lr=5e-2,
+            epochs=4,
+            batch_size=1,
+            grad_accum_steps=1,
+            max_seq_len=64,
+            lm_head_chunk_size=16,
+            seed=0,
+            include_mlp_gate_up=True,
+        ),
+        num_hidden_layers=num_layers,
+        d_model=d_model,
+    )
+    assert result["loss_history"][-1] < result["loss_history"][0]
+
+    target_names = set(result["target_layers"])
+    for suffix in ("mlp.gate_proj", "mlp.up_proj", "mlp.down_proj"):
+        assert any(name.endswith(suffix) for name in target_names)
+
+    bundle = save_agentic_peft_bundle(
+        model, tmp_path / "ff_peft", base_model="toy-ff", rank=4, alpha=4.0
+    )
+    saved = load_file(bundle["adapter_model_path"])
+    for name, layer_idx, _ in resolve_agentic_2d_lora_targets(
+        model, num_hidden_layers=num_layers, d_model=d_model, include_mlp_gate_up=True
+    ):
+        b = saved[f"base_model.model.{name}.lora_B.weight"]
+        assert b.dtype == torch.float32
+        if b.shape[0] == basis[layer_idx].shape[1]:
+            u = torch.linalg.qr(basis[layer_idx].t().contiguous()).Q
+            assert float((u.t() @ b).norm()) < 1e-6
+        else:
+            assert b.shape[0] == d_ff
+
+    expected_ffn = (
+        "blk.0.ffn_gate.weight.lora_a",
+        "blk.0.ffn_gate.weight.lora_b",
+        "blk.0.ffn_up.weight.lora_a",
+        "blk.0.ffn_up.weight.lora_b",
+        "blk.0.ffn_down.weight.lora_a",
+        "blk.0.ffn_down.weight.lora_b",
+    )
+    for arch_idx, (cfg, _tag) in enumerate(
+        (
+            ({"model_type": "qwen3_5_text", "num_hidden_layers": num_layers}, "qwen35"),
+            ({"model_type": "gemma4_text", "num_hidden_layers": num_layers}, "gemma4"),
+        )
+    ):
+        out = export_peft_lora_to_gguf(
+            bundle["adapter_model_path"].rsplit("/", 1)[0],
+            cfg,
+            tmp_path / f"ff_{arch_idx}.gguf",
+        )
+        assert out["num_modules"] == 5
+        reader = gguf.GGUFReader(str(tmp_path / f"ff_{arch_idx}.gguf"))
+        exported = {t.name for t in reader.tensors}
+        assert all(key in exported for key in expected_ffn)

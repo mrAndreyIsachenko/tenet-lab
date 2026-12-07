@@ -17,7 +17,13 @@ from sml.surgery.compact import (  # noqa: E402
     compact_moe_checkpoint_streaming,
     plan_moe_compaction,
 )
+from sml.surgery.fit_planner import plan_hardware_fit  # noqa: E402
 from sml.tenet_cli import main  # noqa: E402
+
+_GEMMA4_EXPERTS = 8
+_GEMMA4_HIDDEN = 8  # deliberately equal to num_experts to catch router.scale slicing
+_GEMMA4_MOE_INTER = 6
+_GEMMA4_DENSE_INTER = 10
 
 
 def _write_checkpoint(
@@ -292,3 +298,131 @@ def test_compact_cli_resolves_hf_repo_id_via_snapshot_download(tmp_path: Path, m
     assert calls[0]["repo_id"] == "Qwen/Qwen3.6-35B-A3B"
     assert calls[0]["revision"] == "rev-abc"
     assert (out_dir / "compact_report.json").is_file()
+
+
+def _gemma4_config(**overrides: object) -> dict:
+    text = {
+        "num_experts": _GEMMA4_EXPERTS,
+        "top_k_experts": 6,
+        "enable_moe_block": True,
+        "hidden_size": _GEMMA4_HIDDEN,
+        "num_hidden_layers": 2,
+        "num_attention_heads": 2,
+        "num_key_value_heads": 2,
+        "moe_intermediate_size": _GEMMA4_MOE_INTER,
+        "intermediate_size": _GEMMA4_DENSE_INTER,
+        "vocab_size": 32,
+    }
+    text.update(overrides)
+    return {"architectures": ["Gemma4ForConditionalGeneration"], "text_config": text}
+
+
+def _gemma4_checkpoint(root: Path) -> tuple[Path, dict[str, torch.Tensor]]:
+    torch.manual_seed(13)
+    shards: dict[str, dict[str, torch.Tensor]] = {}
+    for layer in (0, 1):
+        pre = f"model.language_model.layers.{layer}"
+        shards[f"model-0000{layer + 1}-of-00002.safetensors"] = {
+            f"{pre}.router.proj.weight": torch.rand(_GEMMA4_EXPERTS, _GEMMA4_HIDDEN) + 0.5,
+            f"{pre}.router.per_expert_scale": torch.arange(
+                1, _GEMMA4_EXPERTS + 1, dtype=torch.float32
+            ),
+            f"{pre}.router.scale": torch.rand(_GEMMA4_HIDDEN),
+            f"{pre}.experts.gate_up_proj": torch.rand(
+                _GEMMA4_EXPERTS, 2 * _GEMMA4_MOE_INTER, _GEMMA4_HIDDEN
+            )
+            + 0.5,
+            f"{pre}.experts.down_proj": torch.rand(
+                _GEMMA4_EXPERTS, _GEMMA4_HIDDEN, _GEMMA4_MOE_INTER
+            )
+            + 0.5,
+            f"{pre}.mlp.gate_proj.weight": torch.rand(_GEMMA4_DENSE_INTER, _GEMMA4_HIDDEN),
+            f"{pre}.mlp.up_proj.weight": torch.rand(_GEMMA4_DENSE_INTER, _GEMMA4_HIDDEN),
+            f"{pre}.mlp.down_proj.weight": torch.rand(_GEMMA4_HIDDEN, _GEMMA4_DENSE_INTER),
+        }
+    _write_checkpoint(root, shards, _gemma4_config())
+    return root, _load_all(root)
+
+
+def test_gemma4_router_scale_is_not_confused_with_per_expert_scale(tmp_path: Path) -> None:
+    root, src = _gemma4_checkpoint(tmp_path / "gemma4")
+    plan = plan_moe_compaction(root, target_experts=4)
+    assert plan["num_experts"] == _GEMMA4_EXPERTS
+    assert plan["layer_count"] == 2
+    assert plan["params_after"] < plan["params_before"]
+    for layer in ("0", "1"):
+        keep = plan["layers"][layer]["keep_indices"]
+        assert len(keep) == 4
+        per_expert_scale = src[f"model.language_model.layers.{layer}.router.per_expert_scale"]
+        assert torch.equal(per_expert_scale, torch.arange(1, 9, dtype=torch.float32))
+
+
+def test_gemma4_compact_slices_router_experts_and_keeps_dense_mlp(tmp_path: Path) -> None:
+    root, src = _gemma4_checkpoint(tmp_path / "gemma4")
+    out = tmp_path / "gemma4-out"
+    report = compact_moe_checkpoint_streaming(root, out, target_experts=4)
+    dst = _load_all(out)
+
+    expected_shapes = {
+        "router.proj.weight": (4, _GEMMA4_HIDDEN),
+        "router.per_expert_scale": (4,),
+        "experts.gate_up_proj": (4, 2 * _GEMMA4_MOE_INTER, _GEMMA4_HIDDEN),
+        "experts.down_proj": (4, _GEMMA4_HIDDEN, _GEMMA4_MOE_INTER),
+    }
+    untouched = (
+        "router.scale",
+        "mlp.gate_proj.weight",
+        "mlp.up_proj.weight",
+        "mlp.down_proj.weight",
+    )
+    for layer in ("0", "1"):
+        pre = f"model.language_model.layers.{layer}"
+        keep = report["layers"][layer]["keep_indices"]
+        assert len(keep) == 4
+        for suffix, shape in expected_shapes.items():
+            name = f"{pre}.{suffix}"
+            assert tuple(dst[name].shape) == shape
+            assert torch.equal(dst[name], src[name][keep])
+        for suffix in untouched:
+            name = f"{pre}.{suffix}"
+            assert tuple(dst[name].shape) == tuple(src[name].shape)
+            assert torch.equal(dst[name], src[name])
+
+    config = json.loads((out / "config.json").read_text(encoding="utf-8"))
+    assert config["text_config"]["num_experts"] == 4
+    assert config["text_config"]["top_k_experts"] == 4
+    assert config["text_config"]["enable_moe_block"] is True
+
+
+def _gemma4_fit_config(root: Path, *, enable_moe_block: bool) -> Path:
+    text = {
+        "num_experts": _GEMMA4_EXPERTS,
+        "top_k_experts": 6,
+        "hidden_size": 512,
+        "num_hidden_layers": 40,
+        "num_attention_heads": 8,
+        "num_key_value_heads": 8,
+        "moe_intermediate_size": 256,
+        "intermediate_size": 1024,
+        "vocab_size": 1024,
+        "enable_moe_block": enable_moe_block,
+    }
+    root.mkdir(parents=True, exist_ok=True)
+    config = {"architectures": ["Gemma4ForConditionalGeneration"], "text_config": text}
+    (root / "config.json").write_text(json.dumps(config), encoding="utf-8")
+    return root
+
+
+def test_fit_planner_reads_top_k_experts_and_budgets_parallel_dense_mlp(tmp_path: Path) -> None:
+    with_dense = _gemma4_fit_config(tmp_path / "gemma4-fit", enable_moe_block=True)
+    without_dense = _gemma4_fit_config(tmp_path / "gemma4-fit-dense-off", enable_moe_block=False)
+
+    plan = plan_hardware_fit(with_dense, vram_gib=8, quant="Q4_K_M")
+    baseline = plan_hardware_fit(without_dense, vram_gib=8, quant="Q4_K_M")
+
+    assert plan["is_moe"] is True
+    assert plan["num_experts"] == _GEMMA4_EXPERTS
+    assert plan["num_experts_per_tok"] == 6
+    # 40 layers * 3 * hidden(512) * dense_inter(1024) == 0.0629B parallel dense MLP.
+    assert plan["params_before_b"] - baseline["params_before_b"] == pytest.approx(0.06, abs=0.01)
+    assert plan["params_before_b"] > baseline["params_before_b"]

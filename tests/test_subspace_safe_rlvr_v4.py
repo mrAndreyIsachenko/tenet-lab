@@ -62,18 +62,24 @@ class _HybridLayer(nn.Module):
         super().__init__()
         self.self_attn = nn.Module()
         self.self_attn.o_proj = nn.Linear(d_model, d_model, bias=False)
+        d_ff = d_model * 2
         self.linear_attn = nn.Module()
         self.linear_attn.out_proj = nn.Linear(d_model, d_model, bias=False)
         self.mlp = nn.Module()
         self.mlp.shared_expert = nn.Module()
-        self.mlp.shared_expert.down_proj = nn.Linear(d_model, d_model, bias=False)
+        self.mlp.shared_expert.gate_proj = nn.Linear(d_model, d_ff, bias=False)
+        self.mlp.shared_expert.up_proj = nn.Linear(d_model, d_ff, bias=False)
+        self.mlp.shared_expert.down_proj = nn.Linear(d_ff, d_model, bias=False)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        gated = torch.nn.functional.silu(
+            self.mlp.shared_expert.gate_proj(x)
+        ) * self.mlp.shared_expert.up_proj(x)
         return (
             x
             + 0.2 * self.self_attn.o_proj(x)
             + 0.2 * self.linear_attn.out_proj(x)
-            + 0.2 * self.mlp.shared_expert.down_proj(torch.tanh(x))
+            + 0.2 * self.mlp.shared_expert.down_proj(gated)
         )
 
 
@@ -369,3 +375,38 @@ def test_subspace_safe_rlvr_zero_releakage_and_dpo_warmstart_pipeline(
     soup_direct = interpolate_subspace_safe_lora_soup(fresh_model, snap, basis, soup_alpha=0.50)
     assert soup_direct["interpolated_modules"] == len(snap)
     assert soup_direct["max_releakage"] < 1e-5
+
+    swiglu_model = _TinyHybridCausalLM(vocab_size=256, d_model=d_model, num_layers=2)
+    monkeypatch.setattr(
+        "scripts.run_agentic_coder_foundry._load_model_and_tokenizer",
+        lambda _m: (swiglu_model, tokenizer, swiglu_model.config),
+    )
+    swiglu_out = tmp_path / "stage2_swiglu_out"
+    rc_swiglu = run_tenet_v4_stage2.main(
+        [
+            "--tenet-model",
+            str(ckpt_dir),
+            "--dpo-dataset-dir",
+            str(dpo_dir),
+            "--rlvr-dataset-dir",
+            str(rlvr_dir),
+            "--out-dir",
+            str(swiglu_out),
+            "--rank",
+            "4",
+            "--alpha",
+            "4.0",
+            "--grad-accum-steps",
+            "1",
+            "--soup-alpha",
+            "0.75",
+            "--include-mlp-gate-up",
+        ]
+    )
+    assert rc_swiglu == 0
+    swiglu_summary = json.loads((swiglu_out / "stage2_summary.json").read_text(encoding="utf-8"))
+    assert swiglu_summary["orthogonality_ok"] is True
+    assert swiglu_summary["reloaded_max_releakage"] < 1e-5
+    assert swiglu_summary["lora_soup"]["interpolated_modules"] == 10
+    assert swiglu_summary["lora_soup"]["max_releakage"] < 1e-5
+    assert swiglu_summary["gguf"]["num_modules"] == 10
