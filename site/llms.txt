@@ -5,7 +5,11 @@
 ## Quickstart (`tenet` CLI)
 
 ```bash
-pip install tenet-lab
+pip install -U tenet-lab
+
+# 0. Hardware & GGUF quantization precision audit (<90ms zero-torch startup):
+tenet doctor
+tenet inspect tenet-lab/Tenet-Gemma-4-14B-A4B-Compact-Terse-Unslop-v4-GGUF
 
 # 1. Zero-torch SFT/DPO dataset linter (<think> boundaries, boilerplate density, MCP/diff checks):
 tenet lint ./my_dataset.jsonl --json
@@ -34,7 +38,7 @@ tenet llama-args 35b-a3b --vram 24 --ctx-size 8192
 
 ## Products, Legal & Ecosystem Links
 
-- [Tenet Lab Website & Pricing](https://tenet-lab.org/#pricing): Community CLI (`$0`), AppSec Pro offline bundles (`$39–$79 USD`), and Foundry credits (`$10–$200 USD`)
+- [Tenet Lab Website & Pricing](https://tenet-lab.org/#pricing): Community CLI (`$0`), AppSec Pro offline bundles (`$39–$149 USD`), and Foundry credits (`$10–$200 USD`)
 - [Tenet Foundry](https://foundry.tenet-lab.org/): Online zero-LLM Contrastive SFT/DPO Dataset Linter & Stage-2 subspace-safe LoRA foundry
 - [Terms of Service & Acceptable Use](https://tenet-lab.org/terms.html) | [Privacy Policy](https://tenet-lab.org/privacy.html) | [Refund Policy](https://tenet-lab.org/refunds.html)
 - [PyPI: tenet-lab](https://pypi.org/project/tenet-lab/) | [GitHub: mrAndreyIsachenko/tenet-lab](https://github.com/mrAndreyIsachenko/tenet-lab)
