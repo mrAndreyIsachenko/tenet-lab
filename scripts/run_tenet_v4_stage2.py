@@ -66,6 +66,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="In-memory SecGym v0.1 train episode count when --rlvr-dataset-dir is omitted",
     )
     io_g.add_argument(
+        "--include-mlp-gate-up",
+        action="store_true",
+        help=(
+            "Expand Stage-2 2D LoRA targets to full SwiGLU triad (gate_proj + up_proj + "
+            "down_proj) without altering d_ff."
+        ),
+    )
+    io_g.add_argument(
         "--secgym-eval-count",
         type=int,
         default=16,
@@ -187,6 +195,7 @@ def run_stage2_v4_pipeline(args: argparse.Namespace) -> dict[str, Any]:
             max_seq_len=args.max_seq_len,
             seed=args.seed,
             nll_weight=args.dpo_nll_weight,
+            include_mlp_gate_up=bool(getattr(args, "include_mlp_gate_up", False)),
         )
         dpo_result = train_subspace_safe_dpo_lora(
             model,
@@ -253,6 +262,7 @@ def run_stage2_v4_pipeline(args: argparse.Namespace) -> dict[str, Any]:
         temperature=args.temperature,
         max_cot_words=args.max_cot_words,
         seed=args.seed,
+        include_mlp_gate_up=bool(getattr(args, "include_mlp_gate_up", False)),
     )
     rlvr_result = train_subspace_safe_rlvr_lora(
         model,
@@ -295,6 +305,11 @@ def run_stage2_v4_pipeline(args: argparse.Namespace) -> dict[str, Any]:
             layer_idx, _suffix = split
             basis = basis_per_layer.get(layer_idx)
             if basis is None:
+                continue
+            # Gate/up LoRA B tensors are (d_ff, rank); the basis lives in
+            # d_model space, so only residual writers (d_ff == d_model) can be
+            # projected onto q without a dimension mismatch.
+            if tensor.shape[0] != basis.shape[1]:
                 continue
             q, _ = torch.linalg.qr(basis.t().contiguous().float())
             leak = float((q.t() @ tensor.float()).norm())

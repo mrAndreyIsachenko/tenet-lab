@@ -121,6 +121,20 @@ def _int_setting(cfg: dict[str, Any], key: str, default: int) -> int:
     return value if value > 0 else default
 
 
+def _first_int(configs: tuple[dict[str, Any], ...], keys: tuple[str, ...], default: int) -> int:
+    for cfg in configs:
+        if not isinstance(cfg, dict):
+            continue
+        for key in keys:
+            try:
+                value = int(cfg.get(key))
+            except (TypeError, ValueError):
+                continue
+            if value > 0:
+                return value
+    return default
+
+
 def plan_hardware_fit(
     model_or_path: str | Path,
     *,
@@ -167,11 +181,10 @@ def plan_hardware_fit(
     num_experts = _max_int_setting(
         ("num_experts", "num_local_experts", "n_routed_experts"), raw_cfg, text_cfg
     )
-    num_experts_per_tok = int(
-        text_cfg.get("num_experts_per_tok")
-        or text_cfg.get("num_selected_experts")
-        or text_cfg.get("top_k")
-        or min(8, max(1, num_experts))
+    num_experts_per_tok = _first_int(
+        (text_cfg, raw_cfg),
+        ("num_experts_per_tok", "top_k_experts", "num_selected_experts", "top_k"),
+        8 if num_experts > 1 else 0,
     )
     num_mtp_layers = int(
         text_cfg.get("num_nextn_predict_layers") or raw_cfg.get("num_nextn_predict_layers") or 0
@@ -194,6 +207,9 @@ def plan_hardware_fit(
         non_routed_params = embd_params + float(moe_block_count) * (
             attn_per_layer + 3.0 * hidden * float(shared_inter)
         )
+        parallel_dense = bool(text_cfg.get("enable_moe_block") or raw_cfg.get("enable_moe_block"))
+        if parallel_dense and dense_inter > 0 and shared_inter == 0:
+            non_routed_params += float(moe_block_count) * 3.0 * hidden * float(dense_inter)
         per_expert_params = float(moe_block_count) * (
             3.0 * hidden * float(moe_inter) + float(hidden)
         )

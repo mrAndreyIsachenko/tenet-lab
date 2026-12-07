@@ -90,6 +90,7 @@ class RLVRConfig:
     lm_head_chunk_size: int = 256
     max_grad_norm: float = 1.0
     seed: int = 42
+    include_mlp_gate_up: bool = False
 
 
 def _parse_json_list(val: Any) -> list[Any]:
@@ -310,6 +311,7 @@ def wrap_or_collect_agentic_2d_lora(
     d_model: int,
     rank: int = 8,
     alpha: float = 8.0,
+    include_mlp_gate_up: bool = False,
 ) -> tuple[list[tuple[str, LoRALinear, int]], dict[str, int]]:
     """Wrap 2D output projections in ``LoRALinear`` or reuse existing Stage-2a wrappers."""
     from ..hub.validator import strip_layer_prefix
@@ -327,17 +329,23 @@ def wrap_or_collect_agentic_2d_lora(
             module.lora_b.requires_grad_(True)
             existing.append((name, module, layer_idx))
 
-    if existing:
+    if existing and not include_mlp_gate_up:
         return existing, {name: l_idx for name, _, l_idx in existing}
 
     targets = resolve_agentic_2d_lora_targets(
-        model, num_hidden_layers=num_hidden_layers, d_model=d_model
+        model,
+        num_hidden_layers=num_hidden_layers,
+        d_model=d_model,
+        include_mlp_gate_up=include_mlp_gate_up,
     )
-    if not targets:
+    if not targets and not existing:
         raise ValueError("no agentic 2D LoRA targets resolved on the model")
 
-    wrapped_list: list[tuple[str, LoRALinear, int]] = []
+    wrapped_list: list[tuple[str, LoRALinear, int]] = list(existing)
+    existing_names = {name for name, _, _ in existing}
     for name, layer_idx, mod in targets:
+        if name in existing_names:
+            continue
         wrapped = LoRALinear(mod, rank=rank, alpha=alpha, dropout=0.0, lora_dtype=torch.float32)
         _set_submodule(model, name, wrapped)
         wrapped_list.append((name, wrapped, layer_idx))
@@ -395,7 +403,7 @@ def interpolate_subspace_safe_lora_soup(
         match = re.search(r"layers\.(\d+)", name)
         layer_idx = int(match.group(1)) if match is not None else None
         ul = basis_per_layer.get(layer_idx) if layer_idx is not None else None
-        if ul is not None:
+        if ul is not None and ul.shape[-1] == b_new.shape[0]:
             ul_f = ul.float().cpu()
             b_new = _project_delta_orthogonal(b_new, ul_f)
             # ``basis_per_layer`` stores rows as forbidden directions (k, d_out);
@@ -554,6 +562,7 @@ def train_subspace_safe_rlvr_lora(
         d_model=d_model,
         rank=cfg.rank,
         alpha=cfg.alpha,
+        include_mlp_gate_up=cfg.include_mlp_gate_up,
     )
     for _, m, _ in lora_modules:
         m.lora_a.requires_grad_(True)
@@ -605,7 +614,11 @@ def train_subspace_safe_rlvr_lora(
     def _project_grads_orthogonal() -> None:
         with torch.no_grad():
             for _, m, layer_idx in lora_modules:
-                if layer_idx in basis_per_layer and m.lora_b.grad is not None:
+                if (
+                    layer_idx in basis_per_layer
+                    and m.lora_b.grad is not None
+                    and m.lora_b.shape[0] == basis_per_layer[layer_idx].shape[1]
+                ):
                     m.lora_b.grad.copy_(
                         _project_delta_orthogonal(m.lora_b.grad, basis_per_layer[layer_idx])
                     )
@@ -613,7 +626,10 @@ def train_subspace_safe_rlvr_lora(
     def _reproject_weights_orthogonal() -> None:
         with torch.no_grad():
             for _, m, layer_idx in lora_modules:
-                if layer_idx in basis_per_layer:
+                if (
+                    layer_idx in basis_per_layer
+                    and m.lora_b.shape[0] == basis_per_layer[layer_idx].shape[1]
+                ):
                     m.lora_b.data.copy_(
                         _project_delta_orthogonal(m.lora_b.data, basis_per_layer[layer_idx])
                     )

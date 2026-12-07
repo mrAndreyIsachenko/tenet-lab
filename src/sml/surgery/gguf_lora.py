@@ -91,6 +91,12 @@ _STEM_FALLBACK: dict[str, str] = {
     "mlp.down_proj": "ffn_down",
     "mlp.shared_expert.down_proj": "ffn_down_shexp",
     "mlp.shared_experts.down_proj": "ffn_down_shexp",
+    "mlp.gate_proj": "ffn_gate",
+    "mlp.up_proj": "ffn_up",
+    "mlp.shared_expert.gate_proj": "ffn_gate_shexp",
+    "mlp.shared_experts.gate_proj": "ffn_gate_shexp",
+    "mlp.shared_expert.up_proj": "ffn_up_shexp",
+    "mlp.shared_experts.up_proj": "ffn_up_shexp",
 }
 
 _SHARD_RE = re.compile(r"^(.*)-(\d{5})-of-(\d{5})\.gguf$")

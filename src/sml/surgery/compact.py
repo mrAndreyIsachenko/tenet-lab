@@ -24,13 +24,23 @@ _LAYER_RE = re.compile(
 _MTP_LAYER_RE = re.compile(
     r"^(?:model\.language_model\.|language_model\.|model\.)?mtp\.layers\.(\d+)\."
 )
-_ROUTER_RE = re.compile(r"^(?P<base>.*\.mlp\.(?:gate|router)(?:\.proj)?)\.(?P<kind>weight|bias)$")
-_BIAS_RE = re.compile(r"^.*\.mlp\.gate\.e_score_correction_bias$")
-_EXPERT_2D_RE = re.compile(r"^(?P<base>.*\.mlp\.experts)\.(?P<e>\d+)\.(?P<rest>.+)$")
-_EXPERT_3D_RE = re.compile(
-    r"^(?P<base>.*\.mlp\.experts)\.(?P<proj>[^.]+)(?:\.(?P<kind>weight|scales|biases))?$"
+_ROUTER_RE = re.compile(
+    r"^(?P<base>.*\.(?:mlp\.)?(?:gate|router)(?:\.proj)?)\.(?P<kind>weight|bias)$"
 )
-_GATES = (".mlp.gate.weight", ".mlp.router.weight", ".mlp.router.proj.weight")
+_BIAS_RE = re.compile(r"^.*\.(?:mlp\.)?gate\.e_score_correction_bias$")
+_PER_EXPERT_SCALE_RE = re.compile(r"^.*\.(?:mlp\.)?router\.per_expert_scale$")
+_EXPERT_2D_RE = re.compile(r"^(?P<base>.*\.(?:mlp\.)?experts)\.(?P<e>\d+)\.(?P<rest>.+)$")
+_EXPERT_3D_RE = re.compile(
+    r"^(?P<base>.*\.(?:mlp\.)?experts)\.(?P<proj>[^.]+)(?:\.(?P<kind>weight|scales|biases))?$"
+)
+_GATES = (
+    ".mlp.gate.weight",
+    ".mlp.router.weight",
+    ".mlp.router.proj.weight",
+    ".router.proj.weight",
+    ".router.weight",
+    ".gate.weight",
+)
 _DOWNS = ("down_proj", "w2_weight")
 _FROZEN = (
     "shared_expert",
@@ -144,14 +154,17 @@ def _layer_weights(model_dir: Path, where, shapes, layer: str, experts: int):
     import torch
 
     keys = [k for k in shapes if _layer_of(k) == layer and not _is_frozen(k)]
-    gate_key = next(
-        (
-            next((k for k in keys if k.endswith(s)), None)
-            for s in _GATES
-            if any(k.endswith(s) for k in keys)
-        ),
-        None,
-    )
+    candidates = [
+        k for k in keys if _ROUTER_RE.match(k) and shapes.get(k) and shapes[k][0] == experts
+    ]
+    gate_key = None
+    for suffix in sorted(_GATES, key=len, reverse=True):
+        hit = next((k for k in candidates if k.endswith(suffix)), None)
+        if hit is not None:
+            gate_key = hit
+            break
+    if gate_key is None and candidates:
+        gate_key = candidates[0]
     if gate_key is None:
         raise ValueError(f"layer {layer}: router gate weight not found")
     gate = _get(model_dir, where, gate_key)
@@ -162,6 +175,12 @@ def _layer_weights(model_dir: Path, where, shapes, layer: str, experts: int):
     bias_key = next((k for k in keys if _BIAS_RE.match(k)), None)
     if bias_key is not None:
         g_norm = g_norm + _get(model_dir, where, bias_key)
+    scale_key = next(
+        (k for k in keys if _PER_EXPERT_SCALE_RE.match(k) and shapes.get(k) == (experts,)),
+        None,
+    )
+    if scale_key is not None:
+        g_norm = g_norm * _get(model_dir, where, scale_key).abs().clamp_min(1e-6)
     w_norm = torch.zeros(experts, dtype=torch.float32)
     packed = False
     for key, shape in shapes.items():
@@ -322,7 +341,12 @@ def plan_moe_compaction(
         elif (
             shape
             and shape[0] == experts
-            and (_ROUTER_RE.match(key) or _BIAS_RE.match(key) or _EXPERT_3D_RE.match(key))
+            and (
+                _ROUTER_RE.match(key)
+                or _BIAS_RE.match(key)
+                or _EXPERT_3D_RE.match(key)
+                or (len(shape) == 1 and _PER_EXPERT_SCALE_RE.match(key))
+            )
         ):
             after += _numel((target_experts, *shape[1:]))
         else:
@@ -354,7 +378,11 @@ def _transform(name: str, tensor, keep_map: dict[str, set[int]], experts: int) -
         if old not in keep_map[str(layer)]:
             return []
         return [(f"{match2d.group('base')}.{ordered.index(old)}.{match2d.group('rest')}", tensor)]
-    if _ROUTER_RE.match(name) or _BIAS_RE.match(name):
+    if (
+        _ROUTER_RE.match(name)
+        or _BIAS_RE.match(name)
+        or (len(tensor.shape) == 1 and _PER_EXPERT_SCALE_RE.match(name))
+    ):
         return (
             [(name, tensor[ordered].contiguous())]
             if tensor.shape and tensor.shape[0] == experts
@@ -432,9 +460,9 @@ def compact_moe_checkpoint_streaming(
         for name in _EXPORT_KEYS:
             if name in section:
                 section[name] = target_experts
-        per_tok = section.get("num_experts_per_tok")
-        if isinstance(per_tok, int) and not isinstance(per_tok, bool):
-            section["num_experts_per_tok"] = min(per_tok, target_experts)
+        for key_tok in ("num_experts_per_tok", "top_k_experts"):
+            if key_tok in section and section[key_tok] is not None:
+                section[key_tok] = min(int(section[key_tok]), target_experts)
     (out_path / "config.json").write_text(
         json.dumps(config, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
