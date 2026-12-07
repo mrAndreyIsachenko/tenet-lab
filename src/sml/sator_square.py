@@ -57,7 +57,7 @@ def _resolve_version(package: str = "tenet-lab") -> str:
     try:
         return pkg_version(package)
     except PackageNotFoundError:
-        return "0.3.7"
+        return "0.3.8"
 
 
 def resolve_active_index(tool: str = "tenet") -> int:
@@ -166,14 +166,24 @@ def render_square_frame(
     quick.add_column(style=ZINC_MID)
     if active_entry.binary == "tenet":
         rows = (
-            ("<hf-repo-or-dir>", "1-command router-selective & <think>-safe surgery"),
-            ("<model> --pareto", "Interactive 5-trial Pareto frontier & Split-Chat"),
             (
-                "<model> --export-lora --lora-format gguf",
-                "Zero-RAM native GGUF LoRA adapter for llama.cpp",
+                "fit <hf-repo> [--vram 12]",
+                "Zero-download VRAM & MoE expert sizer for Ollama / GGUF",
             ),
-            ("llama-args 35b-a3b --vram 24", "Compute Strata hybrid VRAM/RAM flags"),
-            ("--help", "Show all presets, LoRA & quantization flags"),
+            (
+                "compact <hf-repo> --fit-vram 12 --ollama <tag>",
+                "Stream-prune MoE experts, CKA-GGUF & Ollama Modelfile",
+            ),
+            (
+                "quant <dir-or-recipe> --execute --modelfile",
+                "CKA-GGUF (--tensor-type) & Strata-MLX quantization",
+            ),
+            ("llama-args <model-or-gguf>", "Auto-VRAM Strata hybrid VRAM/RAM offload flags"),
+            (
+                "<hf-repo-or-dir> [--export-lora]",
+                "1-command router-selective & <think>-safe surgery",
+            ),
+            ("--help", "Show all subcommands, presets, LoRA & Ollama/GGUF flags"),
         )
         for flags, desc in rows:
             cmd_txt = Text("  ")

@@ -290,6 +290,10 @@ class LlamaOffloadPlan:
         }
 
 
+_DRM_SYSFS_ROOT = Path("/sys/class/drm")
+_PROC_MEMINFO_PATH = Path("/proc/meminfo")
+
+
 def detect_local_vram_gib(backend: str = "auto") -> tuple[float, str]:
     """Return ``(vram_gib, resolved_backend)`` without allocating GPU memory."""
     norm = (backend or "auto").strip().lower()
@@ -304,8 +308,47 @@ def detect_local_vram_gib(backend: str = "auto") -> tuple[float, str]:
                     return round(total_bytes / _GIB, 2), "cuda"
         except Exception:
             pass
+        try:
+            out = subprocess.check_output(
+                [
+                    "nvidia-smi",
+                    "--query-gpu=memory.total",
+                    "--format=csv,noheader,nounits",
+                ],
+                text=True,
+                stderr=subprocess.DEVNULL,
+                timeout=2,
+            )
+            total_mib = 0.0
+            for line in out.splitlines():
+                try:
+                    value = float(line.strip())
+                except ValueError:
+                    continue
+                if value > 0:
+                    total_mib += value
+            if total_mib > 0:
+                return round(total_mib / 1024.0, 2), "cuda"
+        except Exception:
+            pass
         if norm == "cuda":
             return 24.0, "cuda"
+
+    if norm in ("auto", "vulkan", "rocm") and (
+        sys.platform != "darwin" or norm in ("vulkan", "rocm")
+    ):
+        total_bytes = 0
+        for entry in sorted(_DRM_SYSFS_ROOT.glob("card*/device/mem_info_vram_total")):
+            try:
+                value = int(entry.read_text(encoding="utf-8").strip())
+            except (OSError, ValueError):
+                continue
+            if value >= 512 * 1024 * 1024:
+                total_bytes += value
+        if total_bytes > 0:
+            return round(total_bytes / _GIB, 2), ("rocm" if norm == "rocm" else "vulkan")
+        if norm in ("vulkan", "rocm"):
+            return 24.0, norm
 
     if norm in ("auto", "metal", "mlx") and sys.platform == "darwin":
         resolved = "mlx" if norm == "mlx" else "metal"
@@ -327,6 +370,19 @@ def detect_local_vram_gib(backend: str = "auto") -> tuple[float, str]:
             except (OSError, ValueError):
                 pass
         return 24.0, resolved
+
+    if norm in ("auto", "cpu") and _PROC_MEMINFO_PATH.is_file():
+        try:
+            match = re.search(
+                r"MemTotal:\s+(\d+)\s+kB",
+                _PROC_MEMINFO_PATH.read_text(encoding="utf-8"),
+            )
+            if match:
+                kb = int(match.group(1))
+                if kb > 0:
+                    return round((kb * 1024 * 0.75) / _GIB, 2), "cpu"
+        except OSError:
+            pass
 
     return 24.0, ("cuda" if norm == "auto" else norm)
 

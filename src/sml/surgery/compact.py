@@ -462,10 +462,57 @@ def build_compact_parser() -> argparse.ArgumentParser:
         "model_dir",
         help="Local checkpoint directory or Hugging Face 'namespace/repo' ID",
     )
-    parser.add_argument("--target-experts", type=int, required=True)
+    parser.add_argument("--target-experts", type=int, default=None)
     parser.add_argument("--output-dir", default=None)
     parser.add_argument("--diversity-penalty", type=float, default=0.15)
     parser.add_argument("--profile-json", default=None)
+    parser.add_argument(
+        "--fit-vram",
+        default=None,
+        help="Auto-solve target experts for VRAM budget in GiB (e.g. 12, 16, or 'auto')",
+    )
+    parser.add_argument(
+        "--quant",
+        default="Q4_K_M",
+        help="Target GGUF quant for --fit-vram / --export-gguf (default: Q4_K_M)",
+    )
+    parser.add_argument(
+        "--ctx-size",
+        type=int,
+        default=16384,
+        help="Context window for --fit-vram / Modelfile (default: 16384)",
+    )
+    parser.add_argument(
+        "--modelfile",
+        action="store_true",
+        help="Write an Ollama Modelfile into --output-dir",
+    )
+    parser.add_argument(
+        "--export-gguf",
+        nargs="?",
+        const="AUTO",
+        default=None,
+        help="Convert & quantize compacted checkpoint to CKA-GGUF (e.g. Q4_K_M)",
+    )
+    parser.add_argument(
+        "--ollama",
+        default=None,
+        help="Create local Ollama model with this tag (implies --export-gguf if not set)",
+    )
+    parser.add_argument(
+        "--terse",
+        action="store_true",
+        help="Include concise anti-slop SYSTEM prompt in generated Ollama Modelfile",
+    )
+    parser.add_argument(
+        "--convert-script",
+        default=None,
+        help="Explicit path to llama.cpp convert_hf_to_gguf.py",
+    )
+    parser.add_argument("--quantize-bin", default="llama-quantize", help="llama-quantize binary")
+    parser.add_argument(
+        "--imatrix", default=None, help="Optional imatrix file for GGUF quantization"
+    )
     parser.add_argument(
         "--revision",
         default=None,
