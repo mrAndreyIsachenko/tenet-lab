@@ -71,7 +71,7 @@
         "offers": {
           "@type": "AggregateOffer",
           "lowPrice": "0",
-          "highPrice": "79",
+          "highPrice": "149",
           "priceCurrency": "USD"
         }
       },
@@ -203,6 +203,83 @@
       color: var(--accent);
       border: 1px solid #d5dfec;
     }
+    button.pill-cta, a.pill-cta {
+      display: inline-block;
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 5px 11px;
+      border-radius: 4px;
+      background: var(--accent);
+      color: #ffffff;
+      border: 1px solid var(--accent);
+      cursor: pointer;
+      text-decoration: none;
+      transition: opacity 0.15s ease;
+    }
+    button.pill-cta:hover, a.pill-cta:hover {
+      opacity: 0.9;
+      text-decoration: none;
+    }
+    button.pill-cta.secondary {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid #c2d1e5;
+    }
+    dialog.license-modal {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 24px 26px;
+      max-width: 480px;
+      width: calc(100% - 32px);
+      background: var(--surface);
+      color: var(--ink);
+      box-shadow: 0 18px 44px rgba(22, 24, 29, 0.18);
+    }
+    dialog.license-modal::backdrop {
+      background: rgba(22, 24, 29, 0.45);
+    }
+    .modal-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      margin-bottom: 10px;
+    }
+    .modal-close {
+      background: transparent;
+      border: none;
+      font-size: 20px;
+      line-height: 1;
+      color: var(--muted);
+      cursor: pointer;
+      padding: 2px 6px;
+    }
+    .modal-field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      margin-top: 12px;
+      font-size: 13.5px;
+    }
+    .modal-field input, .modal-field select {
+      font-family: inherit;
+      font-size: 14px;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      background: #ffffff;
+      color: var(--ink);
+    }
+    .modal-status {
+      margin-top: 12px;
+      padding: 10px 12px;
+      border-radius: 5px;
+      background: var(--accent-soft);
+      border: 1px solid #d5dfec;
+      font-size: 13px;
+      display: none;
+    }
     code, pre {
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       font-size: 13.5px;
@@ -316,6 +393,11 @@
             <code>SEARCH/REPLACE</code> remediation patches for SQLi, Broken Auth, SSRF, and Path Traversal on private repositories offline.
           </p>
           <div class="pill-row">
+            <button type="button" class="pill-cta" onclick="openLicenseModal('edge_4b')">Edge-4B Pro &middot; $39</button>
+            <button type="button" class="pill-cta" onclick="openLicenseModal('compact_16b')">Compact-16B Pro &middot; $49</button>
+            <button type="button" class="pill-cta secondary" onclick="openLicenseModal('team_5seat')">5-Seat Team &middot; $149</button>
+          </div>
+          <div class="pill-row" style="margin-top: 8px;">
             <span class="pill">Instant Digital Delivery</span>
             <a class="pill" href="/refunds.html">14-Day Refund Guarantee</a>
           </div>
@@ -505,5 +587,124 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
       </div>
     </footer>
   </div>
+
+  <dialog id="license-modal" class="license-modal" aria-labelledby="license-modal-title">
+    <div class="modal-header">
+      <div>
+        <p id="license-modal-title" class="paper-title" style="margin: 0;">Reserve Tenet AppSec Pro (v4.0)</p>
+        <p class="meta" style="margin: 2px 0 0;">One-Time Perpetual License &middot; 14-Day Refund Guarantee</p>
+      </div>
+      <button type="button" class="modal-close" aria-label="Close" onclick="closeLicenseModal()">&times;</button>
+    </div>
+    <p style="font-size: 13.5px; color: var(--muted); margin: 0 0 8px;">
+      Automated Merchant of Record card checkout is finalizing onboarding. Reserve your bundle below to receive your instant download link (+ <strong>20% early-adopter discount</strong>) or request a direct B2B invoice today.
+    </p>
+    <form id="license-form" onsubmit="submitLicenseRequest(event)">
+      <div class="modal-field">
+        <label for="license-tier"><strong>License Tier</strong></label>
+        <select id="license-tier" onchange="syncTierSummary()">
+          <option value="edge_4b">Edge-4B AppSec Pro (v4.0) — $39 USD (1 Developer)</option>
+          <option value="compact_16b">Compact-16B-A3B AppSec Pro (v4.0) — $49 USD (1 Developer)</option>
+          <option value="team_5seat">5-Seat Team AppSec Pro Pack (v4.0) — $149 USD (Edge-4B + Compact-16B)</option>
+        </select>
+      </div>
+      <p id="license-tier-desc" style="font-size: 12.5px; color: var(--muted); margin: 8px 0 0;"></p>
+      <div class="modal-field">
+        <label for="license-email"><strong>Work or Developer Email</strong></label>
+        <input id="license-email" type="email" required placeholder="you@company.com">
+      </div>
+      <div class="modal-field">
+        <label for="license-note"><strong>Optional Note (IDE / Hardware / Company Name for Invoice)</strong></label>
+        <input id="license-note" type="text" placeholder="e.g. MacBook M3 24GB, Roo Code / Direct B2B invoice">
+      </div>
+      <div class="pill-row" style="margin-top: 16px;">
+        <button type="submit" class="pill-cta" style="padding: 8px 14px; font-size: 13.5px;">Reserve License / Request Invoice &rarr;</button>
+        <button type="button" class="pill-cta secondary" style="padding: 8px 12px; font-size: 13px;" onclick="copyLicenseRequest()">Copy Email Request</button>
+      </div>
+      <div id="license-status" class="modal-status"></div>
+    </form>
+  </dialog>
+
+  <script>
+    const CREEM_CHECKOUT_URLS = {
+      edge_4b: "",
+      compact_16b: "",
+      team_5seat: ""
+    };
+    const TIER_CATALOG = {
+      edge_4b: {
+        label: "Tenet Edge-4B AppSec Pro v4.0 ($39 USD)",
+        artifact: "tenet_edge_4b_appsec_pro_v4.zip (67 MB): Stage-2 RLVR .gguf & PEFT adapters (Qwen3.5-4B), offline DevSecOps Docker runner, Aider/Cline/Roo Code/OpenCode configs."
+      },
+      compact_16b: {
+        label: "Tenet Compact-16B-A3B AppSec Pro v4.0 ($49 USD)",
+        artifact: "tenet_compact_16b_appsec_pro_v4.zip (30 MB): Stage-2 RLVR .gguf & PEFT adapters for 12–16 GB VRAM / 16–24 GB Mac, offline Docker runner, IDE configs."
+      },
+      team_5seat: {
+        label: "Tenet AppSec Pro 5-Seat Team Pack v4.0 ($149 USD)",
+        artifact: "tenet_team_appsec_pro_v4_pack.zip (96 MB): Up to 5 seats including both Edge-4B Pro and Compact-16B-A3B Pro bundles, Docker runner, and commercial invoice."
+      }
+    };
+    function syncTierSummary() {
+      const tier = document.getElementById("license-tier").value;
+      const info = TIER_CATALOG[tier] || TIER_CATALOG.edge_4b;
+      document.getElementById("license-tier-desc").textContent = "Includes: " + info.artifact;
+    }
+    function openLicenseModal(tier) {
+      if (CREEM_CHECKOUT_URLS[tier]) {
+        window.location.href = CREEM_CHECKOUT_URLS[tier];
+        return;
+      }
+      const modal = document.getElementById("license-modal");
+      document.getElementById("license-tier").value = tier in TIER_CATALOG ? tier : "edge_4b";
+      document.getElementById("license-status").style.display = "none";
+      syncTierSummary();
+      if (typeof modal.showModal === "function") {
+        modal.showModal();
+      }
+    }
+    function closeLicenseModal() {
+      const modal = document.getElementById("license-modal");
+      if (modal && modal.open) modal.close();
+    }
+    function buildOrderPayload() {
+      const tier = document.getElementById("license-tier").value;
+      const info = TIER_CATALOG[tier] || TIER_CATALOG.edge_4b;
+      const email = (document.getElementById("license-email").value || "").trim();
+      const note = (document.getElementById("license-note").value || "").trim();
+      const subject = "[License Reservation] " + info.label;
+      const body = [
+        "Hello Tenet Lab,",
+        "",
+        "Please reserve / issue a checkout link for:",
+        "- Product: " + info.label,
+        "- Customer Email: " + (email || "(fill in)"),
+        note ? "- Notes / Hardware / Company: " + note : null,
+        "",
+        "Thank you!"
+      ].filter(function(line) { return line !== null; }).join("\n");
+      return { subject: subject, body: body, email: email, label: info.label };
+    }
+    function submitLicenseRequest(ev) {
+      ev.preventDefault();
+      const p = buildOrderPayload();
+      const statusEl = document.getElementById("license-status");
+      statusEl.style.display = "block";
+      statusEl.innerHTML = "Opening your email client addressed to <strong>andrey.isachenko@tenet-lab.org</strong>. If no mail app opens, click <strong>Copy Email Request</strong> above and send to <code>andrey.isachenko@tenet-lab.org</code>.";
+      window.location.href = "mailto:andrey.isachenko@tenet-lab.org?subject=" + encodeURIComponent(p.subject) + "&body=" + encodeURIComponent(p.body);
+    }
+    function copyLicenseRequest() {
+      const p = buildOrderPayload();
+      const text = "To: andrey.isachenko@tenet-lab.org\nSubject: " + p.subject + "\n\n" + p.body;
+      const statusEl = document.getElementById("license-status");
+      navigator.clipboard.writeText(text).then(function() {
+        statusEl.style.display = "block";
+        statusEl.innerHTML = "Copied request details to clipboard! Paste and send to <strong>andrey.isachenko@tenet-lab.org</strong>.";
+      });
+    }
+    document.getElementById("license-modal").addEventListener("click", function(ev) {
+      if (ev.target === this) closeLicenseModal();
+    });
+  </script>
 </body>
 </html>
