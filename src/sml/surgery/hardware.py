@@ -11,8 +11,6 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-import torch
-
 from sml.hub.validator import resolve_text_config
 
 _DTYPE_BITS: dict[str, int] = {
@@ -79,6 +77,11 @@ def probe_hardware_budget(
     so exotic Rust dtype strings (``F8_E4M3FNUZ``, ``F4``) work on CPU
     without PyTorch dtype support errors.
     """
+    try:
+        import torch
+    except ImportError:  # pragma: no cover
+        torch = None  # type: ignore[assignment]
+
     root = Path(src_dir)
 
     key_to_shard = (topology or {}).get("key_to_shard", {}) or {}
@@ -147,7 +150,7 @@ def probe_hardware_budget(
     gpu_count = 0
     device_kind = "cpu"
     device_name = "cpu"
-    if torch.cuda.is_available() and torch.cuda.device_count() > 0:
+    if torch is not None and torch.cuda.is_available() and torch.cuda.device_count() > 0:
         try:
             infos = [torch.cuda.mem_get_info(i) for i in range(torch.cuda.device_count())]
             free_vram_bytes = sum(int(free) for free, _total in infos)
@@ -164,7 +167,7 @@ def probe_hardware_budget(
             gpu_count = 0
             device_kind = "cpu"
             device_name = "cpu"
-    if device_kind == "cpu":
+    if device_kind == "cpu" and torch is not None:
         try:
             if torch.backends.mps.is_available():  # type: ignore[attr-defined]
                 device_kind = "mps"

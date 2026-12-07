@@ -11,20 +11,7 @@ import time
 from pathlib import Path
 
 from sml.config import ModelConfig, load_experiment_spec, load_model_config
-from sml.hub.release import (
-    build_tenet_release_bundle,
-    export_gguf_recipe,
-    export_hub_bundle_from_results,
-    materialize_tenet_checkpoint,
-)
-from sml.model import (
-    KVCache,
-    Transformer,
-    compute_doc_ids_from_eos,
-    load_gpt2_weights_into_sml,
-)
 from sml.tracking.cost import estimate_experiment_compute
-from sml.tracking.manifest import RunRecorder
 from sml.tracking.report import compile_markdown_report, update_technical_report_tables
 
 
@@ -52,6 +39,8 @@ def _cmd_inspect_config(args: argparse.Namespace) -> int:
 
 
 def _cmd_dry_run(args: argparse.Namespace) -> int:
+    from sml.tracking.manifest import RunRecorder
+
     spec = load_experiment_spec(args.experiment)
     output_dir = Path(args.output_dir)
     run_id = args.run_id or f"dry_run_{spec.experiment_id}"
@@ -131,6 +120,14 @@ def _cmd_report(args: argparse.Namespace) -> int:
 def _cmd_verify_h1(args: argparse.Namespace) -> int:
     import torch
     from transformers import GPT2Config, GPT2LMHeadModel
+
+    from sml.model import (
+        KVCache,
+        Transformer,
+        compute_doc_ids_from_eos,
+        load_gpt2_weights_into_sml,
+    )
+    from sml.tracking.manifest import RunRecorder
 
     spec = load_experiment_spec(args.experiment)
     output_dir = Path(args.output_dir)
@@ -237,6 +234,7 @@ def _cmd_train_smoke(args: argparse.Namespace) -> int:
     from sml.config import ModelConfig, TrainConfig
     from sml.data import ShardedDataset, StreamingShardWriter
     from sml.evals import evaluate_validation_bpb
+    from sml.model import Transformer
     from sml.tokenizer import BPETokenizer
     from sml.training import Trainer
 
@@ -3668,6 +3666,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _cmd_build_tenet(args: argparse.Namespace) -> int:
+    from sml.hub.release import build_tenet_release_bundle, export_gguf_recipe
+
     bundle = build_tenet_release_bundle(
         output_dir=args.output_dir,
         model_name=args.model_name,
@@ -3699,6 +3699,8 @@ def _cmd_build_tenet(args: argparse.Namespace) -> int:
 
 
 def _cmd_export_gguf_recipe(args: argparse.Namespace) -> int:
+    from sml.hub.release import export_gguf_recipe
+
     try:
         result = export_gguf_recipe(
             release_dir=args.release_dir,
@@ -3716,6 +3718,8 @@ def _cmd_export_gguf_recipe(args: argparse.Namespace) -> int:
 
 
 def _cmd_export_hub(args: argparse.Namespace) -> int:
+    from sml.hub.release import export_hub_bundle_from_results
+
     release_id = args.release_id or Path(args.release_dir).name
     bundle = export_hub_bundle_from_results(
         release_dir=args.release_dir,
@@ -3736,6 +3740,8 @@ def _cmd_export_hub(args: argparse.Namespace) -> int:
 
 
 def _cmd_materialize_tenet(args: argparse.Namespace) -> int:
+    from sml.hub.release import materialize_tenet_checkpoint
+
     result = materialize_tenet_checkpoint(
         release_id=args.release_id,
         recipe_dir=args.recipe_dir,

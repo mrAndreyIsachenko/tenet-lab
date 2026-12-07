@@ -15,21 +15,32 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 
-try:
+if TYPE_CHECKING:  # pragma: no cover
     import torch
     import torch.nn as nn
-except ImportError:  # pragma: no cover
-    torch = None  # type: ignore[assignment]
-    nn = None  # type: ignore[assignment]
 
-try:
-    from safetensors.torch import load_file as _safetensors_load_file
-except ImportError:  # pragma: no cover
-    _safetensors_load_file = None  # type: ignore[assignment]
+
+def _get_torch() -> Any:
+    """Import and return ``torch`` lazily, or ``None`` when unavailable."""
+    try:
+        import torch
+    except ImportError:  # pragma: no cover
+        return None
+    return torch
+
+
+def _get_safetensors_load_file() -> Any:
+    """Import and return ``safetensors.torch.load_file`` lazily, or ``None``."""
+    try:
+        from safetensors.torch import load_file
+    except ImportError:  # pragma: no cover
+        return None
+    return load_file
+
 
 STANDARD_ARCHITECTURES = {
     "LlamaForCausalLM",
@@ -327,6 +338,7 @@ def verify_moe_router_freeze(
     """
     from sml.surgery.cka import is_router_weight_key
 
+    torch = _get_torch()
     if torch is None:  # pragma: no cover
         raise ImportError("torch is required to verify MoE router freeze")
 
@@ -367,9 +379,11 @@ def verify_moe_router_freeze(
 
 def _extract_state_dict(source: Path | str | dict[str, Any] | Any) -> dict[str, Any]:
     """Return a flat ``{key: tensor}`` state dict for a supported source."""
+    torch = _get_torch()
+    _safetensors_load_file = _get_safetensors_load_file()
     if isinstance(source, dict):
         return dict(source)
-    if nn is not None and isinstance(source, nn.Module):
+    if torch is not None and isinstance(source, torch.nn.Module):
         return dict(source.state_dict().items())
     path = Path(source)
     if _safetensors_load_file is None:  # pragma: no cover
@@ -494,6 +508,8 @@ def _check_basis_tensors(
 ) -> None:
     """Verify basis tensors exist with finite, unit-norm rows."""
     d_model, _num_layers, selected = dimensions
+    torch = _get_torch()
+    _safetensors_load_file = _get_safetensors_load_file()
     if _safetensors_load_file is None or torch is None:  # pragma: no cover
         errors.append(
             f"{RECIPE_BASIS_FILENAME}: torch/safetensors unavailable, "
@@ -709,6 +725,7 @@ def _inspect_weights(
     """
     from sml.surgery.quantization import compute_microblock_crest_factor
 
+    torch = _get_torch()
     max_abs_weight = 0.0
     max_row_crest_factor = 0.0
     max_block16_crest_factor = 0.0
@@ -796,6 +813,8 @@ def _inspect_weights(
 
 def _load_weights(path: Path, errors: list[str]) -> Any:
     """Load a weight file into a nested dict of tensors (or ``{}``)."""
+    torch = _get_torch()
+    _safetensors_load_file = _get_safetensors_load_file()
     suffix = path.suffix.lower()
     try:
         if suffix == ".safetensors":
@@ -815,6 +834,7 @@ def _load_weights(path: Path, errors: list[str]) -> Any:
 
 def _is_floating_tensor(tensor: Any) -> bool:
     """Return True for standard IEEE floating-point (fp16/bf16/fp32/fp64) or complex tensors."""
+    torch = _get_torch()
     if torch is None or not isinstance(tensor, torch.Tensor):
         return False
     return (

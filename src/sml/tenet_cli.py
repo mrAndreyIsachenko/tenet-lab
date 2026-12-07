@@ -139,6 +139,10 @@ subcommands:
   quant        CKA-GGUF (--tensor-type) & Strata-MLX quantization
   llama-args   Auto-VRAM Strata hybrid VRAM/RAM offload flags
   audit        Audit a tenet.inspector.v1 report
+  inspect      Inspect a checkpoint or report without loading weights
+  doctor       Diagnose the local tenet environment
+  upgrade      Check for and install a newer tenet release
+  completions  Emit shell completion scripts (bash/zsh/fish)
   lint         Deterministic JSONL SFT/DPO dataset lint
   about        Print the Weights, Agents & Metal sator square
 
@@ -262,6 +266,22 @@ def build_parser() -> argparse.ArgumentParser:
         return _build_llama_args_parser()
     if sys.argv[1:2] in (["about"], ["square"]):
         return _build_about_parser()
+    if sys.argv[1:2] == ["inspect"]:
+        from sml.inspect_cli import build_inspect_parser
+
+        return build_inspect_parser()
+    if sys.argv[1:2] == ["doctor"]:
+        from sml.doctor_cli import build_doctor_parser
+
+        return build_doctor_parser()
+    if sys.argv[1:2] == ["upgrade"]:
+        from sml.doctor_cli import build_upgrade_parser
+
+        return build_upgrade_parser()
+    if sys.argv[1:2] == ["completions"]:
+        from sml.doctor_cli import build_completions_parser
+
+        return build_completions_parser()
     return _build_main_parser()
 
 
@@ -614,10 +634,42 @@ def _run_compact(argv: Sequence[str]) -> int:
     return 0
 
 
+def _run_inspect(argv: Sequence[str]) -> int:
+    from sml.inspect_cli import run_inspect_cli
+
+    return run_inspect_cli(list(argv))
+
+
+def _run_doctor(argv: Sequence[str]) -> int:
+    from sml.doctor_cli import run_doctor_cli
+
+    return run_doctor_cli(list(argv))
+
+
+def _run_upgrade(argv: Sequence[str]) -> int:
+    from sml.doctor_cli import run_upgrade_cli
+
+    return run_upgrade_cli(list(argv))
+
+
+def _run_completions(argv: Sequence[str]) -> int:
+    from sml.doctor_cli import run_completions_cli
+
+    return run_completions_cli(list(argv))
+
+
 def _dispatch_main(args_list: list[str]) -> int:
     """Dispatch a ``tenet`` argv list to its subcommand implementation."""
     if not args_list:
         return _run_about([])
+    if args_list[0] == "inspect":
+        return _run_inspect(args_list[1:])
+    if args_list[0] == "doctor":
+        return _run_doctor(args_list[1:])
+    if args_list[0] == "upgrade":
+        return _run_upgrade(args_list[1:])
+    if args_list[0] == "completions":
+        return _run_completions(args_list[1:])
     if args_list[0] == "audit":
         return _run_audit(args_list[1:])
     if args_list[0] == "fit":
@@ -636,7 +688,6 @@ def _dispatch_main(args_list: list[str]) -> int:
         return _run_llama_args(args_list[1:])
 
     from sml.hub.report_schema import ReportValidationError, extract_reproduce_kwargs
-    from sml.surgery.runner import TenetConfigError, run_tenet_surgery
     from sml.tui import make_progress_console
 
     parser = _build_main_parser()
@@ -651,6 +702,16 @@ def _dispatch_main(args_list: list[str]) -> int:
         except (OSError, ValueError, ReportValidationError) as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return EX_CONFIG
+
+    try:
+        from sml.surgery.runner import TenetConfigError, run_tenet_surgery
+    except ImportError as exc:
+        print(
+            f"Error: PyTorch/surgery dependencies unavailable ({exc}). "
+            "Install with: pip install 'tenet-lab'",
+            file=sys.stderr,
+        )
+        return EX_CONFIG
 
     resolved_model = args.model_id_or_path or str(repro["model_id_or_path"])
     resolved_revision = args.revision if args.revision is not None else repro.get("revision")

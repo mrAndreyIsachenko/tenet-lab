@@ -19,6 +19,7 @@ CACHE_TTL_SECONDS = 86400
 FETCH_TIMEOUT_SECONDS = 0.75
 
 _SUPPRESS_ENV_KEYS = ("TENET_NO_UPDATE_CHECK", "DO_NOT_TRACK", "CI", "PYTEST_CURRENT_TEST")
+_SUPPRESS_SUBCOMMANDS = ("print-gguf-args", "upgrade", "completions")
 _SUPPRESS_ARGS = ("--json", "--raw-args", "--non-interactive", "--version", "-V", "--help", "-h")
 _FALSY = ("", "0", "false", "no")
 
@@ -57,7 +58,7 @@ def should_check_for_updates(
         value = eff_env.get(key)
         if value is not None and value.strip().lower() not in _FALSY:
             return False
-    if list(argv[:1]) == ["print-gguf-args"]:
+    if bool(argv) and argv[0] in _SUPPRESS_SUBCOMMANDS:
         return False
     if any(arg in _SUPPRESS_ARGS for arg in argv):
         return False
