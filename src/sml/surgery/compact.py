@@ -251,15 +251,40 @@ def _numel(shape) -> int:
     return total
 
 
+def _resolve_model_dir(model_dir: Path | str, *, revision: str | None = None) -> Path:
+    candidate = Path(model_dir).expanduser()
+    if candidate.exists():
+        return candidate
+    raw = str(model_dir).strip()
+    parts = raw.split("/")
+    if not raw.startswith((".", "/", "~")) and len(parts) == 2 and all(p.strip() for p in parts):
+        from huggingface_hub import snapshot_download
+
+        dl_kwargs: dict[str, Any] = {
+            "repo_id": raw,
+            "ignore_patterns": ["*.gguf", "*.bin", "*.pth", "*.h5", "*.msgpack", "original/*"],
+        }
+        if revision:
+            dl_kwargs["revision"] = revision
+        try:
+            return Path(snapshot_download(**dl_kwargs))
+        except Exception as exc:
+            raise FileNotFoundError(
+                f"Failed to download Hugging Face checkpoint {raw!r}: {exc}"
+            ) from exc
+    return candidate
+
+
 def plan_moe_compaction(
     model_dir: Path | str,
     *,
     target_experts: int,
     diversity_penalty: float = 0.15,
     activity_profile: Any = None,
+    revision: str | None = None,
 ) -> dict[str, Any]:
     """Compute a per-layer REAP/HOPE routing plan without mutating the checkpoint."""
-    model_path = Path(model_dir).expanduser()
+    model_path = _resolve_model_dir(model_dir, revision=revision)
     experts = _expert_count(_read_config(model_path))
     if target_experts < 1:
         raise ValueError("target_experts must be >= 1")
@@ -347,11 +372,12 @@ def compact_moe_checkpoint_streaming(
     target_experts: int,
     diversity_penalty: float = 0.15,
     activity_profile: Any = None,
+    revision: str | None = None,
 ) -> dict[str, Any]:
     """Stream-prune routed experts shard-by-shard into a new checkpoint directory."""
     from safetensors.torch import load_file, save_file
 
-    model_path = Path(model_dir).expanduser()
+    model_path = _resolve_model_dir(model_dir, revision=revision)
     out_path = Path(output_dir).expanduser()
     out_path.mkdir(parents=True, exist_ok=True)
     plan = plan_moe_compaction(
@@ -432,11 +458,19 @@ def build_compact_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="tenet compact", description="Streaming REAP/HOPE MoE expert pruning."
     )
-    parser.add_argument("model_dir", help="Checkpoint directory containing config.json")
+    parser.add_argument(
+        "model_dir",
+        help="Local checkpoint directory or Hugging Face 'namespace/repo' ID",
+    )
     parser.add_argument("--target-experts", type=int, required=True)
     parser.add_argument("--output-dir", default=None)
     parser.add_argument("--diversity-penalty", type=float, default=0.15)
     parser.add_argument("--profile-json", default=None)
+    parser.add_argument(
+        "--revision",
+        default=None,
+        help="Optional Hugging Face Hub revision when model_dir is a repo ID",
+    )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--json", action="store_true")
     return parser
