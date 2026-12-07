@@ -61,7 +61,7 @@
         "alternateName": "Tenet DevSecOps & Model Calibration CLI",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "Linux, macOS, Windows",
-        "softwareVersion": "0.3.6",
+        "softwareVersion": "0.3.9",
         "license": "https://www.apache.org/licenses/LICENSE-2.0",
         "url": "https://pypi.org/project/tenet-lab/",
         "downloadUrl": "https://pypi.org/project/tenet-lab/",
@@ -388,13 +388,14 @@
           <p class="paper-title">Tenet AppSec Pro (Offline White-Box Patcher)</p>
           <p class="price-tag">$39 – $149 USD &middot; One-Time License</p>
           <p style="font-size: 14px; margin: 0;">
-            Self-hosted defensive DevSecOps Docker runner + Stage-2 RLVR weights (<strong>Edge-4B Pro</strong> at <strong>$39 USD</strong>;
-            <strong>Compact-16B Pro</strong> at <strong>$49 USD</strong>; <strong>5-Seat Team Pack</strong> at <strong>$149 USD</strong>) generating verified <code>pytest</code> reproducers and minimal
-            <code>SEARCH/REPLACE</code> remediation patches for SQLi, Broken Auth, SSRF, and Path Traversal on private repositories offline.
+            Self-hosted defensive DevSecOps Docker runner + Stage-2 SwiGLU RLVR weights (<strong>Edge-4B Pro</strong> at <strong>$39 USD</strong>;
+            <strong>Compact-16B Pro</strong> &amp; <strong>Gemma-4-14B Pro</strong> at <strong>$49 USD</strong>; <strong>5-Seat Team Pack</strong> with all 3 architectures at <strong>$149 USD</strong>) generating verified <code>pytest</code> reproducers and minimal
+            <code>SEARCH/REPLACE</code> remediation patches offline (87.5% SecGym pass@4, 100% safe-twin abstention, 7 verified upstream High GHSAs).
           </p>
           <div class="pill-row">
             <button type="button" class="pill-cta" onclick="openLicenseModal('edge_4b')">Edge-4B Pro &middot; $39</button>
             <button type="button" class="pill-cta" onclick="openLicenseModal('compact_16b')">Compact-16B Pro &middot; $49</button>
+            <button type="button" class="pill-cta" onclick="openLicenseModal('gemma4_14b')">Gemma-4-14B Pro &middot; $49</button>
             <button type="button" class="pill-cta secondary" onclick="openLicenseModal('team_5seat')">5-Seat Team &middot; $149</button>
           </div>
           <div class="pill-row" style="margin-top: 8px;">
@@ -428,8 +429,9 @@
           <p style="font-size: 14px; margin: 0;">
             Router-selective Sparse MoE and <code>&lt;think&gt;</code> subspace calibration, zero-LLM JSONL dataset auditing, and CKA-protected GGUF / MLX quantization recipes.
           </p>
-          <pre>pip install tenet-lab
-tenet lint ./dataset.jsonl --json
+          <pre>pip install -U tenet-lab
+tenet doctor &amp;&amp; tenet lint ./dataset.jsonl --json
+tenet inspect tenet-lab/Tenet-Gemma-4-14B-A4B-Compact-Terse-Unslop-v4-GGUF
 tenet Qwen/Qwen3-8B --load-in-4bit --export-lora --lora-format gguf
 tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
         </div>
@@ -441,6 +443,7 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
             <li><a href="https://huggingface.co/datasets/mr-andrey-isachenko/Tenet-Contrast-TriAnchor">Tenet-Contrast-TriAnchor Calibration Corpus</a></li>
             <li><a href="https://huggingface.co/datasets/mr-andrey-isachenko/Tenet-Incident-SQL-RLVR">Tenet-Incident-SQL-RLVR (10K DuckDB Diagnostics)</a></li>
             <li><a href="https://huggingface.co/tenet-lab/Tenet-Qwen3.6-16B-A3B-Compact-Terse-Unslop-v4-GGUF">Tenet Compact-16B-A3B-v4 (REAP/HOPE 8.57 GiB CKA-GGUF)</a></li>
+            <li><a href="https://huggingface.co/tenet-lab/Tenet-Gemma-4-14B-A4B-Compact-Terse-Unslop-v4-GGUF">Tenet Gemma-4-14B-A4B-Compact-v4 (REAP K=72 CKA-GGUF)</a></li>
           </ul>
         </div>
       </div>
@@ -603,9 +606,10 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
       <div class="modal-field">
         <label for="license-tier"><strong>License Tier</strong></label>
         <select id="license-tier" onchange="syncTierSummary()">
-          <option value="edge_4b">Edge-4B AppSec Pro (v4.0) — $39 USD (1 Developer)</option>
+          <option value="edge_4b">Edge-4B SwiGLU AppSec Pro (v4.0) — $39 USD (1 Developer)</option>
           <option value="compact_16b">Compact-16B-A3B AppSec Pro (v4.0) — $49 USD (1 Developer)</option>
-          <option value="team_5seat">5-Seat Team AppSec Pro Pack (v4.0) — $149 USD (Edge-4B + Compact-16B)</option>
+          <option value="gemma4_14b">Gemma-4-14B-A4B Compact AppSec Pro (v4.0) — $49 USD (1 Developer)</option>
+          <option value="team_5seat">5-Seat Team AppSec Pro Pack (v4.0) — $149 USD (All 3 Models)</option>
         </select>
       </div>
       <p id="license-tier-desc" style="font-size: 12.5px; color: var(--muted); margin: 8px 0 0;"></p>
@@ -629,20 +633,25 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
     const CREEM_CHECKOUT_URLS = {
       edge_4b: "",
       compact_16b: "",
+      gemma4_14b: "",
       team_5seat: ""
     };
     const TIER_CATALOG = {
       edge_4b: {
-        label: "Tenet Edge-4B AppSec Pro v4.0 ($39 USD)",
-        artifact: "tenet_edge_4b_appsec_pro_v4.zip (67 MB): Stage-2 RLVR .gguf & PEFT adapters (Qwen3.5-4B), offline DevSecOps Docker runner, Aider/Cline/Roo Code/OpenCode configs."
+        label: "Tenet Edge-4B SwiGLU AppSec Pro v4.0 ($39 USD)",
+        artifact: "tenet_edge_4b_appsec_pro_v4.zip (114 MB): 128-module SwiGLU Stage-2 RLVR .gguf & PEFT adapters (Qwen3.5-4B, 87.5% pass@4, 100% safe abstention), offline DevSecOps Docker runner, Aider/Cline/Roo Code/OpenCode configs."
       },
       compact_16b: {
         label: "Tenet Compact-16B-A3B AppSec Pro v4.0 ($49 USD)",
-        artifact: "tenet_compact_16b_appsec_pro_v4.zip (30 MB): Stage-2 RLVR .gguf & PEFT adapters for 12–16 GB VRAM / 16–24 GB Mac, offline Docker runner, IDE configs."
+        artifact: "tenet_compact_16b_appsec_pro_v4.zip (30 MB): Stage-2 RLVR .gguf & PEFT adapters (Qwen3.6-16B-A3B) for 12–16 GB VRAM / 16–24 GB Mac, offline Docker runner, IDE configs."
+      },
+      gemma4_14b: {
+        label: "Tenet Gemma-4-14B-A4B Compact AppSec Pro v4.0 ($49 USD)",
+        artifact: "tenet_gemma4_14b_appsec_pro_v4.zip (57 MB): 120-module SwiGLU Stage-2 RLVR .gguf & PEFT adapters for REAP K=72 Gemma-4-14B-A4B (100% safe abstention), offline Docker runner, IDE configs."
       },
       team_5seat: {
         label: "Tenet AppSec Pro 5-Seat Team Pack v4.0 ($149 USD)",
-        artifact: "tenet_team_appsec_pro_v4_pack.zip (96 MB): Up to 5 seats including both Edge-4B Pro and Compact-16B-A3B Pro bundles, Docker runner, and commercial invoice."
+        artifact: "tenet_team_appsec_pro_v4_pack.zip (201 MB): Up to 5 seats including all three Pro bundles (Edge-4B SwiGLU, Compact-16B-A3B, and Gemma-4-14B-A4B), offline Docker runner, and commercial invoice."
       }
     };
     function syncTierSummary() {
