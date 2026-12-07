@@ -607,6 +607,13 @@ def evaluate_secgym_completion_detailed(
     shaped_reward: bool = False,
 ) -> SecGymEvalBreakdown:
     """Run full gated closed-loop verification and return structured diagnostics."""
+    cleaned = completion.lstrip()
+    if cleaned.startswith("<|channel>thought") and "<channel|>" in cleaned:
+        cleaned = cleaned.split("<channel|>", 1)[1].lstrip()
+    for eos_tok in ("<turn|>", "<end_of_turn>", "<|im_end|>", "<|eot_id|>", "</s>"):
+        if eos_tok in cleaned:
+            cleaned = cleaned.split(eos_tok, 1)[0]
+    completion = cleaned
     span = _SEGMENTER.segment_text(completion)
     if require_think:
         if not (
