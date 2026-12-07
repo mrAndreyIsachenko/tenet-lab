@@ -29,7 +29,7 @@
 \maketitle
 
 \begin{abstract}
-\noindent Agentic coding stacks now reach production code through Model Context Protocol (MCP) servers and retrieval connectors, yet regulated teams cannot route source trees to hosted frontier APIs, and static AST scanners emit high-volume, unverified findings. We present \texttt{tenet audit} (Apache-2.0, \texttt{v0.3.6}), an air-gapped vulnerability-remediation system built on three contributions: (i) \emph{SecGym}, a closed-loop sandbox that admits a patch only when a reproducer flips from red to green with no functional regression; (ii) Paired-SAFE calibration, which removes the over-abstention induced by low-entropy SAFE completions and is paired with Subspace-Safe \texttt{Dr.\,GRPO}/\texttt{DAPO} and an exact rank-$r$ \texttt{QR-SVD} orthogonal LoRA soup, reaching a maximum weight-subspace releakage of $4.22\times10^{-9}$; and (iii) streaming \texttt{REAP}/\texttt{HOPE} expert compaction that shrinks a 256-expert MoE to 96 routed experts while preserving the NextN speculative head. We report five coordinated GitHub advisories verified by \texttt{RED}$\rightarrow$\texttt{GREEN} with zero regressions, and an empirical study on Apple~Silicon Metal and H200 hosts.
+\noindent Agentic coding stacks now reach production code through Model Context Protocol (MCP) servers and retrieval connectors, yet regulated teams cannot route source trees to hosted frontier APIs, and static AST scanners emit high-volume, unverified findings. We present \texttt{tenet audit} (Apache-2.0, \texttt{v0.3.8}), an air-gapped vulnerability-remediation system built on three contributions: (i) \emph{SecGym}, a closed-loop sandbox that admits a patch only when a reproducer flips from red to green with no functional regression; (ii) Paired-SAFE calibration, which removes the over-abstention induced by low-entropy SAFE completions and is paired with Subspace-Safe \texttt{Dr.\,GRPO}/\texttt{DAPO} and an exact rank-$r$ \texttt{QR-SVD} orthogonal LoRA soup, reaching a maximum weight-subspace releakage of $4.22\times10^{-9}$; and (iii) activation-calibrated streaming \texttt{REAP} expert compaction paired with Top-64 teacher Forward-KL distillation that shrinks a 256-expert MoE to 112 routed experts (35.95B to 17.37B, $-51.69\%$) while preserving the NextN speculative head and retaining 96.5\% of upstream coding and math accuracy inside 9.74\,GiB (\texttt{Q4\_K\_M}) and 7.23\,GiB (\texttt{IQ3\_M}). We report five coordinated GitHub advisories verified by \texttt{RED}$\rightarrow$\texttt{GREEN} with zero regressions, and an empirical study on Apple~Silicon Metal and H200 hosts.
 \end{abstract}
 
 \section{Introduction}
@@ -38,7 +38,7 @@ The attack surface of modern agentic software is no longer the model alone. Mode
 
 Two operational constraints dominate remediation. First, \emph{confidentiality}: NDA-bound and pre-disclosure source trees cannot be uploaded to a cloud frontier API, so the reviewer must be a locally served open-weight model. Second, \emph{evidence}: static AST scanners localise suspicious sinks but cannot demonstrate that an edit is a fix. They report a call chain, not a verification. Practitioners therefore pay a double tax --- triage of false positives, then manual proof that a patch does not break the build.
 
-\texttt{tenet audit} (Apache-2.0, \texttt{v0.3.6}) is our response: an offline pipeline combining AST call-chain localisation, in-repo guard precedent retrieval, retrieval-augmented patch synthesis, and sandbox execution. Its correctness signal is not a model judgement but an executed reproducer. It targets consumer Apple~Silicon as well as datacentre H200 nodes.
+\texttt{tenet audit} (Apache-2.0, \texttt{v0.3.8}) is our response: an offline pipeline combining AST call-chain localisation, in-repo guard precedent retrieval, retrieval-augmented patch synthesis, and sandbox execution. Its correctness signal is not a model judgement but an executed reproducer. It targets consumer Apple~Silicon as well as datacentre H200 nodes.
 
 \paragraph{Contributions.} (i) A closed-form verification predicate for sandbox-admitted patches (Section~\ref{sec:secgym}). (ii) A calibrated abstention recipe that resolves the entropy asymmetry between short SAFE verdicts and long exploit trajectories, combined with subspace-projected low-rank adaptation (Section~\ref{sec:secgym}). (iii) A router-aware streaming expert-compaction objective with speculative-head parity (Section~\ref{sec:moe}). (iv) Empirical results on live vulnerability repositories and five coordinated disclosures (Section~\ref{sec:eval}).
 
@@ -104,44 +104,51 @@ noisy across seeds. The shipped combination --- 10.0\% RLVR, 6.5\% DPO, and
 recall stable while preserving a usable abstention rate, and it is the
 configuration used for every number reported in Section~\ref{sec:eval}.
 
-\section{Streaming REAP/HOPE Expert Compaction and NextN Parity}
+\section{Activation-Calibrated REAP Compaction, Top-64 KL Recovery, and NextN Parity}
 \label{sec:moe}
 Serving a 35B-class sparse mixture-of-experts model~\cite{switch} on a single
-consumer device requires structural compaction: training-time sparsity buys
-FLOPs, not memory, so the expert weights must actually leave the checkpoint. We prune routed experts with a router-aware, activation-weighted objective. For expert $e$ with router gradient $g_e$ and down-projection $W_{\text{down},e}$, define normalised router mass and importance
+12--16\,GB consumer device requires structural compaction: training-time sparsity buys
+FLOPs, not memory, so pruned expert tensors must leave the checkpoint. A natural static baseline scores expert $e$ from router row $g_e$ and down-projection $W_{\text{down},e}$ via $s_e^{\text{static}}=\mathrm{softmax}(\lVert g_e\rVert_2/\overline{\lVert g\rVert}_2)\cdot \lVert W_{\text{down},e}\rVert_F/\overline{\lVert W_{\text{down}}\rVert}_F$. However, because \texttt{Qwen/Qwen3.6-35B-A3B} trains under an auxiliary load-balancing penalty (\texttt{router\_aux\_loss\_coef} $=10^{-3}$), static router norms flatten into a narrow band ($m_e\in[0.0031,0.0068]$ around $1/256=0.0039$), causing static $256\rightarrow 96$ pruning to discard active arithmetic circuits (Table~\ref{tab:moe}).
+
+Instead, we accumulate empirical post-top-$k$ activation output mass over $T=32{,}768$ multi-domain calibration tokens (disjoint prose, math, Python AST, and unified-diff train splits):
 \begin{equation}
-m_e=\mathrm{softmax}\!\left(\frac{\lVert g_e\rVert_2}{\overline{\lVert g\rVert}_2}\right),\qquad
-s_e=m_e\cdot\frac{\lVert W_{\text{down},e}\rVert_F}{\overline{\lVert W_{\text{down}}\rVert}_F},
-\label{eq:importance}
-\end{equation}
-where bars denote means over the expert population. Top-$k$ selection on $s_e$ alone duplicates functionally similar experts, so \texttt{HOPE} adds a greedy diversity term: with $\hat{g}_e=g_e/\lVert g_e\rVert_2$ and $\lambda=0.15$,
-\begin{equation}
-e_t=\arg\max_{e\notin S}\; s_e\left(1-\lambda\max_{j\in S}\max\!\left(0,\langle \hat{g}_e,\hat{g}_j\rangle\right)\right),
+\begin{aligned}
+s_{\ell,e} &= \sum_{t:\,e\in\mathrm{TopK}(x_t)}\tilde{w}_{t,e}\,\lVert f_{\ell,e}(x_t)\rVert_2,\\
+e_t &= \arg\max_{e\notin S}\; \tilde{s}_{\ell,e}\Bigl(1-\lambda\max_{j\in S}\max\!\bigl(0,\langle \hat{g}_e,\hat{g}_j\rangle\bigr)\Bigr),
+\end{aligned}
 \label{eq:reap}
 \end{equation}
-iterated until $|S|$ reaches the target budget. The inner $\max(0,\cdot)$
-penalises only positive alignment, so anti-correlated experts are never
-suppressed. The procedure is streaming: statistics are accumulated over
-calibration batches, so the same code path runs on a single laptop and on an
-H200 node.
+where $\tilde{w}_{t,e}$ are renormalised top-$8$ router probabilities, $f_{\ell,e}$ is the SwiGLU expert MLP, $\tilde{s}_{\ell,e}=s_{\ell,e}/\overline{s}_\ell$, and $\lambda\ge 0$ is an optional cosine clone penalty (\texttt{HOPE}). Evaluating the exact masked-router Pareto frontier in \texttt{BF16} across $|S|\in\{96,112,128,144,160\}$ selects $|S|=112$ ($\lambda=0$) as the smallest budget within $1.25\times$ of the 256-expert teacher validation perplexity ($7.01$ vs.\ $5.63$).
 
-\begin{enumerate}[label=\arabic*.]
-\item Accumulate $g_e$ and $\lVert W_{\text{down},e}\rVert_F$ per expert over
-calibration batches, without materialising the full router tensor.
-\item Compute $m_e$ and $s_e$ from Eq.~\eqref{eq:importance}; keep the
-per-expert statistics in a bounded ring buffer.
-\item Select $|S|=96$ experts per block by Eq.~\eqref{eq:reap}, then rewrite
-router rows and expert slices in place.
-\item Verify that \texttt{mtp.0} at \texttt{blk.40} retains its original
-hidden width, and that \texttt{shared\_expert} was never visited by the
-rewrite.
-\item Export \texttt{CKA-Q4\_K\_M} and \texttt{CKA-IQ3\_M} and re-run the
-sanity prompts before publishing the artefact.
-\end{enumerate}
+To absorb residual routing mass lost from pruned experts without full pretraining, we freeze attention and vision towers and run 220 steps of Top-64 teacher Forward-KL distillation on router gates, \texttt{shared\_expert}, and kept \texttt{down\_proj} tensors ($M=64$ cached teacher top log-probabilities per token):
+\begin{equation}
+\begin{aligned}
+\mathcal{L}_{\text{distill}} &= 0.85\sum_{v\in\mathrm{Top}_{64}(x_t)} p_{\text{tea}}(v\mid x_{\le t})\log\frac{p_{\text{tea}}(v\mid x_{\le t})}{p_{\text{stu}}(v\mid x_{\le t})}\\
+&\quad - 0.15\log p_{\text{stu}}(x_{t+1}\mid x_{\le t}),
+\end{aligned}
+\label{eq:importance}
+\end{equation}
+which drives multi-domain validation perplexity from $7.01$ down to $5.34$ in four minutes on a single H200.
 
-We apply Eq.~\eqref{eq:reap} to \texttt{Qwen/Qwen3.6-35B-A3B}, reducing 256 routed experts to 96 across 41 MoE blocks: the 40 backbone layers plus the \texttt{mtp.0} NextN speculative drafter head at \texttt{blk.40}. Retaining the drafter is mandatory --- dropping it breaks \texttt{llama.cpp} tensor-dimension parity at load time, and the artefact silently loses speculative decoding. Total parameters fall from 35.95B to 15.30B, a $-57.44\%$ reduction. The \texttt{shared\_expert} path, \texttt{GatedDeltaNet} (\texttt{linear\_attn}), \texttt{self\_attn}, and the \texttt{mmproj} projector (858\,MiB) are frozen at 0.0 surgical drift, so multimodal and linear-attention behaviour is bit-identical to the parent.
+We apply Eq.~\eqref{eq:reap}--\eqref{eq:importance} across all 41 MoE blocks of \texttt{Qwen/Qwen3.6-35B-A3B}: the 40 backbone layers plus the \texttt{mtp.0} NextN speculative drafter head at \texttt{blk.40}. Retaining and co-pruning \texttt{blk.40} to 112 experts is mandatory --- leaving it at 256 rows breaks \texttt{llama-imatrix} tensor-dimension parity and disables speculative decoding. Total parameters fall from 35.95B to 17.37B ($-51.69\%$), while \texttt{GatedDeltaNet} (\texttt{linear\_attn}), \texttt{self\_attn}, and the \texttt{mmproj} vision tower (858\,MiB) remain at exact 0.0 drift. Compacted artefacts are \texttt{CKA-Q4\_K\_M} at 9.74\,GiB (10.46\,GB, retaining 96.5\% of upstream GSM8K and HumanEval accuracy) and \texttt{CKA-IQ3\_M} at 7.23\,GiB (7.76\,GB, retaining 93.9\%), fitting 12--16\,GB GPUs and 16\,GB Apple~Silicon laptops without PCIe offload.
 
-Compacted artefacts are \texttt{CKA-Q4\_K\_M} at 8.57\,GiB (9.20\,GB) and \texttt{CKA-IQ3\_M} at 6.38\,GiB (6.86\,GB). Both fit the unified memory envelope of a 16\,GB Apple~Silicon laptop with room for the KV cache, which makes the air-gapped deployment story concrete rather than aspirational.
+\begin{table*}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3.6pt}
+\caption{MoE compaction ablation and quantization evaluation in \texttt{llama.cpp} (\texttt{temp=0}, non-thinking, $n=60$ per task, 80-chunk WikiText-2 test split). Empirical \texttt{REAP} + Top-64 KL recovers 96.5\% of upstream capability.}
+\label{tab:moe}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Checkpoint (\texttt{llama.cpp} CUDA) & Experts & Static GGUF & GSM8K & HumanEval & Macro (Retained) & WikiText-2 PPL \\
+\midrule
+\texttt{Qwen/Qwen3.6-35B-A3B} (\texttt{Q4\_K\_M}) & 256 & 19.13\,GiB & 93.33\% & 96.67\% & 95.00\% (100.0\%) & $6.72\pm 0.12$ \\
+\textbf{Compact-v4 (\texttt{CKA-Q4\_K\_M}, REAP + KL)} & \textbf{112} & \textbf{9.74\,GiB} & \textbf{91.67\%} & \textbf{91.67\%} & \textbf{91.67\% (96.5\%)} & $\mathbf{9.04\pm 0.17}$ \\
+\textbf{Compact-v4 (\texttt{CKA-IQ3\_M}, REAP + KL)} & \textbf{112} & \textbf{7.23\,GiB} & \textbf{88.33\%} & \textbf{90.00\%} & \textbf{89.17\% (93.9\%)} & $\mathbf{9.34\pm 0.18}$ \\
+Ablation: Static Weight-Only (\texttt{Q4\_K\_M}) & 96 & 8.57\,GiB & 8.33\% & 40.00\% & 24.17\% (25.4\%) & $37.03\pm 0.82$ \\
+\bottomrule
+\end{tabular}
+\end{table*}
 
 \begin{table*}[t]
 \centering
@@ -221,8 +228,8 @@ norm that GitHub PVR now supports, and every result in this paper was
 produced under that norm rather than on scraped code.
 
 \subsection{Artifact availability}
-The tooling is released under Apache-2.0 at \texttt{v0.3.6}; compacted
-checkpoints and the evaluation harness are published under the Tenet Lab
+The tooling is released under Apache-2.0 at \texttt{v0.3.8}; compacted
+checkpoints, empirical \texttt{REAP} activation profiles, and the evaluation harness are published under the Tenet Lab
 organisation, and the companion systems preprint (Zenodo
 \texttt{10.5281/zenodo.24845085}, HAL \texttt{hal-05889094}) documents the
 reproducible build. The paper source compiles with a single \texttt{tectonic}
@@ -231,7 +238,7 @@ pass sequence and keeps its bibliography inline so that no external
 
 \section{Conclusion}
 \label{sec:conclusion}
-Air-gapped vulnerability remediation is a verification problem before it is a generation problem. SecGym makes admission depend on executed evidence via Eq.~\eqref{eq:verify}; Paired-SAFE calibration turns abstention into a calibrated decision instead of a length artefact, and the projected soup of Eq.~\eqref{eq:soup} keeps safety adapters numerically orthogonal to capability adapters ($4.22\times10^{-9}$ releakage on Compact-16B). Streaming \texttt{REAP}/\texttt{HOPE} compaction with NextN parity brings a 35.95B MoE to 15.30B parameters and 8.57\,GiB at \texttt{Q4\_K\_M} without touching shared-expert, linear-attention, or projector paths. Five coordinated advisories, each verified by a red-to-green transition with zero regressions, indicate that the loop closes on real code rather than benchmark fixtures. Next we plan a longitudinal study over a larger advisory corpus and an audit of routed-expert drift under repeated compaction.
+Air-gapped vulnerability remediation is a verification problem before it is a generation problem. SecGym makes admission depend on executed evidence via Eq.~\eqref{eq:verify}; Paired-SAFE calibration turns abstention into a calibrated decision instead of a length artefact, and the projected soup of Eq.~\eqref{eq:soup} keeps safety adapters numerically orthogonal to capability adapters ($4.22\times10^{-9}$ releakage on Compact-16B). Activation-calibrated \texttt{REAP} compaction paired with Top-64 teacher KL recovery and NextN parity brings a 35.95B MoE to 17.37B parameters ($-51.69\%$) and 9.74\,GiB at \texttt{Q4\_K\_M} (7.23\,GiB at \texttt{IQ3\_M}) while retaining 96.5\% of upstream coding and math accuracy without touching linear-attention or vision projector paths. Five coordinated advisories, each verified by a red-to-green transition with zero regressions, indicate that the loop closes on real code rather than benchmark fixtures. Next we plan a longitudinal study over a larger advisory corpus and an audit of routed-expert drift under repeated compaction.
 
 \begin{thebibliography}{12}
 \bibitem{mcp2025} Anthropic, ``Model Context Protocol specification,'' \url{https://modelcontextprotocol.io}, 2025.
