@@ -214,12 +214,19 @@ def _render_chat(
     add_generation_prompt: bool,
     enable_thinking: bool,
 ) -> str:
+    tmpl = getattr(tokenizer, "chat_template", None)
+    eff_thinking = enable_thinking
+    if isinstance(tmpl, str) and "<|channel>thought" in tmpl:
+        # Gemma-4 uses `<|channel>thought\n<channel|>` when `enable_thinking=False`,
+        # matching `llama-server` default `/v1/chat/completions` and allowing a single
+        # clean `<think>...</think>` XML block in the assistant body without double CoT.
+        eff_thinking = False
     try:
         return tokenizer.apply_chat_template(
             messages,
             tokenize=False,
             add_generation_prompt=add_generation_prompt,
-            enable_thinking=enable_thinking,
+            enable_thinking=eff_thinking,
         )
     except TypeError:
         return tokenizer.apply_chat_template(
@@ -418,14 +425,21 @@ def compute_sequence_logprobs_chunked(
             token_count = token_count + part_cnt
 
     if use_backbone:
+        cfg_obj = getattr(model, "config", None)
+        text_cfg = getattr(cfg_obj, "text_config", None) or cfg_obj
+        raw_cap = getattr(text_cfg, "final_logit_softcapping", None)
+        softcap = float(raw_cap) if isinstance(raw_cap, (int, float)) and raw_cap > 0 else None
+
         out = _call_forward(body, input_ids, attention_mask)
         hidden = out.last_hidden_state if hasattr(out, "last_hidden_state") else out[0]
         shift_hidden = hidden[:, :-1, :]
         total = shift_hidden.shape[1]
 
         def _chunk_gather_logp(h_c: torch.Tensor, lbl_c: torch.Tensor) -> torch.Tensor:
-            lg = lm_head(h_c)
-            lp = F.log_softmax(lg.float(), dim=-1)
+            lg = lm_head(h_c).float()
+            if softcap is not None:
+                lg = torch.tanh(lg / softcap) * softcap
+            lp = F.log_softmax(lg, dim=-1)
             return lp.gather(-1, lbl_c.clamp_min(0).unsqueeze(-1)).squeeze(-1)
 
         for start in range(0, total, chunk_size):

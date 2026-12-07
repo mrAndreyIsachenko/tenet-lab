@@ -298,15 +298,16 @@ def openai_chat_generator(
     """Query an OpenAI-compatible `/v1/chat/completions` server via pure stdlib `urllib`."""
     url = api_base.rstrip("/") + "/chat/completions"
     temp = 0.05 if candidate_idx == 0 else max(0.2, temperature)
-    payload = json.dumps(
-        {
-            "model": model,
-            "messages": [{"role": "user", "content": prompt}],
-            "temperature": temp,
-            "presence_penalty": presence_penalty,
-            "max_tokens": max_tokens,
-        }
-    ).encode("utf-8")
+    req_body: dict[str, Any] = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": temp,
+        "presence_penalty": presence_penalty,
+        "max_tokens": max_tokens,
+    }
+    if "gemma" in model.lower():
+        req_body["chat_template_kwargs"] = {"enable_thinking": False}
+    payload = json.dumps(req_body).encode("utf-8")
     req = urllib.request.Request(
         url,
         data=payload,
