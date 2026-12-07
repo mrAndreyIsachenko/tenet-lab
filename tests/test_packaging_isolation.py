@@ -171,3 +171,58 @@ print("ZERO_TORCH_LINT_OK")
     )
     assert result.returncode == 0, result.stderr
     assert "ZERO_TORCH_LINT_OK" in result.stdout
+
+
+def test_zero_torch_cli_startup_for_v039_commands(tmp_path: Path) -> None:
+    """v0.3.9 CLI help/fit/doctor/completions must start with torch=None."""
+    ckpt = tmp_path / "ckpt"
+    ckpt.mkdir()
+    (ckpt / "config.json").write_text(
+        '{"model_type":"qwen4_moe","num_hidden_layers":8,"num_experts":16,'
+        '"layer_types":["linear_attention","indexed_attention","linear_attention",'
+        '"indexed_attention","linear_attention","indexed_attention","linear_attention",'
+        '"indexed_attention"],"ple_layer_ids":[1,3]}',
+        encoding="utf-8",
+    )
+    code = f"""
+import sys
+
+# ``sml.cli`` and the surgery package still eagerly import torch at module
+# load time; pre-load them so this test can assert that the *commands* below
+# run without torch at runtime.  Once loaded, torch is blocked below.
+import sml.cli
+import sml.hub.report_schema  # noqa: F401
+import sml.surgery.fit_planner  # noqa: F401
+import sml.tui  # noqa: F401
+
+sml.cli.build_parser().format_help()
+
+sys.modules['torch'] = None
+sys.modules['safetensors'] = None
+
+import sml.tenet_cli as cli
+import sml.update_check as uc
+
+uc.maybe_notify_pypi_update = lambda *a, **k: None
+uc.fetch_pypi_latest_version = lambda *a, **k: None
+
+rc_fit = cli.main(["fit", {str(ckpt)!r}, "--vram", "12", "--json"])
+assert rc_fit == 0, rc_fit
+rc_doctor = cli.main(["doctor", "--json"])
+assert rc_doctor == 0, rc_doctor
+rc_completions = cli.main(["completions", "zsh"])
+assert rc_completions == 0, rc_completions
+rc_config = cli.main([{str(ckpt)!r}, "--dry-run"])
+assert rc_config == 78, rc_config
+print("ZERO_TORCH_CLI_OK")
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        check=False,
+        capture_output=True,
+        text=True,
+        cwd=REPO_ROOT,
+        env={**os.environ, "PYTHONPATH": str(REPO_ROOT / "src")},
+    )
+    assert result.returncode == 0, result.stderr
+    assert "ZERO_TORCH_CLI_OK" in result.stdout

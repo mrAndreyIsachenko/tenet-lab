@@ -1,0 +1,471 @@
+"""CLI parser and runner for `tenet inspect <file.gguf | hf-repo>`.
+
+A fast MoE/Dense GGUF quantization health X-ray. The module deliberately avoids
+importing ``torch`` (and anything that imports it at module import time) so the
+command stays usable on machines that only need to inspect downloaded weights.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import tempfile
+import urllib.request
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+SCHEMA_VERSION = "tenet.inspect.v1"
+EX_CONFIG = 78
+RANGE_LIMIT = 16 * 1024 * 1024
+
+ROLE_ORDER = (
+    "router",
+    "routed_experts",
+    "shared_expert",
+    "dense_ffn",
+    "attention",
+    "embeddings_output",
+    "mtp_nextn",
+    "other",
+)
+
+
+def build_inspect_parser() -> argparse.ArgumentParser:
+    """Build the argument parser for ``tenet inspect``."""
+    parser = argparse.ArgumentParser(
+        prog="tenet inspect",
+        description=(
+            "Fast MoE/Dense GGUF quantization health X-ray: classifies tensors "
+            "by role and flags over-quantized routers, shared experts, and MTP heads."
+        ),
+    )
+    parser.add_argument(
+        "target",
+        help="Local .gguf file path or Hugging Face repo ID (owner/repo)",
+    )
+    parser.add_argument(
+        "--file",
+        default=None,
+        help="Optional .gguf filename or substring when target is an HF repo",
+    )
+    parser.add_argument(
+        "--revision",
+        default=None,
+        help="Optional Hugging Face revision (branch, tag, or commit)",
+    )
+    parser.add_argument(
+        "--fail-on",
+        choices=("none", "warn", "critical"),
+        default="none",
+        help="Exit with code 1 when the verdict matches this level (for CI gates)",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit machine-readable tenet.inspect.v1 JSON report to stdout",
+    )
+    return parser
+
+
+def _classify_role(name: str) -> str:
+    lower = name.lower()
+    if "mtp" in lower or "nextn" in lower:
+        return "mtp_nextn"
+    if "ffn_gate_inp" in name or "router" in name:
+        return "router"
+    if "_exps" in name or "experts." in name:
+        return "routed_experts"
+    if "_shexp" in name or "shared_expert" in name:
+        return "shared_expert"
+    if "ffn_" in name:
+        return "dense_ffn"
+    if "attn_" in name or "ssm_" in name:
+        return "attention"
+    if "token_embd" in name or name == "output.weight":
+        return "embeddings_output"
+    return "other"
+
+
+def _quant_label(tensor_type: Any, gguf_mod: Any) -> str:
+    try:
+        return gguf_mod.GGMLQuantizationType(int(tensor_type)).name
+    except (ValueError, TypeError):
+        return str(tensor_type)
+
+
+def _metadata_value(reader: Any, key: str) -> Any:
+    field = None
+    try:
+        field = reader.get_field(key)
+    except (KeyError, AttributeError):
+        field = None
+    if field is None:
+        fields = getattr(reader, "fields", {}) or {}
+        field = fields.get(key)
+    if field is None:
+        return None
+    contents = getattr(field, "contents", None)
+    if contents is None:
+        return field
+    try:
+        value = contents()
+    except (AttributeError, TypeError):
+        return None
+    if isinstance(value, (list, tuple)):
+        if not value:
+            return None
+        value = value[0]
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return value
+
+
+def _metadata_int(reader: Any, key: str) -> int | None:
+    value = _metadata_value(reader, key)
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _summary(tensors: list[dict[str, Any]]) -> dict[str, Any]:
+    if not tensors:
+        return {
+            "tensor_count": 0,
+            "tensor_bytes": 0,
+            "total_gib": 0.0,
+            "avg_bpw": 0.0,
+            "min_bpw": 0.0,
+            "max_bpw": 0.0,
+            "quant_types": [],
+        }
+    bpws = [float(item["bpw"]) for item in tensors]
+    quant_types = sorted({str(item["quant_type"]) for item in tensors})
+    tensor_bytes = sum(int(item["n_bytes"]) for item in tensors)
+    return {
+        "tensor_count": len(tensors),
+        "tensor_bytes": tensor_bytes,
+        "total_gib": round(tensor_bytes / (1024.0**3), 3),
+        "avg_bpw": round(sum(bpws) / len(bpws), 3),
+        "min_bpw": round(min(bpws), 3),
+        "max_bpw": round(max(bpws), 3),
+        "quant_types": quant_types,
+    }
+
+
+def _read_gguf(path: Path, gguf_mod: Any) -> Any:
+    return gguf_mod.GGUFReader(str(path))
+
+
+def _sibling_value(sibling: Any, key: str, default: Any = None) -> Any:
+    if isinstance(sibling, dict):
+        return sibling.get(key, default)
+    return getattr(sibling, key, default)
+
+
+def _download_hf_prefix(
+    repo_id: str,
+    filename: str,
+    revision: str | None,
+    expected_size: int | None = None,
+) -> Path:
+    import huggingface_hub
+
+    get_token = getattr(huggingface_hub, "get_token", None)
+    token = os.environ.get("HF_TOKEN") or (get_token() if get_token else None)
+    url = huggingface_hub.hf_hub_url(
+        repo_id=repo_id,
+        filename=filename,
+        revision=revision,
+    )
+    request = urllib.request.Request(url)
+    request.add_header("Range", f"bytes=0-{RANGE_LIMIT - 1}")
+    if token:
+        request.add_header("Authorization", f"Bearer {token}")
+    with urllib.request.urlopen(request) as response:
+        payload = response.read(RANGE_LIMIT)
+    with tempfile.NamedTemporaryFile(suffix=".gguf", delete=False) as handle:
+        handle.write(payload)
+        handle.flush()
+        if expected_size is not None and expected_size > len(payload):
+            os.ftruncate(handle.fileno(), expected_size)
+        return Path(handle.name)
+
+
+def _select_hf_sibling(siblings: list[Any], filename: str | None) -> tuple[str, int | None]:
+    candidates = [
+        sibling
+        for sibling in siblings
+        if str(_sibling_value(sibling, "rfilename", "")).lower().endswith(".gguf")
+    ]
+    if filename:
+        matched = [
+            sibling
+            for sibling in candidates
+            if filename in str(_sibling_value(sibling, "rfilename", ""))
+        ]
+        if not matched:
+            raise FileNotFoundError(f"GGUF file not found in repo: {filename}")
+        chosen = matched[0]
+    else:
+        filtered = [
+            sibling
+            for sibling in candidates
+            if "mmproj" not in str(_sibling_value(sibling, "rfilename", "")).lower()
+        ]
+        ranked = [
+            sibling
+            for sibling in filtered
+            if "Q4_K_M" in str(_sibling_value(sibling, "rfilename", ""))
+        ]
+        pool = ranked or filtered
+        if not pool:
+            raise FileNotFoundError("No .gguf files found in Hugging Face repo")
+        chosen = pool[0]
+    size = _sibling_value(chosen, "size")
+    return str(_sibling_value(chosen, "rfilename", "")), int(size) if size else None
+
+
+def _resolve_hf(
+    target: str,
+    filename: str | None,
+    revision: str | None,
+) -> tuple[Any, Path, str, int | None]:
+    import gguf
+    import huggingface_hub
+
+    api = huggingface_hub.HfApi()
+    info = api.model_info(target, revision=revision, files_metadata=True)
+    resolved_name, size = _select_hf_sibling(list(info.siblings or []), filename)
+    local_path = _download_hf_prefix(target, resolved_name, revision, expected_size=size)
+    return _read_gguf(local_path, gguf), local_path, resolved_name, size
+
+
+def _parse_metadata(reader: Any) -> tuple[str, int | None, int | None]:
+    arch = _metadata_value(reader, "general.architecture")
+    architecture = str(arch) if arch is not None else "unknown"
+    block_count = _metadata_int(reader, f"{architecture}.block_count")
+    context_length = _metadata_int(reader, f"{architecture}.context_length")
+    if context_length is None:
+        context_length = _metadata_int(reader, f"{architecture}.context_length_train")
+    return architecture, block_count, context_length
+
+
+def _collect_findings(
+    roles: dict[str, dict[str, Any]],
+    is_moe: bool,
+    has_mtp_head: bool,
+) -> list[dict[str, str]]:
+    findings: list[dict[str, str]] = []
+    router = roles["router"]
+    if is_moe and router["tensor_count"] > 0:
+        router_bpw = float(router["min_bpw"])
+        types = ",".join(router["quant_types"])
+        if router_bpw < 6.0:
+            findings.append(
+                {
+                    "severity": "CRITICAL",
+                    "code": "router_overquantized",
+                    "message": (
+                        f"MoE router quantized to {router_bpw:.2f} bpw ({types}); "
+                        "keep ffn_gate_inp at Q8_0/F16/F32 to prevent 5-9pp "
+                        "routing collapse."
+                    ),
+                }
+            )
+        elif router_bpw < 7.8:
+            findings.append(
+                {
+                    "severity": "WARN",
+                    "code": "router_sub_q8",
+                    "message": (
+                        f"MoE router below Q8_0 ({router_bpw:.2f} bpw); "
+                        "prefer --tensor-type ffn_gate_inp=q8_0."
+                    ),
+                }
+            )
+    shared = roles["shared_expert"]
+    if is_moe and shared["tensor_count"] > 0 and float(shared["min_bpw"]) < 4.5:
+        findings.append(
+            {
+                "severity": "WARN",
+                "code": "shared_expert_low_bpw",
+                "message": (
+                    f"Shared/parallel expert quantized to {shared['min_bpw']:.2f} bpw; "
+                    "prefer Q6_K or Q8_0."
+                ),
+            }
+        )
+    mtp = roles["mtp_nextn"]
+    if has_mtp_head and float(mtp["min_bpw"]) < 4.5:
+        findings.append(
+            {
+                "severity": "WARN",
+                "code": "mtp_head_low_bpw",
+                "message": (
+                    "MTP/NextN head quantized below 4.5 bpw; "
+                    "speculative draft acceptance may degrade."
+                ),
+            }
+        )
+    return findings
+
+
+def inspect_gguf_target(
+    target: str | Path,
+    *,
+    filename: str | None = None,
+    revision: str | None = None,
+) -> dict[str, Any]:
+    """Inspect a local GGUF file or a Hugging Face repo and return a report."""
+    import gguf
+
+    path = Path(target)
+    resolved_file: str
+    source_kind: str
+    file_size_bytes: int | None = None
+    temp_path: Path | None = None
+
+    if path.is_file():
+        reader = _read_gguf(path, gguf)
+        resolved_file = str(path)
+        source_kind = "local_gguf"
+        file_size_bytes = path.stat().st_size
+    elif isinstance(target, str) and "/" in target and not path.exists():
+        reader, temp_path, resolved_file, size = _resolve_hf(target, filename, revision)
+        source_kind = "hf_repo"
+        file_size_bytes = size
+        if file_size_bytes is None:
+            file_size_bytes = temp_path.stat().st_size
+    else:
+        raise FileNotFoundError(f"GGUF file or HF repo not found: {target}")
+
+    role_tensors: dict[str, list[dict[str, Any]]] = {role: [] for role in ROLE_ORDER}
+    total_bytes = 0
+    total_elements = 0
+    for tensor in reader.tensors:
+        name = str(tensor.name)
+        n_bytes = int(getattr(tensor, "n_bytes", 0) or 0)
+        n_elements = int(getattr(tensor, "n_elements", 0) or 0)
+        bpw = (float(n_bytes) * 8.0) / max(n_elements, 1)
+        item = {
+            "name": name,
+            "role": _classify_role(name),
+            "n_bytes": n_bytes,
+            "n_elements": n_elements,
+            "bpw": round(bpw, 4),
+            "quant_type": _quant_label(tensor.tensor_type, gguf),
+        }
+        total_bytes += n_bytes
+        total_elements += n_elements
+        role_tensors[item["role"]].append(item)
+
+    if role_tensors["routed_experts"] and role_tensors["dense_ffn"]:
+        role_tensors["shared_expert"].extend(role_tensors["dense_ffn"])
+        role_tensors["dense_ffn"] = []
+
+    roles = {role: _summary(items) for role, items in role_tensors.items()}
+    is_moe = roles["routed_experts"]["tensor_count"] > 0
+    has_mtp_head = roles["mtp_nextn"]["tensor_count"] > 0
+    architecture, block_count, context_length = _parse_metadata(reader)
+    if temp_path is not None:
+        temp_path.unlink(missing_ok=True)
+
+    findings = _collect_findings(roles, is_moe, has_mtp_head)
+    if any(item["severity"] == "CRITICAL" for item in findings):
+        verdict = "CRITICAL"
+    elif any(item["severity"] == "WARN" for item in findings):
+        verdict = "WARN"
+    else:
+        verdict = "PASS"
+
+    overall_bpw = (float(total_bytes) * 8.0) / max(total_elements, 1)
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "target": str(target),
+        "resolved_file": resolved_file,
+        "source_kind": source_kind,
+        "architecture": architecture,
+        "block_count": block_count,
+        "context_length": context_length,
+        "tensor_count": len(getattr(reader, "tensors", [])),
+        "total_bytes": total_bytes,
+        "total_gib": round(total_bytes / (1024.0**3), 3),
+        "overall_bpw": round(overall_bpw, 3),
+        "is_moe": is_moe,
+        "has_mtp_head": has_mtp_head,
+        "roles": roles,
+        "findings": findings,
+        "verdict": verdict,
+        "file_size_bytes": file_size_bytes,
+    }
+
+
+def render_inspect_report(report: dict[str, Any], console: Any) -> None:
+    """Render a compact Rich table of non-empty roles plus the verdict."""
+    from rich.table import Table
+
+    table = Table(title=f"GGUF Quantization X-Ray — {report.get('verdict', '?')}")
+    table.add_column("Role", justify="left")
+    table.add_column("Tensors", justify="right")
+    table.add_column("Min bpw", justify="right")
+    table.add_column("Avg bpw", justify="right")
+    table.add_column("Quant types", justify="left")
+
+    roles = report.get("roles") or {}
+    for role in ROLE_ORDER:
+        info = roles.get(role) or {}
+        if int(info.get("tensor_count", 0)) == 0:
+            continue
+        table.add_row(
+            role,
+            str(info.get("tensor_count", 0)),
+            f"{float(info.get('min_bpw', 0.0)):.2f}",
+            f"{float(info.get('avg_bpw', 0.0)):.2f}",
+            ",".join(info.get("quant_types") or []),
+        )
+    console.print(table)
+    console.print(
+        f"target={report.get('target')}  arch={report.get('architecture')}  "
+        f"moe={report.get('is_moe')}  mtp={report.get('has_mtp_head')}  "
+        f"tensors={report.get('tensor_count')}  "
+        f"total={float(report.get('total_gib', 0.0)):.2f} GiB  "
+        f"bpw={float(report.get('overall_bpw', 0.0)):.2f}"
+    )
+    findings = report.get("findings") or []
+    if not findings:
+        console.print("No quantization health findings.")
+        return
+    for finding in findings:
+        console.print(f"[{finding['severity']}] {finding['code']}: {finding['message']}")
+
+
+def run_inspect_cli(argv: Sequence[str]) -> int:
+    """Execute ``tenet inspect`` and return 0, 1, or 78."""
+    args = build_inspect_parser().parse_args(list(argv))
+    try:
+        report = inspect_gguf_target(
+            args.target,
+            filename=args.file,
+            revision=args.revision,
+        )
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return EX_CONFIG
+
+    if args.json:
+        print(json.dumps(report, sort_keys=True, indent=2))
+    else:
+        from sml.tui import make_progress_console
+
+        render_inspect_report(report, make_progress_console(json_output=False))
+
+    verdict = str(report.get("verdict", "PASS"))
+    if args.fail_on == "critical" and verdict == "CRITICAL":
+        return 1
+    if args.fail_on == "warn" and verdict in ("WARN", "CRITICAL"):
+        return 1
+    return 0
