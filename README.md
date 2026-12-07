@@ -44,15 +44,19 @@ tenet --reproduce ./Qwen3-8B-Terse-LoRA/tenet_report.json --output-dir ./reprodu
 
 > **Preset note:** `--preset terse-think` and `--preset unslop-only` target reasoning conciseness and filler removal while keeping safety boundaries intact; `--preset default` is an exploratory research preset that also removes dual-use refusal directions (see explicit `tenet.h2h.v1` gate disclosures below).
 
-### Offline White-Box Security Auditing (`tenet audit`) & Dataset Linting (`tenet lint`)
+### Local MoE Compaction (`tenet fit` / `tenet compact --fit-vram`), Security Auditing (`tenet audit`) & Dataset Linting (`tenet lint`)
 
 ```bash
+# Zero-download VRAM & MoE expert sizer (<1s, fetches only config.json — 0 GB weights downloaded)
+tenet fit Qwen/Qwen3.6-35B-A3B --vram 12
+
+# MoE expert compaction: auto-solve target experts for 12 GiB VRAM, export CKA-GGUF & register in Ollama
+# (or pass explicit --target-experts 96: 35.95B -> 15.30B, -57.44% across 40 layers + NextN MTP)
+tenet compact Qwen/Qwen3.6-35B-A3B --fit-vram 12 --output-dir ./compact-16b --ollama tenet-qwen36 --terse
+
 # Zero-torch AST sink triage (CWE-89/22/918/639/78/502) & SFT/DPO dataset linting (<1s on CPU)
 tenet audit ./src --scan-only --json
 tenet lint ./my_dataset.jsonl --json
-
-# MoE expert compaction: 35.95B -> 15.30B (-57.44%), 256 -> 96 routed experts across 40 layers + NextN MTP
-tenet compact Qwen/Qwen3.6-35B-A3B --target-experts 96 --output-dir ./compact-16b
 
 # Air-gapped Source -> Red pytest reproducer -> Green SEARCH/REPLACE patch verification
 tenet audit ./src --model ./Tenet-Edge-4B-AppSec-Q4_K_M.gguf --candidates 4 --out-dir ./audit_report
@@ -68,14 +72,14 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think
 # Interactive 5-point Pareto frontier + live terminal Split-Chat (Base <-> Trial in 0 ms)
 tenet Qwen/Qwen3-8B --pareto --prompts ./my_borderline_prompts.jsonl
 
-# Strata hybrid VRAM/RAM launcher: compute exact --override-tensor flags for 16-32 GB GPUs & Macs
-tenet llama-args 35b-a3b --vram 24 --ctx-size 8192
+# Strata hybrid VRAM/RAM launcher: auto-detect local VRAM (CUDA/Metal/Vulkan/ROCm) & emit --override-tensor flags
+tenet llama-args ./Tenet-Qwen3.6-35B-A3B-Q4_K_M.gguf --ctx-size 16384
 
-# CKA-GGUF (--tensor-type) & Strata-MLX (quant_predicate) quantization planner / executor
-tenet quant ./Qwen3.6-35B-A3B-Tenet --backend gguf --target-quant Q4_K_M
+# CKA-GGUF (--tensor-type) & Strata-MLX (quant_predicate) quantization + ready-to-use Ollama Modelfile
+tenet quant ./Qwen3.6-35B-A3B-Tenet --backend gguf --target-quant Q4_K_M --execute --modelfile --terse
 tenet quant ./Qwen3.6-35B-A3B-Tenet --backend mlx --bits 4 --export-manifest strata_mlx.json
 
-# Run a pre-built router-selective Q4_K_M MoE directly in Ollama (24 GB VRAM, 3B active):
+# Run a pre-built compacted Q4_K_M MoE directly in Ollama (8.57 GiB, fits 12-16 GB GPUs & Macs):
 ollama run hf.co/tenet-lab/Tenet-Qwen3.6-16B-A3B-Compact-Terse-Unslop-v4-GGUF:Q4_K_M
 ```
 

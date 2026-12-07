@@ -82,6 +82,20 @@ def _build_quant_parser() -> argparse.ArgumentParser:
         help="Print newline-delimited --tensor-type flags only (GGUF mode)",
     )
     parser.add_argument("--execute", action="store_true", help="Execute quantization immediately")
+    parser.add_argument(
+        "--modelfile",
+        action="store_true",
+        help="Write an Ollama Modelfile next to the quantized output",
+    )
+    parser.add_argument("--ollama", default=None, help="Create a local Ollama model with this tag")
+    parser.add_argument(
+        "--terse",
+        action="store_true",
+        help="Include concise anti-slop SYSTEM prompt in the Ollama Modelfile",
+    )
+    parser.add_argument(
+        "--ctx-size", type=int, default=16384, help="Context window for the Modelfile"
+    )
     parser.add_argument("--json", action="store_true")
     return parser
 
@@ -118,7 +132,32 @@ def _build_llama_args_parser() -> argparse.ArgumentParser:
     return parser
 
 
+_MAIN_EPILOG = """\
+subcommands:
+  fit          Zero-download VRAM & MoE expert sizer (no weights downloaded)
+  compact      Stream-prune MoE experts; optional CKA-GGUF & Ollama Modelfile
+  quant        CKA-GGUF (--tensor-type) & Strata-MLX quantization
+  llama-args   Auto-VRAM Strata hybrid VRAM/RAM offload flags
+  audit        Audit a tenet.inspector.v1 report
+  lint         Deterministic JSONL SFT/DPO dataset lint
+  about        Print the Weights, Agents & Metal sator square
+
+examples:
+  tenet fit Qwen/Qwen3.6-35B-A3B --vram 12
+  tenet compact Qwen/Qwen3.6-35B-A3B --fit-vram 12 --output-dir ./compact-16b
+  tenet compact Qwen/Qwen3.6-35B-A3B --fit-vram 12 --ollama tenet-qwen36
+  tenet llama-args ./model.gguf
+"""
+
+
 def _build_main_parser() -> argparse.ArgumentParser:
+    parser = _build_main_parser_inner()
+    parser.formatter_class = argparse.RawDescriptionHelpFormatter
+    parser.epilog = _MAIN_EPILOG
+    return parser
+
+
+def _build_main_parser_inner() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="tenet",
         description="Run Tenet subspace surgery on a dense or MoE checkpoint.",
@@ -200,6 +239,10 @@ def _build_about_parser() -> argparse.ArgumentParser:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    if sys.argv[1:2] == ["fit"]:
+        from sml.surgery.fit_planner import build_fit_parser
+
+        return build_fit_parser()
     """Build the top-level ``tenet`` argument parser (subcommand-aware)."""
     if sys.argv[1:2] == ["audit"]:
         from sml.audit_cli import build_audit_parser
@@ -334,6 +377,20 @@ def _run_quant(argv: Sequence[str]) -> int:
             )
         if args.execute:
             execute_quant_plan(plan)
+        mf_path = None
+        if args.modelfile or args.ollama:
+            from sml.surgery.ollama_export import run_ollama_create, write_ollama_modelfile
+
+            mf_dir = Path(plan.output_path).expanduser().parent
+            mf_path = write_ollama_modelfile(
+                mf_dir / "Modelfile",
+                plan.output_path,
+                model_dir=Path(args.path_or_recipe).expanduser(),
+                terse=args.terse,
+                ctx_size=args.ctx_size,
+            )
+            if args.ollama and args.execute:
+                run_ollama_create(args.ollama, mf_path)
     except (
         FileNotFoundError,
         ValueError,
@@ -345,7 +402,12 @@ def _run_quant(argv: Sequence[str]) -> int:
         return EX_CONFIG
 
     if args.json:
-        print(json.dumps(plan.to_dict(), indent=2, sort_keys=True))
+        payload = plan.to_dict()
+        if mf_path is not None:
+            payload["modelfile_path"] = str(mf_path)
+            if args.ollama:
+                payload["ollama_tag"] = args.ollama
+        print(json.dumps(payload, indent=2, sort_keys=True))
         return 0
     if args.raw_args:
         for tok in plan.tensor_type_args:
@@ -397,6 +459,35 @@ def _run_audit(argv: Sequence[str]) -> int:
     return run_audit_cli(argv)
 
 
+def _run_fit(argv: Sequence[str]) -> int:
+    from sml.surgery.fit_planner import (
+        build_fit_parser,
+        plan_hardware_fit,
+        render_fit_plan_table,
+    )
+    from sml.tui import make_progress_console
+
+    args = build_fit_parser().parse_args(list(argv))
+    try:
+        plan = plan_hardware_fit(
+            args.model_or_path,
+            vram_gib=args.vram,
+            backend=args.backend,
+            quant=args.quant,
+            ctx_size=args.ctx_size,
+            kv_quant=args.kv_quant,
+            revision=args.revision,
+        )
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return EX_CONFIG
+    if args.json:
+        print(json.dumps(plan, indent=2, sort_keys=True))
+        return 0
+    render_fit_plan_table(plan, make_progress_console(json_output=False))
+    return 0
+
+
 def _run_compact(argv: Sequence[str]) -> int:
     import json
     from pathlib import Path
@@ -409,13 +500,55 @@ def _run_compact(argv: Sequence[str]) -> int:
 
     args = build_compact_parser().parse_args(list(argv))
     try:
+        if args.target_experts is None and args.fit_vram is None:
+            raise ValueError(
+                "either --target-experts or --fit-vram (e.g. --fit-vram 12 or "
+                "--fit-vram auto) is required"
+            )
+        fit_plan = None
+        if args.fit_vram is not None:
+            from sml.surgery.fit_planner import plan_hardware_fit
+
+            vram_arg = (
+                None if str(args.fit_vram).strip().lower() == "auto" else float(args.fit_vram)
+            )
+            fit_plan = plan_hardware_fit(
+                args.model_dir,
+                vram_gib=vram_arg,
+                quant=args.quant,
+                ctx_size=args.ctx_size,
+                revision=args.revision,
+            )
+            if not fit_plan["is_moe"]:
+                raise ValueError(
+                    f"{fit_plan['model_label']} is dense (not MoE); "
+                    "use 'tenet fit' or 'tenet quant'"
+                )
+            target_experts = (
+                int(args.target_experts)
+                if args.target_experts is not None
+                else int(fit_plan["recommended_experts"])
+            )
+        else:
+            target_experts = int(args.target_experts)
+        if args.dry_run and fit_plan is not None and not Path(args.model_dir).expanduser().exists():
+            if args.json:
+                print(json.dumps(fit_plan, indent=2, sort_keys=True))
+            else:
+                print(
+                    f"tenet compact (dry-run fit): {fit_plan['num_experts']} -> "
+                    f"{target_experts} experts ({fit_plan['params_after_b']:.2f}B / "
+                    f"{fit_plan['params_before_b']:.2f}B params) for "
+                    f"{fit_plan['vram_gib']:.2f} GiB VRAM"
+                )
+            return 0
         profile = None
         if args.profile_json:
             profile = json.loads(Path(args.profile_json).expanduser().read_text(encoding="utf-8"))
         if args.dry_run:
             result = plan_moe_compaction(
                 args.model_dir,
-                target_experts=args.target_experts,
+                target_experts=target_experts,
                 diversity_penalty=args.diversity_penalty,
                 activity_profile=profile,
                 revision=args.revision,
@@ -426,12 +559,48 @@ def _run_compact(argv: Sequence[str]) -> int:
             result = compact_moe_checkpoint_streaming(
                 args.model_dir,
                 args.output_dir,
-                target_experts=args.target_experts,
+                target_experts=target_experts,
                 diversity_penalty=args.diversity_penalty,
                 activity_profile=profile,
                 revision=args.revision,
             )
-    except (FileNotFoundError, ValueError) as exc:
+        if fit_plan is not None:
+            result["fit_plan"] = fit_plan
+        if not args.dry_run:
+            if args.export_gguf is not None or args.ollama is not None:
+                from sml.surgery.ollama_export import export_checkpoint_to_gguf_and_ollama
+
+                eff_quant = args.quant if args.export_gguf in (None, "AUTO") else args.export_gguf
+                result["ollama_export"] = export_checkpoint_to_gguf_and_ollama(
+                    args.output_dir,
+                    target_quant=eff_quant,
+                    convert_script=args.convert_script,
+                    quantize_bin=args.quantize_bin,
+                    imatrix=args.imatrix,
+                    ollama_tag=args.ollama,
+                    terse=args.terse,
+                    ctx_size=args.ctx_size,
+                    execute=True,
+                )
+            elif args.modelfile:
+                from sml.surgery.ollama_export import write_ollama_modelfile
+
+                result["modelfile_path"] = str(
+                    write_ollama_modelfile(
+                        Path(args.output_dir) / "Modelfile",
+                        Path(args.output_dir),
+                        model_dir=args.output_dir,
+                        terse=args.terse,
+                        ctx_size=args.ctx_size,
+                    )
+                )
+    except (
+        FileNotFoundError,
+        ValueError,
+        OSError,
+        RuntimeError,
+        subprocess.CalledProcessError,
+    ) as exc:
         print(f"tenet compact error: {exc}", file=sys.stderr)
         return 78
     if args.json:
@@ -445,13 +614,14 @@ def _run_compact(argv: Sequence[str]) -> int:
     return 0
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    """CLI entry for ``tenet``, ``audit``, ``lint``, ``about``, ``llama-args``, and ``quant``."""
-    args_list = list(sys.argv[1:] if argv is None else argv)
+def _dispatch_main(args_list: list[str]) -> int:
+    """Dispatch a ``tenet`` argv list to its subcommand implementation."""
     if not args_list:
         return _run_about([])
     if args_list[0] == "audit":
         return _run_audit(args_list[1:])
+    if args_list[0] == "fit":
+        return _run_fit(args_list[1:])
     if args_list[0] == "compact":
         return _run_compact(args_list[1:])
     if args_list[0] == "lint":
@@ -563,6 +733,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     else:
         print(f"Tenet surgery complete: {result['output_dir']}")
     return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """CLI entry for ``tenet``; dispatches, then optionally reports PyPI updates."""
+    args_list = list(sys.argv[1:] if argv is None else argv)
+    rc = _dispatch_main(args_list)
+    from sml.update_check import maybe_notify_pypi_update
+
+    maybe_notify_pypi_update(args_list)
+    return rc
 
 
 if __name__ == "__main__":
