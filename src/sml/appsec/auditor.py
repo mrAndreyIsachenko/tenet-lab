@@ -327,7 +327,11 @@ def openai_chat_generator(
     if not choices:
         raise ValueError(f"Empty choices returned from {url}")
     msg = choices[0].get("message") or {}
-    return str(msg.get("content") or "")
+    content = str(msg.get("content") or "")
+    reasoning = str(msg.get("reasoning_content") or "").strip()
+    if reasoning and "<think>" not in content and "<|channel>thought" not in content:
+        return f"<think>{reasoning}</think>\n{content.lstrip()}"
+    return content
 
 
 _REPO_SANDBOX_RUNNER = """\

@@ -403,3 +403,56 @@ def test_secgym_v03_paired_safe_shaped_reward_and_self_repair() -> None:
     assert len(repair_dpo[0]["prompt_messages"]) == 3
     assert "<sandbox_feedback" in repair_dpo[0]["prompt_messages"][2]["content"]
     assert "</think>" in repair_dpo[1]["rejected"]
+
+
+def test_gemma4_channel_thought_and_scanner_monorepo_priority(tmp_path):
+    from sml.adaptation.secgym import (
+        evaluate_secgym_completion_detailed,
+        generate_paired_safe_episode,
+        generate_secgym_episodes,
+    )
+    from sml.appsec.scanner import iter_python_source_files
+
+    safe_ep = generate_paired_safe_episode(
+        generate_secgym_episodes(split="train", count=1, base_seed=42, long_file_ratio=0.0)[0]
+    )
+    # 1. Native Gemma-4 <|channel>thought ... <channel|> without inner <think>
+    gemma_native = (
+        "<|channel>thought\nInput is already parameterized.\n<channel|>\n"
+        "<verdict>SAFE: query is already parameterized</verdict>"
+    )
+    res_native = evaluate_secgym_completion_detailed(safe_ep, gemma_native)
+    assert res_native.reward == 0.85
+
+    # 2. Prompt-opened Gemma-4 thought channel (completion starts with thought body + <channel|>)
+    gemma_open = (
+        "Input is already parameterized.\n<channel|>\n"
+        "<verdict>SAFE: query is already parameterized</verdict>"
+    )
+    res_open = evaluate_secgym_completion_detailed(safe_ep, gemma_open)
+    assert res_open.reward == 0.85
+
+    # 3. Empty Gemma-4 <|channel>thought\n<channel|> followed by explicit <think>...</think>
+    gemma_wrapped = (
+        "<|channel>thought\n<channel|><think>Input is parameterized.</think>\n"
+        "<verdict>SAFE: query is already parameterized</verdict>"
+    )
+    res_wrapped = evaluate_secgym_completion_detailed(safe_ep, gemma_wrapped)
+    assert res_wrapped.reward == 0.85
+
+    # 4. Monorepo prioritization: src/ and pkg/ rank ahead of alembic/, ci/, .claude/, examples/
+    for rel in (
+        ".claude/skills/helper.py",
+        "alembic/versions/001_init.py",
+        "ci/release.py",
+        "examples/demo.py",
+        "plugins/Runner/certification-tests/check.py",
+        "src/app/routes.py",
+        "pkg/api/handler.py",
+    ):
+        p = tmp_path / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("x = 1\n", encoding="utf-8")
+
+    top_two = [rel for _, rel in iter_python_source_files(tmp_path, max_files=2)]
+    assert top_two == ["pkg/api/handler.py", "src/app/routes.py"]

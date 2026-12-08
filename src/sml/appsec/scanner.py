@@ -30,18 +30,26 @@ SKIP_DIR_NAMES: frozenset[str] = frozenset(
 
 _LOW_PRIORITY_DIR_NAMES: frozenset[str] = frozenset(
     {
+        "alembic",
         "bench",
         "benchmark",
         "benchmarks",
+        "ci",
         "demo",
         "demos",
+        "deploy",
+        "deployment",
+        "dev",
         "docs",
         "eval",
         "evals",
         "example",
         "examples",
+        "fixture",
+        "fixtures",
         "migrations",
         "scripts",
+        "smoke",
         "tools",
     }
 )
@@ -94,10 +102,20 @@ class SinkCandidate:
 
 def _is_test_path(rel_path: Path) -> bool:
     parts = rel_path.parts
-    if any(p in {"test", "tests", "testing"} for p in parts[:-1]):
+    if any(
+        p in {"test", "tests", "testing"} or p.endswith("-tests") or p.endswith("_tests")
+        for p in parts[:-1]
+    ):
         return True
     name = rel_path.name
     return name.startswith("test_") or name.endswith("_test.py") or name == "conftest.py"
+
+
+def _is_low_priority_path(rel_path: Path) -> bool:
+    return any(
+        part.startswith(".") or part.lower() in _LOW_PRIORITY_DIR_NAMES
+        for part in rel_path.parts[:-1]
+    )
 
 
 def iter_python_source_files(
@@ -115,17 +133,17 @@ def iter_python_source_files(
     if not resolved.is_dir():
         raise FileNotFoundError(f"Target path does not exist: {target}")
 
-    collected: list[tuple[Path, str]] = []
-    for p in sorted(resolved.rglob("*.py")):
+    ranked: list[tuple[int, str, Path]] = []
+    for p in resolved.rglob("*.py"):
         rel = p.relative_to(resolved)
         if any(part in SKIP_DIR_NAMES for part in rel.parts):
             continue
         if exclude_tests and _is_test_path(rel):
             continue
-        collected.append((p, rel.as_posix()))
-        if len(collected) >= max_files:
-            break
-    return collected
+        rel_posix = rel.as_posix()
+        ranked.append((1 if _is_low_priority_path(rel) else 0, rel_posix, p))
+    ranked.sort(key=lambda item: (item[0], item[1]))
+    return [(p, rel_posix) for _, rel_posix, p in ranked[: max(0, int(max_files))]]
 
 
 def _is_str_constant(node: ast.AST) -> bool:
@@ -612,9 +630,7 @@ def scan_python_sinks(
     conf_rank = {"high": 0, "medium": 1, "low": 2}
     candidates.sort(
         key=lambda c: (
-            1
-            if any(part.lower() in _LOW_PRIORITY_DIR_NAMES for part in Path(c.rel_path).parts[:-1])
-            else 0,
+            1 if _is_low_priority_path(Path(c.rel_path)) else 0,
             conf_rank.get(c.confidence, 9),
             c.rel_path,
             c.start_line,

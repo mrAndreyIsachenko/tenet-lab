@@ -73,10 +73,11 @@ secgym_safe_abstention_pct = "100.0"
 secgym_mean_cot_words = "25.3"
 
 [advisories_summary]
-total_count = 7
+total_count = 11
 published_count = 1
-triage_count = 6
-high_count = 5
+triage_count = 10
+critical_count = 1
+high_count = 8
 medium_count = 2
 
 [[advisories]]
@@ -128,3 +129,31 @@ state = "triage"
 severity = "high"
 cwe_ids = ["CWE-918"]
 public_target = "Python MCP document-reader server (withheld under 90d PVR)"
+
+[[advisories]]
+ghsa_id = "GHSA-7929-m925-p889"
+state = "triage"
+severity = "critical"
+cwe_ids = ["CWE-78", "CWE-862"]
+public_target = "Python multi-agent workflow & MCP framework (withheld under 90d PVR)"
+
+[[advisories]]
+ghsa_id = "GHSA-pvhf-3jm2-gjh7"
+state = "triage"
+severity = "high"
+cwe_ids = ["CWE-73", "CWE-22", "CWE-918"]
+public_target = "Python multi-platform IM bot & agent platform (withheld under 90d PVR)"
+
+[[advisories]]
+ghsa_id = "GHSA-246r-835f-xmjh"
+state = "triage"
+severity = "high"
+cwe_ids = ["CWE-918", "CWE-73"]
+public_target = "Python enterprise AI assistant & search platform (withheld under 90d PVR)"
+
+[[advisories]]
+ghsa_id = "GHSA-6wrv-q5wr-8cv3"
+state = "triage"
+severity = "high"
+cwe_ids = ["CWE-22", "CWE-863"]
+public_target = "Python enterprise agent & ingestion platform (withheld under 90d PVR)"
