@@ -61,12 +61,17 @@ runs:
         INPUT_VERSION: ${{ inputs.version }}
       run: |
         set -euo pipefail
+        LIGHT_DEPS=("rich>=13.7.0,<15.0.0" "pyyaml>=6.0.2,<7.0.0")
+        if [ "$INPUT_SCAN_ONLY" != "true" ]; then
+          LIGHT_DEPS+=("pytest>=8.3.0,<9.0.0")
+        fi
+        python -m pip install --quiet "${LIGHT_DEPS[@]}"
         if [ "$INPUT_VERSION" = "local" ]; then
-          python -m pip install --quiet "$ACTION_PATH"
+          python -m pip install --quiet --no-deps "$ACTION_PATH"
         elif [[ "$INPUT_VERSION" =~ ^[0-9] ]]; then
-          python -m pip install --quiet "tenet-lab==${INPUT_VERSION}"
+          python -m pip install --quiet --no-deps "tenet-lab==${INPUT_VERSION}"
         else
-          python -m pip install --quiet "tenet-lab${INPUT_VERSION}"
+          python -m pip install --quiet --no-deps "tenet-lab${INPUT_VERSION}"
         fi
         ARGS=("$INPUT_PATH" --sarif-out "$INPUT_SARIF_FILE" --fail-on "$INPUT_FAIL_ON")
         if [ "$INPUT_SCAN_ONLY" = "true" ]; then

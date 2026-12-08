@@ -38,6 +38,7 @@ def test_github_action_manifest_is_valid_and_injection_safe() -> None:
     assert "${{ inputs." not in script
     assert "--sarif-out" in script
     assert 'tenet audit "${ARGS[@]}"' in script
+    assert "--no-deps" in script
     assert '"tenet-lab==${INPUT_VERSION}"' in script
     assert '"$ACTION_PATH"' in script
 
