@@ -21,6 +21,10 @@ def test_security_policy_documents_coordinated_disclosure_and_gates() -> None:
 def test_github_action_manifest_is_valid_and_injection_safe() -> None:
     raw = (REPO_ROOT / "action.yml").read_text(encoding="utf-8")
     manifest = yaml.safe_load(raw)
+    # GitHub Marketplace hard limits: unique ASCII-safe name & description <= 125 chars
+    assert 1 <= len(manifest["name"]) <= 80
+    assert "github" not in manifest["name"].lower()
+    assert 1 <= len(manifest["description"]) <= 125
     assert manifest["runs"]["using"] == "composite"
     inputs = manifest["inputs"]
     for required_key in ("path", "scan-only", "sarif-file", "fail-on", "api-base"):

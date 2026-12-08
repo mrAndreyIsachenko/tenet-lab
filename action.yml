@@ -1,5 +1,5 @@
-name: "Tenet Audit — White-Box Python & MCP Security Scanner"
-description: "Zero-torch Python & SQL/MCP vulnerability scanner and offline sandbox patch verifier with native GitHub Code Scanning SARIF 2.1.0 output."
+name: "Tenet Audit - Python & MCP Security Scanner"
+description: "Zero-torch Python & SQL/MCP vulnerability scanner and offline patch verifier with SARIF 2.1.0 Code Scanning output."
 author: "Tenet Lab"
 branding:
   icon: "shield"
