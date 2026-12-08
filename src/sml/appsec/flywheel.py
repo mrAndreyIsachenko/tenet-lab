@@ -19,7 +19,7 @@ FORBIDDEN_PUBLIC_KEYS: frozenset[str] = frozenset(
     {"gold_completion", "gold_search_replace_patch", "gold_reproducer_test", "chosen", "rejected"}
 )
 USER_AGENT = "tenet-secgym-sync/1.0"
-GHSA_API = "https://api.github.com/repos/{owner}/{repo}/security-advisories"
+GHSA_API = "https://api.github.com/repos/{owner}/{repo}/security-advisories/reports"
 REPO_API = "https://api.github.com/repos/{owner}/{repo}"
 
 

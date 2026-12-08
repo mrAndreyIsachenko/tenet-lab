@@ -152,6 +152,7 @@ def _validate_advisories(facts: dict[str, Any], repo_root: Path) -> None:
         "total_count": len(advisories),
         "published_count": sum(a["state"] == "published" for a in advisories),
         "triage_count": sum(a["state"] == "triage" for a in advisories),
+        "critical_count": sum(a["severity"] == "critical" for a in advisories),
         "high_count": sum(a["severity"] == "high" for a in advisories),
         "medium_count": sum(a["severity"] == "medium" for a in advisories),
     }

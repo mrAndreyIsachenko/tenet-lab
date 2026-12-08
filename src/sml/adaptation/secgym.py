@@ -609,7 +609,32 @@ def evaluate_secgym_completion_detailed(
     """Run full gated closed-loop verification and return structured diagnostics."""
     cleaned = completion.lstrip()
     if cleaned.startswith("<|channel>thought") and "<channel|>" in cleaned:
-        cleaned = cleaned.split("<channel|>", 1)[1].lstrip()
+        raw_thought, rest = cleaned[len("<|channel>thought") :].split("<channel|>", 1)
+        rest_stripped = rest.lstrip()
+        if rest_stripped.startswith("<think>"):
+            cleaned = rest_stripped
+        elif raw_thought.strip():
+            cleaned = f"<think>{raw_thought.strip()}</think>\n{rest_stripped}"
+        else:
+            cleaned = rest_stripped
+    elif "<channel|>" in cleaned and not cleaned.startswith("<think>"):
+        raw_thought, rest = cleaned.split("<channel|>", 1)
+        rest_stripped = rest.lstrip()
+        if rest_stripped.startswith("<think>"):
+            cleaned = rest_stripped
+        elif raw_thought.strip():
+            cleaned = f"<think>{raw_thought.strip()}</think>\n{rest_stripped}"
+    elif "<think>" not in cleaned:
+        for open_tag, close_tag in (
+            ("<|thought|>", "<|/thought|>"),
+            ("<|thought|>", "<|thought|>"),
+            ("<|thought>", "<|thought/>"),
+        ):
+            if cleaned.startswith(open_tag) and close_tag in cleaned[len(open_tag) :]:
+                raw_thought, rest = cleaned[len(open_tag) :].split(close_tag, 1)
+                if raw_thought.strip():
+                    cleaned = f"<think>{raw_thought.strip()}</think>\n{rest.lstrip()}"
+                break
     for eos_tok in ("<turn|>", "<end_of_turn>", "<|im_end|>", "<|eot_id|>", "</s>"):
         if eos_tok in cleaned:
             cleaned = cleaned.split(eos_tok, 1)[0]
