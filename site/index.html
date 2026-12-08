@@ -853,16 +853,9 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
 
     (function initCheckoutRouting() {
       const params = new URLSearchParams(window.location.search);
+      try { sessionStorage.removeItem("tenet_creem_test"); } catch (_) {}
       const rawTest = params.get("creem_test");
-      if (rawTest === "off") {
-        try { sessionStorage.removeItem("tenet_creem_test"); } catch (_) {}
-      } else if (rawTest) {
-        try { sessionStorage.setItem("tenet_creem_test", rawTest); } catch (_) {}
-      }
-      let activeTest = rawTest && rawTest !== "off" ? rawTest : "";
-      if (!activeTest) {
-        try { activeTest = sessionStorage.getItem("tenet_creem_test") || ""; } catch (_) {}
-      }
+      const activeTest = rawTest && rawTest !== "off" ? rawTest : "";
       let loadedCount = 0;
       if (activeTest) {
         activeTest.split(",").forEach(function(pair) {
