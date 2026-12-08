@@ -11,6 +11,7 @@
 [![ORCID](https://img.shields.io/badge/ORCID-0009--0008--0461--4954-a6ce39.svg)](https://orcid.org/0009-0008-0461-4954)
 [![Software DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24705522.svg)](https://doi.org/10.5281/zenodo.24705522)
 [![PyPI](https://img.shields.io/pypi/v/tenet-lab.svg)](https://pypi.org/project/tenet-lab/)
+[![GitHub Marketplace](https://img.shields.io/badge/Marketplace-Tenet_Audit_SARIF_Action-2088FF.svg?logo=github-actions&logoColor=white)](https://github.com/marketplace/actions/tenet-audit-python-mcp-security-scanner)
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/mrAndreyIsachenko/tenet-lab/blob/main/notebooks/tenet_1click_colab_t4.ipynb)
 [![Tenet Foundry](https://img.shields.io/badge/Tenet_Foundry-Dataset_Linter_%26_SFT%2FDPO-DF7C59)](https://foundry.tenet-lab.org)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](pyproject.toml)
@@ -20,6 +21,13 @@
 [![Tenet v4 Compact-16B](https://img.shields.io/badge/Tenet_v4-Qwen3.6_Compact_16B_(9.74_GiB)-2563EB.svg)](https://huggingface.co/tenet-lab/Tenet-Qwen3.6-16B-A3B-Compact-Terse-Unslop-v4-GGUF)
 [![Tenet v4 Gemma4-14B](https://img.shields.io/badge/Tenet_v4-Gemma_4_Compact_14B_(9.66_GiB)-0F766E.svg)](https://huggingface.co/tenet-lab/Tenet-Gemma-4-14B-A4B-Compact-Terse-Unslop-v4-GGUF)
 [![Model Fight Card 16](https://img.shields.io/badge/Model_Fight_Card_16-Majors_(8B)_%26_Minors_(3B)_Champions-f5c542.svg)](https://onlymodels.gg/cards/2026-11-20.html)
+
+<p align="center">
+  <strong>Jump to:</strong>
+  <a href="#quickstart--one-recommended-path-pip-install-tenet-lab">Local LLM &amp; MoE CLI Quickstart</a> ·
+  <a href="#github-action-and-sarif-security-gate"><strong>GitHub Action &amp; SARIF 2.1.0 CI Gate (<code>tenet audit</code>)</strong></a> ·
+  <a href="#official-tenet-v4-releases--verified-devsecops-track-record-huggingfacecotenet-lab">Tenet v4 Checkpoints &amp; AppSec-Pro</a>
+</p>
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/mrAndreyIsachenko/tenet-lab/main/assets/tenet-square.svg" alt="Tenet Sator Square (G = Gᵀ) & Live CLI Preview" width="880" />
@@ -70,6 +78,44 @@ tenet lint ./my_dataset.jsonl --json
 
 # Air-gapped Source -> Red pytest reproducer -> Green SEARCH/REPLACE patch verification
 tenet audit ./src --api-base http://127.0.0.1:8000/v1 --candidates 4 --out-dir ./audit_report
+```
+
+### GitHub Action and SARIF Security Gate
+
+Drop `.github/workflows/tenet-audit.yml` into any Python, SQL, or MCP repository ([GitHub Marketplace listing](https://github.com/marketplace/actions/tenet-audit-python-mcp-security-scanner)) to publish native **Security → Code scanning** alerts (`CWE-89`, `CWE-22`, `CWE-918`, `CWE-639`, `CWE-78`, `CWE-502`) on every PR in `<1s` with zero GPU/LLM dependencies — or connect a self-hosted [**`Tenet AppSec-Pro v4`**](https://tenet-lab.org/?utm_source=github_marketplace#pricing) runner for offline `RED pytest -> GREEN patch` verification:
+
+```yaml
+name: Tenet Audit (Python & MCP SARIF)
+on: [push, pull_request]
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  tenet-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run Tenet Audit & emit SARIF 2.1.0
+        id: audit
+        uses: mrAndreyIsachenko/tenet-lab@v0.3.9
+        with:
+          path: "."
+          scan-only: "true"          # Free <1s zero-torch AST sink triage
+          sarif-file: "tenet-audit.sarif"
+          fail-on: "verified"
+          # Upgrade to air-gapped pytest reproducer + patch verification (AppSec-Pro v4):
+          # scan-only: "false"
+          # api-base: "http://127.0.0.1:8000/v1"
+          # model: "tenet-appsec-pro"
+
+      - name: Upload SARIF to GitHub Code Scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: ${{ steps.audit.outputs.sarif-file }}
 ```
 
 <details>

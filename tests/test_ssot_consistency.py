@@ -130,7 +130,7 @@ def test_no_forbidden_urls_or_stale_versions_across_surfaces() -> None:
         *grant_texts,
     ]
     current_ver = identity["pypi_version"]
-    ver_re = re.compile(r"(?:tenet-lab(?:==|\s+>=?\s*|\s+v?)|\\texttt\{v)(0\.\d+\.\d+)")
+    ver_re = re.compile(r"(?:tenet-lab(?:==|@v|\s+>=?\s*|\s+v?)|\\texttt\{v)(0\.\d+\.\d+)")
     for name, text in stale_targets:
         if name != "README.md":
             for version in STALE_VERSIONS:
