@@ -1,0 +1,31 @@
+[general]
+name = "quant_snap_lancet"
+version = 1
+edition = 6
+license = "Apache-2.0"
+backends = [
+  "cuda",
+  "metal",
+]
+
+[general.hub]
+repo-id = "tenet-lab/quant-snap-lancet"
+
+[torch]
+src = [
+  "torch-ext/torch_binding.cpp",
+  "torch-ext/torch_binding.h",
+]
+
+[kernel.quant_snap_lancet_cuda]
+language = "cpp-cuda"
+depends = ["torch"]
+src = ["quant_snap_lancet_cuda/quant_snap_lancet.cu"]
+
+[kernel.quant_snap_lancet_metal]
+language = "cpp-metal"
+depends = ["torch"]
+src = [
+  "quant_snap_lancet_metal/quant_snap_lancet.mm",
+  "quant_snap_lancet_metal/quant_snap_lancet.metal",
+]
