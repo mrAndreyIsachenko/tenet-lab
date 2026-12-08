@@ -687,13 +687,12 @@ def _dispatch_main(args_list: list[str]) -> int:
     if args_list[0] == "llama-args":
         return _run_llama_args(args_list[1:])
 
-    from sml.hub.report_schema import ReportValidationError, extract_reproduce_kwargs
-    from sml.tui import make_progress_console
-
     parser = _build_main_parser()
     args = parser.parse_args(args_list)
     if args.model_id_or_path is None and args.reproduce is None:
         parser.error("the following arguments are required: model_id_or_path (or --reproduce)")
+
+    from sml.hub.report_schema import ReportValidationError, extract_reproduce_kwargs
 
     repro: dict[str, object] = {}
     if args.reproduce is not None:
@@ -705,6 +704,7 @@ def _dispatch_main(args_list: list[str]) -> int:
 
     try:
         from sml.surgery.runner import TenetConfigError, run_tenet_surgery
+        from sml.tui import make_progress_console
     except ImportError as exc:
         print(
             f"Error: PyTorch/surgery dependencies unavailable ({exc}). "
