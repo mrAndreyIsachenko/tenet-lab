@@ -149,6 +149,15 @@ def run_audit_cli(
                 f"(repo_tests_checked={vf['baseline_repo_tests_checked']}, regressions=0)"
             )
             print(vf["unified_diff"].rstrip())
+        if args.scan_only and int(report.get("sink_count", 0)) > 0:
+            print(
+                "  [tip] Eliminate false positives (100% Paired-SAFE) & generate "
+                "sandbox-verified pytest patches offline:"
+            )
+            print(
+                f"        tenet audit {args.path} --api-base http://127.0.0.1:8080/v1  "
+                "(Tenet AppSec Pro weights: https://tenet-lab.org/#pricing)"
+            )
 
     if args.fail_on == "verified" and int(report["verified_count"]) > 0:
         return 1

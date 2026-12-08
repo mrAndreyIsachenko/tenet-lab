@@ -1,0 +1,70 @@
+name: "Tenet Audit — White-Box Python & MCP Security Scanner"
+description: "Zero-torch Python & SQL/MCP vulnerability scanner and offline sandbox patch verifier with native GitHub Code Scanning SARIF 2.1.0 output."
+author: "Tenet Lab"
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  path:
+    description: "Target repository directory or Python file to audit."
+    required: false
+    default: "."
+  scan-only:
+    description: "Run deterministic zero-LLM AST sink triage (<1s on CPU) when 'true'; set 'false' when connecting to a local/self-hosted inference endpoint."
+    required: false
+    default: "true"
+  api-base:
+    description: "Optional OpenAI-compatible /v1 endpoint for air-gapped pytest reproducer & patch verification."
+    required: false
+    default: ""
+  model:
+    description: "Model identifier passed to --api-base when scan-only is 'false'."
+    required: false
+    default: "tenet-appsec-pro"
+  sarif-file:
+    description: "Output file path for GitHub Code Scanning SARIF 2.1.0 report."
+    required: false
+    default: "tenet-audit.sarif"
+  fail-on:
+    description: "CI exit gate level: 'none', 'verified', or 'candidate'."
+    required: false
+    default: "verified"
+  version:
+    description: "PyPI tenet-lab version constraint to install."
+    required: false
+    default: ">=0.3.9"
+
+outputs:
+  sarif-file:
+    description: "Path to the generated SARIF 2.1.0 report for github/codeql-action/upload-sarif."
+    value: ${{ inputs.sarif-file }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python 3.12
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+
+    - name: Run Tenet Audit & emit SARIF 2.1.0
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_SCAN_ONLY: ${{ inputs.scan-only }}
+        INPUT_API_BASE: ${{ inputs.api-base }}
+        INPUT_MODEL: ${{ inputs.model }}
+        INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        python -m pip install --quiet "tenet-lab${INPUT_VERSION}"
+        ARGS=("$INPUT_PATH" --sarif-out "$INPUT_SARIF_FILE" --fail-on "$INPUT_FAIL_ON")
+        if [ "$INPUT_SCAN_ONLY" = "true" ]; then
+          ARGS+=(--scan-only)
+        elif [ -n "$INPUT_API_BASE" ]; then
+          ARGS+=(--api-base "$INPUT_API_BASE" --model "$INPUT_MODEL")
+        fi
+        tenet audit "${ARGS[@]}"
