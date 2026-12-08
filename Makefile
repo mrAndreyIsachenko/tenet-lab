@@ -1,4 +1,4 @@
-.PHONY: help sync test lint format verify-h1 verify-env compare-adaptation run-surgery verify-h9 verify-h10 verify-h11 verify-h12 build-tenet train-smoke profile-h2-local gpu-smoke smoke report clean pod-preflight pod-sync-daemon pod-sync-stop pod-launch pod-wait pod-logs nebius-preflight nebius-start nebius-stop nebius-reconfigure-wave1 nebius-reconfigure-wave2 nebius-status nebius-logs nebius-logs-follow nebius-s3-pull h2h-pull nebius-mlflow-backfill nebius-up nebius-down nebius-iac-validate nebius-wait-and-stop
+.PHONY: help sync test lint format appsec-sync appsec-publish verify-h1 verify-env compare-adaptation run-surgery verify-h9 verify-h10 verify-h11 verify-h12 build-tenet train-smoke profile-h2-local gpu-smoke smoke report clean pod-preflight pod-sync-daemon pod-sync-stop pod-launch pod-wait pod-logs nebius-preflight nebius-start nebius-stop nebius-reconfigure-wave1 nebius-reconfigure-wave2 nebius-status nebius-logs nebius-logs-follow nebius-s3-pull h2h-pull nebius-mlflow-backfill nebius-up nebius-down nebius-iac-validate nebius-wait-and-stop
 
 HARNESS ?= harness
 POD_HOST ?=
@@ -65,6 +65,12 @@ lint:
 format:
 	uv run ruff check --fix src tests
 	uv run ruff format src tests
+
+appsec-sync:
+	uv run python scripts/appsec/run_ghsa_flywheel.py
+
+appsec-publish:
+	uv run python scripts/appsec/run_ghsa_flywheel.py --publish-hf --hf-repo tenet-lab/SecGym-Eval
 
 verify-h1:
 	uv run sml verify-h1 --experiment experiments/h1_gpt2_parity.yaml --output-dir results --run-id h1_gpt2_parity
