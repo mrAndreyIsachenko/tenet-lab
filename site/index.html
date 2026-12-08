@@ -394,11 +394,11 @@
             <code>SEARCH/REPLACE</code> remediation patches offline (87.5% SecGym pass@4, 100% safe-twin abstention, 7 verified upstream High GHSAs).
           </p>
           <div class="pill-row">
-            <button type="button" class="pill-cta" onclick="openLicenseModal('edge_4b')">Edge-4B Pro &middot; $39</button>
-            <button type="button" class="pill-cta" onclick="openLicenseModal('gemma4_e4b')">Gemma-4-E4B Pro &middot; $39</button>
-            <button type="button" class="pill-cta" onclick="openLicenseModal('compact_16b')">Compact-16B Pro &middot; $49</button>
-            <button type="button" class="pill-cta" onclick="openLicenseModal('gemma4_14b')">Gemma-4-14B Pro &middot; $49</button>
-            <button type="button" class="pill-cta secondary" onclick="openLicenseModal('team_5seat')">5-Seat Team (All 4) &middot; $149</button>
+            <button type="button" class="pill-cta" onclick="openLicenseModal('edge_4b')">Buy Edge-4B Pro &middot; $39</button>
+            <button type="button" class="pill-cta" onclick="openLicenseModal('gemma4_e4b')">Buy Gemma-4-E4B Pro &middot; $39</button>
+            <button type="button" class="pill-cta" onclick="openLicenseModal('compact_16b')">Buy Compact-16B Pro &middot; $49</button>
+            <button type="button" class="pill-cta" onclick="openLicenseModal('gemma4_14b')">Buy Gemma-4-14B Pro &middot; $49</button>
+            <button type="button" class="pill-cta secondary" onclick="openLicenseModal('team_5seat')">Buy 5-Seat Team (All 4) &middot; $149</button>
           </div>
           <div class="pill-row" style="margin-top: 8px;">
             <span class="pill">Instant Digital Delivery</span>
@@ -618,23 +618,23 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
   <dialog id="license-modal" class="license-modal" aria-labelledby="license-modal-title">
     <div class="modal-header">
       <div>
-        <p id="license-modal-title" class="paper-title" style="margin: 0;">Reserve Tenet AppSec Pro (v4.0)</p>
-        <p class="meta" style="margin: 2px 0 0;">One-Time Perpetual License &middot; 14-Day Refund Guarantee</p>
+        <p id="license-modal-title" class="paper-title" style="margin: 0;">Tenet AppSec Pro (v4.0) — Pre-Order Checkout</p>
+        <p class="meta" style="margin: 2px 0 0;">One-Time Perpetual License &middot; $0 Charged Today &middot; 14-Day Refund Guarantee</p>
       </div>
       <button type="button" class="modal-close" aria-label="Close" onclick="closeLicenseModal()">&times;</button>
     </div>
     <p style="font-size: 13.5px; color: var(--muted); margin: 0 0 8px;">
-      Automated Merchant of Record card checkout is finalizing onboarding. Reserve your bundle below to receive your instant download link (+ <strong>20% early-adopter discount</strong>) or request a direct B2B invoice today.
+      Automated card checkout activates shortly (<strong>$0 charged today</strong>). Enter your email below to lock your <strong>20% pre-order price</strong> (<span id="license-preorder-price">$31.20 USD</span>) and receive your direct download &amp; license link first — or add your company details for an immediate B2B invoice.
     </p>
     <form id="license-form" onsubmit="submitLicenseRequest(event)">
       <div class="modal-field">
         <label for="license-tier"><strong>License Tier</strong></label>
-        <select id="license-tier" onchange="syncTierSummary()">
-          <option value="edge_4b">Edge-4B SwiGLU AppSec Pro (v4.0) — $39 USD (1 Developer, Qwen3.5-4B)</option>
-          <option value="gemma4_e4b">Gemma-4-E4B SwiGLU AppSec Pro (v4.0) — $39 USD (1 Developer, US/EU Apache-2.0)</option>
-          <option value="compact_16b">Compact-16B-A3B AppSec Pro (v4.0) — $49 USD (1 Developer, Qwen3.6 MoE)</option>
-          <option value="gemma4_14b">Gemma-4-14B-A4B Compact AppSec Pro (v4.0) — $49 USD (1 Developer, US/EU Apache-2.0)</option>
-          <option value="team_5seat">5-Seat Team AppSec Pro Pack (v4.0) — $149 USD (All 4 Models: 2x2 Matrix)</option>
+        <select id="license-tier" onchange="onTierSelectChange()">
+          <option value="edge_4b">Edge-4B SwiGLU AppSec Pro (v4.0) — $39 USD (Pre-order: $31.20)</option>
+          <option value="gemma4_e4b">Gemma-4-E4B SwiGLU AppSec Pro (v4.0) — $39 USD (Pre-order: $31.20)</option>
+          <option value="compact_16b">Compact-16B-A3B AppSec Pro (v4.0) — $49 USD (Pre-order: $39.20)</option>
+          <option value="gemma4_14b">Gemma-4-14B-A4B Compact AppSec Pro (v4.0) — $49 USD (Pre-order: $39.20)</option>
+          <option value="team_5seat">5-Seat Team AppSec Pro Pack (v4.0) — $149 USD (Pre-order: $119.20)</option>
         </select>
       </div>
       <p id="license-tier-desc" style="font-size: 12.5px; color: var(--muted); margin: 8px 0 0;"></p>
@@ -643,18 +643,19 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
         <input id="license-email" type="email" required placeholder="you@company.com">
       </div>
       <div class="modal-field">
-        <label for="license-note"><strong>Optional Note (IDE / Hardware / Company Name for Invoice)</strong></label>
-        <input id="license-note" type="text" placeholder="e.g. MacBook M3 24GB, Roo Code / Direct B2B invoice">
+        <label for="license-note"><strong>Optional Note (IDE / Hardware / Company Name for B2B Invoice)</strong></label>
+        <input id="license-note" type="text" maxlength="280" placeholder="e.g. MacBook M3 24GB, Roo Code / Direct B2B invoice">
       </div>
       <div class="pill-row" style="margin-top: 16px;">
-        <button type="submit" class="pill-cta" style="padding: 8px 14px; font-size: 13.5px;">Reserve License / Request Invoice &rarr;</button>
-        <button type="button" class="pill-cta secondary" style="padding: 8px 12px; font-size: 13px;" onclick="copyLicenseRequest()">Copy Email Request</button>
+        <button id="license-submit-btn" type="submit" class="pill-cta" style="padding: 8px 14px; font-size: 13.5px;">Complete Pre-Order ($0 Today) &rarr;</button>
+        <button type="button" class="pill-cta secondary" style="padding: 8px 12px; font-size: 13px;" onclick="copyLicenseRequest()">Copy Request</button>
       </div>
       <div id="license-status" class="modal-status"></div>
     </form>
   </dialog>
 
   <script>
+    const FOUNDRY_BILLING_API = "https://foundry.tenet-lab.org/api/v1/billing";
     const CREEM_CHECKOUT_URLS = {
       edge_4b: "",
       gemma4_e4b: "",
@@ -665,26 +666,191 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
     const TIER_CATALOG = {
       edge_4b: {
         label: "Tenet Edge-4B SwiGLU AppSec Pro v4.0 ($39 USD)",
+        priceUsd: 39,
+        preorderUsd: "31.20",
         artifact: "tenet_edge_4b_appsec_pro_v4.zip (114 MB): 128-module SwiGLU Stage-2 RLVR .gguf & PEFT adapters (Qwen3.5-4B, 87.5% pass@4, 100% safe abstention), offline DevSecOps Docker runner, Aider/Cline/Roo Code/OpenCode configs."
       },
       gemma4_e4b: {
         label: "Tenet Gemma-4-E4B SwiGLU AppSec Pro v4.0 ($39 USD)",
+        priceUsd: 39,
+        preorderUsd: "31.20",
         artifact: "tenet_gemma4_e4b_appsec_pro_v4.zip (155 MB): US/EU Apache-2.0 168-module SwiGLU Stage-2 RLVR .gguf & PEFT adapters for Gemma-4-E4B (6–8 GB laptops/Macs), offline Docker runner, IDE configs."
       },
       compact_16b: {
         label: "Tenet Compact-16B-A3B AppSec Pro v4.0 ($49 USD)",
+        priceUsd: 49,
+        preorderUsd: "39.20",
         artifact: "tenet_compact_16b_appsec_pro_v4.zip (30 MB): Stage-2 RLVR .gguf & PEFT adapters (Qwen3.6-16B-A3B) for 12–16 GB VRAM / 16–24 GB Mac, offline Docker runner, IDE configs."
       },
       gemma4_14b: {
         label: "Tenet Gemma-4-14B-A4B Compact AppSec Pro v4.0 ($49 USD)",
+        priceUsd: 49,
+        preorderUsd: "39.20",
         artifact: "tenet_gemma4_14b_appsec_pro_v4.zip (57 MB): 120-module SwiGLU Stage-2 RLVR .gguf & PEFT adapters for REAP K=72 Gemma-4-14B-A4B (100% safe abstention), offline Docker runner, IDE configs."
       },
       team_5seat: {
         label: "Tenet AppSec Pro 5-Seat Team Pack v4.0 ($149 USD)",
+        priceUsd: 149,
+        preorderUsd: "119.20",
         artifact: "tenet_team_appsec_pro_v4_pack.zip (355 MB): Up to 5 seats including all four 2x2 Pro bundles (Qwen Edge-4B, US/EU Gemma-4-E4B, Qwen Compact-16B-A3B, and US/EU Gemma-4-14B-A4B), offline Docker runner, and commercial invoice."
       }
     };
     const CREEM_TEST_URLS = {};
+    let currentIntentId = "";
+    let currentIntentTier = "";
+    let pendingIntentPromise = null;
+
+    function escText(s) {
+      return String(s || "").replace(/[&<>"']/g, function(c) {
+        return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+      });
+    }
+
+    function recordAppSecIntent(tier) {
+      const cleanTier = tier in TIER_CATALOG ? tier : "edge_4b";
+      if (CREEM_TEST_URLS[cleanTier]) {
+        return Promise.resolve("");
+      }
+      currentIntentTier = cleanTier;
+      currentIntentId = "";
+      const refSource = (document.referrer || window.location.href || "").slice(0, 256);
+      pendingIntentPromise = fetch(FOUNDRY_BILLING_API + "/appsec-intent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        keepalive: true,
+        body: JSON.stringify({ tier: cleanTier, referrer: refSource })
+      }).then(function(r) {
+        return r.ok ? r.json() : null;
+      }).then(function(data) {
+        if (data && data.intent_id && currentIntentTier === cleanTier) {
+          currentIntentId = String(data.intent_id);
+        }
+        return currentIntentId;
+      }).catch(function() {
+        return "";
+      });
+      return pendingIntentPromise;
+    }
+
+    function syncTierSummary() {
+      const tier = document.getElementById("license-tier").value;
+      const info = TIER_CATALOG[tier] || TIER_CATALOG.edge_4b;
+      document.getElementById("license-tier-desc").textContent = "Includes: " + info.artifact;
+      const priceSpan = document.getElementById("license-preorder-price");
+      if (priceSpan) {
+        priceSpan.textContent = "$" + info.preorderUsd + " USD (reg. $" + info.priceUsd + ")";
+      }
+    }
+
+    function onTierSelectChange() {
+      syncTierSummary();
+      const tier = document.getElementById("license-tier").value;
+      if (tier !== currentIntentTier) {
+        recordAppSecIntent(tier);
+      }
+    }
+
+    function openLicenseModal(tier) {
+      const cleanTier = tier in TIER_CATALOG ? tier : "edge_4b";
+      if (CREEM_TEST_URLS[cleanTier]) {
+        window.location.href = CREEM_TEST_URLS[cleanTier];
+        return;
+      }
+      recordAppSecIntent(cleanTier);
+      if (CREEM_CHECKOUT_URLS[cleanTier]) {
+        window.location.href = CREEM_CHECKOUT_URLS[cleanTier];
+        return;
+      }
+      const modal = document.getElementById("license-modal");
+      document.getElementById("license-tier").value = cleanTier;
+      document.getElementById("license-status").style.display = "none";
+      const submitBtn = document.getElementById("license-submit-btn");
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.innerHTML = "Complete Pre-Order ($0 Today) &rarr;";
+      }
+      syncTierSummary();
+      if (typeof modal.showModal === "function") {
+        modal.showModal();
+      }
+    }
+
+    function closeLicenseModal() {
+      const modal = document.getElementById("license-modal");
+      if (modal && modal.open) modal.close();
+    }
+
+    function buildOrderPayload() {
+      const tier = document.getElementById("license-tier").value;
+      const info = TIER_CATALOG[tier] || TIER_CATALOG.edge_4b;
+      const email = (document.getElementById("license-email").value || "").trim();
+      const note = (document.getElementById("license-note").value || "").trim();
+      const subject = "[Pre-Order] " + info.label;
+      const body = [
+        "Hello Tenet Lab,",
+        "",
+        "Please lock my 20% pre-order ($" + info.preorderUsd + " USD) for:",
+        "- Product: " + info.label,
+        "- Customer Email: " + (email || "(fill in)"),
+        note ? "- Notes / Hardware / Company: " + note : null,
+        "",
+        "Thank you!"
+      ].filter(function(line) { return line !== null; }).join("\n");
+      return { tier: tier, info: info, subject: subject, body: body, email: email, note: note, label: info.label };
+    }
+
+    async function submitLicenseRequest(ev) {
+      ev.preventDefault();
+      const p = buildOrderPayload();
+      const statusEl = document.getElementById("license-status");
+      const submitBtn = document.getElementById("license-submit-btn");
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = "Confirming Pre-Order...";
+      }
+      try {
+        let intentId = currentIntentId;
+        if (!intentId && pendingIntentPromise) {
+          intentId = await pendingIntentPromise;
+        }
+        if (!intentId) {
+          intentId = await recordAppSecIntent(p.tier);
+        }
+        if (intentId) {
+          const resp = await fetch(FOUNDRY_BILLING_API + "/waitlist", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ intent_id: intentId, email: p.email, note: p.note || null })
+          });
+          if (resp.ok) {
+            statusEl.style.display = "block";
+            statusEl.innerHTML = "<strong>Pre-order confirmed (<code>" + escText(intentId) + "</code>)</strong> for <strong>" + escText(p.email) + "</strong>.<br>$0 charged today — your 20% launch price (<strong>$" + escText(p.info.preorderUsd) + " USD</strong>) is locked. We will email your direct checkout &amp; download link as soon as card processing activates.";
+            if (submitBtn) {
+              submitBtn.textContent = "Pre-Order Confirmed ✓";
+            }
+            return;
+          }
+        }
+      } catch (_) {}
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.innerHTML = "Complete Pre-Order ($0 Today) &rarr;";
+      }
+      statusEl.style.display = "block";
+      statusEl.innerHTML = "Network capture unavailable — opening your email client addressed to <strong>andrey.isachenko@tenet-lab.org</strong> (or click <strong>Copy Request</strong> above).";
+      window.location.href = "mailto:andrey.isachenko@tenet-lab.org?subject=" + encodeURIComponent(p.subject) + "&body=" + encodeURIComponent(p.body);
+    }
+
+    function copyLicenseRequest() {
+      const p = buildOrderPayload();
+      const text = "To: andrey.isachenko@tenet-lab.org\nSubject: " + p.subject + "\n\n" + p.body;
+      const statusEl = document.getElementById("license-status");
+      navigator.clipboard.writeText(text).then(function() {
+        statusEl.style.display = "block";
+        statusEl.innerHTML = "Copied request details to clipboard! Paste and send to <strong>andrey.isachenko@tenet-lab.org</strong>.";
+      });
+    }
+
     (function initCheckoutRouting() {
       const params = new URLSearchParams(window.location.search);
       const rawTest = params.get("creem_test");
@@ -708,75 +874,22 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
         });
       }
       const banner = document.getElementById("checkout-banner");
-      if (!banner) return;
-      if (params.get("purchase") === "success") {
-        const purchasedTier = params.get("tier") || "";
-        const itemLabel = (TIER_CATALOG[purchasedTier] && TIER_CATALOG[purchasedTier].label) || "Tenet AppSec Pro v4.0";
-        banner.style.display = "block";
-        banner.textContent = "Payment confirmed — thank you! Creem has sent your " + itemLabel + " download link and tax invoice to your email (also accessible anytime via the Creem Customer Portal).";
-      } else if (loadedCount > 0) {
-        banner.style.display = "block";
-        banner.textContent = "Creem Test Mode active in this tab (" + loadedCount + "/5 tiers) — clicking an AppSec Pro tier button below opens Creem Sandbox Checkout (no real card charge).";
+      if (banner) {
+        if (params.get("purchase") === "success") {
+          const purchasedTier = params.get("tier") || "";
+          const itemLabel = (TIER_CATALOG[purchasedTier] && TIER_CATALOG[purchasedTier].label) || "Tenet AppSec Pro v4.0";
+          banner.style.display = "block";
+          banner.textContent = "Payment confirmed — thank you! Creem has sent your " + itemLabel + " download link and tax invoice to your email (also accessible anytime via the Creem Customer Portal).";
+        } else if (loadedCount > 0) {
+          banner.style.display = "block";
+          banner.textContent = "Creem Test Mode active in this tab (" + loadedCount + "/5 tiers) — clicking an AppSec Pro tier button below opens Creem Sandbox Checkout (no real card charge).";
+        }
+      }
+      const deepBuy = params.get("buy");
+      if (deepBuy && (deepBuy in TIER_CATALOG) && params.get("purchase") !== "success") {
+        openLicenseModal(deepBuy);
       }
     })();
-    function syncTierSummary() {
-      const tier = document.getElementById("license-tier").value;
-      const info = TIER_CATALOG[tier] || TIER_CATALOG.edge_4b;
-      document.getElementById("license-tier-desc").textContent = "Includes: " + info.artifact;
-    }
-    function openLicenseModal(tier) {
-      const targetUrl = CREEM_TEST_URLS[tier] || CREEM_CHECKOUT_URLS[tier];
-      if (targetUrl) {
-        window.location.href = targetUrl;
-        return;
-      }
-      const modal = document.getElementById("license-modal");
-      document.getElementById("license-tier").value = tier in TIER_CATALOG ? tier : "edge_4b";
-      document.getElementById("license-status").style.display = "none";
-      syncTierSummary();
-      if (typeof modal.showModal === "function") {
-        modal.showModal();
-      }
-    }
-    function closeLicenseModal() {
-      const modal = document.getElementById("license-modal");
-      if (modal && modal.open) modal.close();
-    }
-    function buildOrderPayload() {
-      const tier = document.getElementById("license-tier").value;
-      const info = TIER_CATALOG[tier] || TIER_CATALOG.edge_4b;
-      const email = (document.getElementById("license-email").value || "").trim();
-      const note = (document.getElementById("license-note").value || "").trim();
-      const subject = "[License Reservation] " + info.label;
-      const body = [
-        "Hello Tenet Lab,",
-        "",
-        "Please reserve / issue a checkout link for:",
-        "- Product: " + info.label,
-        "- Customer Email: " + (email || "(fill in)"),
-        note ? "- Notes / Hardware / Company: " + note : null,
-        "",
-        "Thank you!"
-      ].filter(function(line) { return line !== null; }).join("\n");
-      return { subject: subject, body: body, email: email, label: info.label };
-    }
-    function submitLicenseRequest(ev) {
-      ev.preventDefault();
-      const p = buildOrderPayload();
-      const statusEl = document.getElementById("license-status");
-      statusEl.style.display = "block";
-      statusEl.innerHTML = "Opening your email client addressed to <strong>andrey.isachenko@tenet-lab.org</strong>. If no mail app opens, click <strong>Copy Email Request</strong> above and send to <code>andrey.isachenko@tenet-lab.org</code>.";
-      window.location.href = "mailto:andrey.isachenko@tenet-lab.org?subject=" + encodeURIComponent(p.subject) + "&body=" + encodeURIComponent(p.body);
-    }
-    function copyLicenseRequest() {
-      const p = buildOrderPayload();
-      const text = "To: andrey.isachenko@tenet-lab.org\nSubject: " + p.subject + "\n\n" + p.body;
-      const statusEl = document.getElementById("license-status");
-      navigator.clipboard.writeText(text).then(function() {
-        statusEl.style.display = "block";
-        statusEl.innerHTML = "Copied request details to clipboard! Paste and send to <strong>andrey.isachenko@tenet-lab.org</strong>.";
-      });
-    }
     document.getElementById("license-modal").addEventListener("click", function(ev) {
       if (ev.target === this) closeLicenseModal();
     });
