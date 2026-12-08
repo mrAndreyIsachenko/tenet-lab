@@ -391,7 +391,7 @@
           <p style="font-size: 14px; margin: 0;">
             Self-hosted defensive DevSecOps Docker runner + Stage-2 SwiGLU RLVR weights in a 2&times;2 matrix (<strong>Qwen Edge-4B Pro</strong> &amp; <strong>Gemma-4-E4B Pro</strong> at <strong>$39 USD</strong>;
             <strong>Qwen Compact-16B Pro</strong> &amp; <strong>Gemma-4-14B Pro</strong> at <strong>$49 USD</strong>; <strong>5-Seat Team Pack</strong> with all 4 models at <strong>$149 USD</strong>) generating verified <code>pytest</code> reproducers and minimal
-            <code>SEARCH/REPLACE</code> remediation patches offline (87.5% SecGym pass@4, 100% safe-twin abstention, 7 verified upstream High GHSAs).
+            <code>SEARCH/REPLACE</code> remediation patches offline (87.5% SecGym overall pass@4, 83.3% vuln_pass@4, 100% safe-twin abstention on n=16 [12 vuln, 4 paired safe twins]; 7 verified upstream GHSAs: 5 High, 2 Medium).
           </p>
           <div class="pill-row">
             <button type="button" class="pill-cta" onclick="openLicenseModal('edge_4b')">Buy Edge-4B Pro &middot; $39</button>
@@ -548,6 +548,7 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
           and 7 real-world sandbox-verified GitHub Security Advisories in open-source MCP and RAG servers.
         </p>
         <div class="pill-row">
+          <a class="pill" href="/papers/tenet_appsec_v4.pdf">Download PDF</a>
           <a class="pill" href="https://doi.org/10.5281/zenodo.24945467">DOI: 10.5281/zenodo.24945467</a>
           <a class="pill" href="https://hal.science/hal-05898766">HAL: hal-05898766</a>
           <a class="pill" href="https://github.com/oaslananka/kicad-mcp-pro/security/advisories/GHSA-r6vv-4vqv-8m75">Published GHSA-r6vv-4vqv-8m75</a>

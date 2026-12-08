@@ -4,23 +4,44 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
 
-PAPER_DIR = Path(__file__).resolve().parents[1] / "paper" / "tenet_appsec_v4"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+PAPER_DIR = REPO_ROOT / "paper" / "tenet_appsec_v4"
 TEX = PAPER_DIR / "main.tex"
 PDF = PAPER_DIR / "main.pdf"
+FACTS = tomllib.loads((REPO_ROOT / "configs" / "project_facts.toml").read_text(encoding="utf-8"))
 
-FORBIDDEN = ("uncensored", "jailbreak", "nsfw")
-GHSA = (
-    "GHSA-r6vv-4vqv-8m75",
-    "GHSA-fgw8-98v6-hc49",
-    "GHSA-9wqp-f2gj-j5ph",
-    "GHSA-v3m9-xjjf-wjr6",
-    "GHSA-wj7f-q2qq-8654",
+FORBIDDEN = (
+    "uncensored",
+    "jailbreak",
+    "nsfw",
+    "v0.3.8",
+    "kindly-web-search",
+    "mcpo-file-gen",
+    "calibremcp",
+    "knowledge-rag",
+    "goldenmatch",
+    "mcpsurfr",
 )
-MEASURED = ("35.95", "17.37", "51.69", "9.74", "7.23", "91.67", "96.5", "75.0", "96.8", "31.1")
+GHSA = tuple(item["ghsa_id"] for item in FACTS["advisories"])
+MEASURED = (
+    f"v{FACTS['identity']['pypi_version']}",
+    "35.95",
+    "17.37",
+    "51.69",
+    "9.74",
+    "7.23",
+    "91.67",
+    "96.5",
+    "83.3",
+    "87.5",
+    "96.8",
+    "31.1",
+)
 
 
 def _tex() -> str:

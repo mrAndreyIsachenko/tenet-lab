@@ -1,0 +1,216 @@
+"""SSOT consistency gate: block version / metric / URL / 90-day-PVR drift.
+
+Fast, zero-network checks driven by ``configs/project_facts.toml``.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import re
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+FACTS_PATH = REPO_ROOT / "configs" / "project_facts.toml"
+
+IDENTITY_SURFACES = (
+    "README.md",
+    "CITATION.cff",
+    ".zenodo.json",
+    "pyproject.toml",
+    "site/index.html",
+    "site/legal.html",
+    "site/llms.txt",
+    "site/sitemap.xml",
+    "paper/tenet_appsec_v4/main.tex",
+)
+PAPER_TEX = "paper/tenet_appsec_v4/main.tex"
+MANIFEST_PATHS = (
+    "CITATION.cff",
+    ".zenodo.json",
+    "pyproject.toml",
+    "src/sml/hub/citations.toml",
+)
+STALE_VERSIONS = ("0.3.6", "0.3.7", "0.3.8")
+STALE_PARAMS = ("15.30B", "15.3B")
+STALE_LICENSE = "DED Sole Professional License"
+README_BANNED = ("Hiring Callout", "full-time Research Engineer", "8.57 GiB")
+RECEIPT_GLOB = "cve_hunt_*/verified_advisories/*/submitted_ghsa_receipt.json"
+
+
+def _load_facts() -> dict[str, Any]:
+    with FACTS_PATH.open("rb") as handle:
+        return tomllib.load(handle)
+
+
+def _read(relative: str | Path) -> str:
+    return (REPO_ROOT / relative).read_text(encoding="utf-8")
+
+
+def _load_sync_module() -> ModuleType:
+    path = REPO_ROOT / "scripts" / "sync_project_facts.py"
+    spec = importlib.util.spec_from_file_location("_ssot_sync_project_facts", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _receipts() -> list[dict[str, Any]]:
+    results_dir = REPO_ROOT / "results"
+    if not results_dir.is_dir():
+        return []
+    receipts: list[dict[str, Any]] = []
+    for path in sorted(results_dir.glob(RECEIPT_GLOB)):
+        receipts.append(json.loads(path.read_text(encoding="utf-8")))
+    return receipts
+
+
+def _grant_files() -> list[Path]:
+    grants = REPO_ROOT / "results" / "grants"
+    if not grants.is_dir():
+        return []
+    return sorted([*grants.glob("*.md"), *grants.glob("*.tex")])
+
+
+def _grant_texts() -> list[tuple[str, str]]:
+    return [(path.relative_to(REPO_ROOT).as_posix(), _read(path)) for path in _grant_files()]
+
+
+def test_sync_project_facts_check_is_clean() -> None:
+    sync = _load_sync_module()
+    try:
+        drifted = sync.sync_project_facts(REPO_ROOT, check=True)
+    except SystemExit as exc:  # version / GHSA receipt drift raises
+        pytest.fail(f"sync_project_facts check failed: {exc}")
+    assert drifted == [], f"generated citation manifests drifted: {drifted}"
+
+
+def test_no_forbidden_urls_or_stale_versions_across_surfaces() -> None:
+    facts = _load_facts()
+    identity = facts["identity"]
+    forbidden = identity["forbidden_urls"]
+    canonical = (identity["hf_org_url"], identity["website_url"])
+    grant_texts = _grant_texts()
+    surfaces = [(rel, _read(rel)) for rel in IDENTITY_SURFACES] + grant_texts
+
+    for name, text in surfaces:
+        for url in forbidden:
+            assert url not in text, f"{name} references forbidden URL {url}"
+
+    hf_prefix = "huggingface.co/" + identity["author_alias"]
+    hf_pattern = r"https?://huggingface\.co/[^\s\"';,)\]]*"
+    for rel in MANIFEST_PATHS:
+        text = _read(rel)
+        assert hf_prefix not in text, f"{rel} references retired HF namespace"
+        for found in re.findall(hf_pattern, text):
+            assert found.startswith(identity["hf_org_url"]), f"{rel} -> {found}"
+
+    for rel in ("CITATION.cff", ".zenodo.json", "src/sml/hub/citations.toml"):
+        text = _read(rel)
+        assert any(url in text for url in canonical), f"{rel} lacks canonical URL"
+    for rel in ("CITATION.cff", ".zenodo.json"):
+        assert "abliteration" not in _read(rel).lower(), f"{rel} mentions abliteration"
+
+    stale_targets = [
+        ("README.md", _read("README.md")),
+        ("SECURITY.md", _read("SECURITY.md")),
+        ("action.yml", _read("action.yml")),
+        ("site/index.html", _read("site/index.html")),
+        ("site/llms.txt", _read("site/llms.txt")),
+        (PAPER_TEX, _read(PAPER_TEX)),
+        *grant_texts,
+    ]
+    current_ver = identity["pypi_version"]
+    ver_re = re.compile(r"(?:tenet-lab(?:==|\s+>=?\s*|\s+v?)|\\texttt\{v)(0\.\d+\.\d+)")
+    for name, text in stale_targets:
+        if name != "README.md":
+            for version in STALE_VERSIONS:
+                assert version not in text, f"{name} has stale PyPI version {version}"
+        for matched_ver in ver_re.findall(text):
+            assert matched_ver == current_ver, (
+                f"{name} cites version {matched_ver} != {current_ver}"
+            )
+        for params in STALE_PARAMS:
+            assert params not in text, f"{name} has stale params {params}"
+        assert STALE_LICENSE not in text, f"{name} has retired DED license"
+
+    readme = _read("README.md")
+    for phrase in README_BANNED:
+        assert phrase not in readme, f"README.md still contains {phrase!r}"
+
+    site = _read("site/index.html")
+    if facts["advisories_summary"]["medium_count"] > 0:
+        assert "7 verified upstream High GHSAs" not in site
+    versions = re.findall(r'"softwareVersion"\s*:\s*"([^"]+)"', site)
+    assert versions, "site/index.html JSON-LD is missing softwareVersion"
+    assert all(v == identity["pypi_version"] for v in versions), versions
+
+
+def test_deploy_pages_bundles_all_paper_pdfs() -> None:
+    citations = _load_facts()["citations"]
+    deploy = _read(".github/workflows/deploy-pages.yml")
+    sitemap = _read("site/sitemap.xml")
+    for key in ("v3_paper_pdf", "v4_paper_pdf"):
+        source = REPO_ROOT / citations[key]
+        assert source.is_file(), f"{citations[key]} is missing"
+        assert source.stat().st_size > 40_000, f"{citations[key]} unpublished"
+        assert citations[key] in deploy, f"deploy-pages.yml misses {citations[key]}"
+    for key in ("v3_site_pdf", "v4_site_pdf"):
+        site_pdf = citations[key]
+        assert site_pdf in deploy, f"deploy-pages.yml does not bundle {site_pdf}"
+        assert Path(site_pdf).name in sitemap, f"sitemap.xml misses {site_pdf}"
+
+
+def test_pvr_90day_embargo_withholds_triage_repo_names() -> None:
+    withheld = [r for r in _receipts() if r.get("state") != "published"]
+    if not withheld:
+        return
+
+    slugs: set[str] = set()
+    for receipt in withheld:
+        url = str(receipt.get("html_url", ""))
+        match = re.search(r"github\.com/([^/\s]+)/([^/\s?#]+)", url)
+        if not match:
+            continue
+        owner, repo = match.group(1), match.group(2).removesuffix(".git")
+        slugs.add(f"{owner}/{repo}")
+        slugs.add(repo)
+
+    texts = [("configs/project_facts.toml", _read("configs/project_facts.toml"))]
+    for rel in ("README.md", "site/index.html", "site/llms.txt", PAPER_TEX):
+        texts.append((rel, _read(rel)))
+    texts.extend(_grant_texts())
+
+    for name, text in texts:
+        lowered = text.lower()
+        for slug in slugs:
+            probe = slug.lower()
+            if "/" not in probe and len(probe) < 8:
+                continue
+            assert probe not in lowered, f"{name} leaks embargoed repo {slug}"
+
+
+def test_private_grants_and_advisories_never_tracked_in_git() -> None:
+    gitignore = _read(".gitignore")
+    for required_rule in ("results/grants/", "results/cve_hunt_*/", "results/secgym_private/"):
+        assert required_rule in gitignore, f".gitignore missing {required_rule}"
+    if not (REPO_ROOT / ".git").exists():
+        return
+    proc = subprocess.run(
+        ["git", "ls-files", "results/grants", "results/secgym_private", "results/cve_hunt_*"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    tracked = [line for line in proc.stdout.splitlines() if line.strip()]
+    assert not tracked, f"Private grant/advisory files must never be git-tracked: {tracked}"

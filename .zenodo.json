@@ -1,9 +1,9 @@
 {
-  "title": "Tenet Lab: Structure-Preserving Subspace Surgery (Lancet & Strata), Subspace-Safe RL, and Low-Bit Quantization Survival Across 3B-125B Language Models",
+  "title": "Tenet Lab: Structure-Preserving Subspace Surgery (Lancet & Strata), Streaming MoE Compaction, Low-Bit Quantization Survival, and Air-Gapped Vulnerability Remediation",
   "upload_type": "software",
   "license": "Apache-2.0",
-  "version": "3.1.0",
-  "publication_date": "2026-12-04",
+  "version": "0.3.9",
+  "publication_date": "2026-12-08",
   "creators": [
     {
       "name": "Isachenko, Andrey",
@@ -12,17 +12,17 @@
     }
   ],
   "keywords": [
-    "large language models",
-    "subspace weight surgery",
-    "abliteration",
-    "unslop",
-    "mixture of experts",
-    "speculative decoding",
-    "multi-token prediction",
+    "llm",
+    "weight-surgery",
+    "mixture-of-experts",
+    "model-compression",
     "quantization",
-    "GGUF",
-    "MLX",
-    "GRPO"
+    "gguf",
+    "mlx",
+    "speculative-decoding",
+    "grpo",
+    "devsecops",
+    "vulnerability-remediation"
   ],
   "related_identifiers": [
     {
@@ -31,10 +31,10 @@
       "scheme": "url"
     },
     {
-      "identifier": "https://huggingface.co/mr-andrey-isachenko",
+      "identifier": "https://huggingface.co/tenet-lab",
       "relation": "isCompiledBy",
       "scheme": "url"
     }
   ],
-  "description": "Reference implementation, pre-registered experimental manifests (H1-H22), CKA-GGUF / Strata-MLX mixed-precision recipes, and verifiable evaluation suites for Tenet v1, v2, and v3."
+  "description": "Reference implementation, pre-registered experimental manifests (H1-H23), streaming REAP MoE compaction, CKA-GGUF / Strata-MLX mixed-precision recipes, and Tenet Audit / SecGym air-gapped vulnerability verification suites."
 }

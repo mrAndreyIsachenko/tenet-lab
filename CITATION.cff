@@ -1,35 +1,36 @@
 cff-version: 1.2.0
-title: "Tenet Lab: Bi-Projected Subspace Surgery (Lancet & Strata), Subspace-Safe RL, and CKA-Guided Low-Bit Quantization Survival"
-message: "If you use Tenet models, Lancet/Strata subspace surgery, CKA-GGUF / Strata-MLX recipes, or Tenet benchmarks/datasets, please cite this work."
+title: 'Tenet Lab: Reproducible Local LLM Customization, MoE Compaction, CKA-Guided
+  Quantization Survival, and Air-Gapped DevSecOps Auditing'
+message: If you use Tenet models, Lancet/Strata subspace surgery, CKA-GGUF / Strata-MLX
+  recipes, or Tenet benchmarks/datasets, please cite this work.
 type: software
 authors:
-  - given-names: Andrey
-    family-names: Isachenko
-    alias: mr-andrey-isachenko
-    affiliation: "Tenet Lab"
-    orcid: "https://orcid.org/0009-0008-0461-4954"
-repository-code: "https://github.com/mrAndreyIsachenko/tenet-lab"
-url: "https://huggingface.co/mr-andrey-isachenko"
+- given-names: Andrey
+  family-names: Isachenko
+  alias: mr-andrey-isachenko
+  affiliation: Tenet Lab
+  orcid: https://orcid.org/0009-0008-0461-4954
+repository-code: https://github.com/mrAndreyIsachenko/tenet-lab
+url: https://tenet-lab.org
 license: Apache-2.0
-version: "3.1.0"
-doi: "10.5281/zenodo.24705522"
-date-released: "2026-12-04"
+version: 0.3.9
+doi: 10.5281/zenodo.24705522
+date-released: '2026-12-08'
 keywords:
-  - llm
-  - weight-surgery
-  - abliteration
-  - unslop
-  - mixture-of-experts
-  - quantization
-  - gguf
-  - mlx
-  - speculative-decoding
-  - grpo
-  - representation-engineering
-abstract: >-
-  End-to-end language model systems and representation-surgery framework
-  introducing Phase-Segmented Tri-Anchor Lancet (H15), Strata Activation-Contrastive
-  Tier-Aware MoE Surgery with zero router/Engram/Hyper-Connection drift (H21),
-  Looped-MoE and Coupled Speculative MTP Drafter Bi-Projection (H22), Subspace-Safe
-  Length-Calibrated GRPO (H10/H16), and CKA-Guided Mixed-Precision GGUF/MLX/FP8
-  Quantization Survival (H7/H11/H14/H18) verified across 3B to 125B models.
+- llm
+- weight-surgery
+- mixture-of-experts
+- model-compression
+- quantization
+- gguf
+- mlx
+- speculative-decoding
+- grpo
+- devsecops
+- vulnerability-remediation
+abstract: End-to-end language model systems, representation-surgery, and air-gapped
+  DevSecOps auditing framework introducing Phase-Segmented Tri-Anchor Lancet (H15),
+  Strata Tier-Aware MoE Surgery (H21), Looped-MoE and Coupled Speculative MTP Drafter
+  Bi-Projection (H22), Streaming REAP MoE Compaction, CKA-Guided Mixed-Precision GGUF/MLX/FP8
+  Quantization Survival (H7/H11/H14/H18), and Tenet Audit / SecGym sandbox-verified
+  vulnerability remediation (H23).

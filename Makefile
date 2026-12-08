@@ -1,4 +1,4 @@
-.PHONY: help sync test lint format appsec-sync appsec-publish verify-h1 verify-env compare-adaptation run-surgery verify-h9 verify-h10 verify-h11 verify-h12 build-tenet train-smoke profile-h2-local gpu-smoke smoke report clean pod-preflight pod-sync-daemon pod-sync-stop pod-launch pod-wait pod-logs nebius-preflight nebius-start nebius-stop nebius-reconfigure-wave1 nebius-reconfigure-wave2 nebius-status nebius-logs nebius-logs-follow nebius-s3-pull h2h-pull nebius-mlflow-backfill nebius-up nebius-down nebius-iac-validate nebius-wait-and-stop
+.PHONY: help sync test lint format sync-facts check-facts appsec-sync appsec-publish verify-h1 verify-env compare-adaptation run-surgery verify-h9 verify-h10 verify-h11 verify-h12 build-tenet train-smoke profile-h2-local gpu-smoke smoke report clean pod-preflight pod-sync-daemon pod-sync-stop pod-launch pod-wait pod-logs nebius-preflight nebius-start nebius-stop nebius-reconfigure-wave1 nebius-reconfigure-wave2 nebius-status nebius-logs nebius-logs-follow nebius-s3-pull h2h-pull nebius-mlflow-backfill nebius-up nebius-down nebius-iac-validate nebius-wait-and-stop
 
 HARNESS ?= harness
 POD_HOST ?=
@@ -37,6 +37,8 @@ help:
 	@echo "  make gpu-smoke          Dry-run the full M4-M5 GPU script in fast smoke mode"
 	@echo "  make report             Compile markdown report tables from results/"
 	@echo "  make pod-preflight      Run harness pod preflight (VRAM/disk/ETA budget)"
+	@echo "  make sync-facts         Sync citation metadata from configs/project_facts.toml"
+	@echo "  make check-facts        Verify citation metadata matches configs/project_facts.toml"
 	@echo "  make pod-sync-daemon    Start local 60s rsync sync daemon (harness pod sync)"
 	@echo "  make pod-sync-stop      Stop the local sync daemon (harness pod sync --stop)"
 	@echo "  make pod-launch         Launch a pod command via harness pod launch"
@@ -65,6 +67,12 @@ lint:
 format:
 	uv run ruff check --fix src tests
 	uv run ruff format src tests
+
+sync-facts:
+	uv run python scripts/sync_project_facts.py
+
+check-facts:
+	uv run python scripts/sync_project_facts.py --check
 
 appsec-sync:
 	uv run python scripts/appsec/run_ghsa_flywheel.py

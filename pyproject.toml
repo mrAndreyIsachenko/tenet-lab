@@ -102,7 +102,7 @@ Foundry = "https://foundry.tenet-lab.org"
 Repository = "https://github.com/mrAndreyIsachenko/tenet-lab"
 Issues = "https://github.com/mrAndreyIsachenko/tenet-lab/issues"
 Changelog = "https://github.com/mrAndreyIsachenko/tenet-lab/releases"
-"Hugging Face" = "https://huggingface.co/mr-andrey-isachenko"
+"Hugging Face" = "https://huggingface.co/tenet-lab"
 PyPI = "https://pypi.org/project/tenet-lab/"
 
 [project.scripts]
