@@ -411,19 +411,19 @@ def _patch_base_readme(
             ).rstrip()
             fm_raw = f"{fm_stripped}\n{model_index_block}"
 
-    # 3.5 Ensure base_model_relation for v3+ base repos (no root .gguf files)
-    if (
-        major_rev >= 3
-        and re.search(r"^base_model:", fm_raw, flags=re.MULTILINE)
-        and not re.search(r"^base_model_relation:", fm_raw, flags=re.MULTILINE)
-    ):
-        fm_raw = re.sub(
-            r"^(base_model:[^\n]*\n)",
-            r"\1base_model_relation: finetune\n",
-            fm_raw,
-            count=1,
-            flags=re.MULTILINE,
-        )
+    # 3.5 Ensure base_model_relation & pure-safetensors tags for v3+ base repos
+    if major_rev >= 3:
+        fm_raw = re.sub(r"^[ \t]*-[ \t]+gguf[ \t]*\n", "", fm_raw, flags=re.MULTILINE)
+        if re.search(r"^base_model:", fm_raw, flags=re.MULTILINE) and not re.search(
+            r"^base_model_relation:", fm_raw, flags=re.MULTILINE
+        ):
+            fm_raw = re.sub(
+                r"^(base_model:[^\n]*\n)",
+                r"\1base_model_relation: finetune\n",
+                fm_raw,
+                count=1,
+                flags=re.MULTILINE,
+            )
 
     # 4. Fix collection link in body
     if major_rev >= 3:
@@ -509,11 +509,11 @@ def _patch_base_readme(
             body = f"{body.rstrip()}\n\n{support}\n"
         else:
             body = body[:insert_at] + "\n" + support + "\n\n" + body[insert_at:].lstrip("\n")
-    elif "https://tenet-lab.org" not in body[:3500]:
+    elif support not in body:
         old_support_pat = (
-            r"> ❤️ \*\*Independent 1-person research lab:\*\*[^\n]*"
-            r"(?:\n> [^\n]*)*"
-            r"(?:\n\n```bash\npip install (?:-U )?tenet-lab\n[^\n]+\n```)?"
+            r"(?:>|-)\s*❤️ \*\*Independent 1-person research lab:?\\?\*\*[^\n]*"
+            r"(?:\n(?:>|-)\s*[^\n]*)*"
+            r"(?:\n\n```bash\npip install (?:-U )?tenet-lab\n(?:[^\n]+\n)+```)?"
         )
         body = re.sub(old_support_pat, lambda _m: support, body, count=1)
 

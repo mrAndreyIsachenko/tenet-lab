@@ -38,3 +38,12 @@ def test_github_action_manifest_is_valid_and_injection_safe() -> None:
     assert "${{ inputs." not in script
     assert "--sarif-out" in script
     assert 'tenet audit "${ARGS[@]}"' in script
+    assert '"tenet-lab==${INPUT_VERSION}"' in script
+    assert '"$ACTION_PATH"' in script
+
+
+def test_ci_workflow_dogfoods_tenet_audit_composite_action() -> None:
+    ci = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    job = ci["jobs"]["dogfood-tenet-audit-action"]
+    uses_list = [step.get("uses") for step in job["steps"] if "uses" in step]
+    assert "./" in uses_list

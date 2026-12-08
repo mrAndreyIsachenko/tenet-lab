@@ -333,6 +333,10 @@ def generate_tenet_model_card(
         for mtp_tag in ("mtp", "speculative-decoding"):
             if mtp_tag not in tag_list:
                 tag_list.append(mtp_tag)
+    if "Abliterated" in model_id:
+        for seo_tag in ("abliterated", "uncensored"):
+            if seo_tag not in tag_list:
+                tag_list.append(seo_tag)
 
     benchmarks_block = (
         _detailed_benchmark_tables(metrics)
@@ -1842,26 +1846,33 @@ def _solo_lab_support_callout(
     *,
     base_model: str | None = None,
 ) -> str:
-    """Above-the-fold Like/Follow + 1-Click CLI/Colab/Foundry CTA for Screen #1."""
-    cli_target = base_model or "Qwen/Qwen3-8B"
+    """Compact 3-bullet above-the-fold Like/Follow + <10 GiB Compact + CLI CTA."""
+    _ = base_model
+    colab_url = (
+        "https://colab.research.google.com/github/mrAndreyIsachenko/"
+        "tenet-lab/blob/main/notebooks/tenet_1click_colab_t4.ipynb"
+    )
+    follow_cta = (
+        f"[follow @tenet-lab](https://huggingface.co/tenet-lab) & "
+        f"[follow @{hf_namespace}]({_hf_url(hf_namespace)})"
+        if hf_namespace != "tenet-lab"
+        else "[follow @tenet-lab](https://huggingface.co/tenet-lab)"
+    )
     return (
-        f"> ❤️ **Independent 1-person research lab:** every checkpoint and "
-        f"CKA-GGUF ladder is calibrated and benchmarked on full `vLLM` "
-        f"OpenEvals (`3,566` prompts). If this model kept your reasoning/JSON "
-        f"intact or saved VRAM, **please click Like above and [follow "
-        f"@{hf_namespace}]({_hf_url(hf_namespace)})** — community likes "
-        f"directly decide which models get quantized next!\n"
-        f"> ⚡ **Customize any model/preset in ~60s (`terse-think` | `unslop-only` | `.gguf` LoRA) "
-        f"& run offline DevSecOps patching (`tenet audit` / Tenet v4 Edge & Compact):** "
-        f"{COLAB_BADGE_MD} · **[PyPI (`tenet-lab`)](https://pypi.org/project/tenet-lab/)** · "
-        f"**[tenet-lab.org](https://tenet-lab.org)** · "
-        f"**[Tenet Foundry](https://foundry.tenet-lab.org)** · "
-        f"[⭐ Star on GitHub](https://github.com/mrAndreyIsachenko/tenet-lab)\n\n"
-        f"```bash\n"
-        f"pip install tenet-lab\n"
-        f"tenet {cli_target} --preset terse-think --load-in-4bit --export-lora --lora-format gguf\n"
-        f"tenet audit ./src --scan-only --json\n"
-        f"```\n\n"
+        f"- ❤️ **Independent 1-person research lab** — click **Like** above, {follow_cta}\n"
+        f"- 🗜️ **Need `<10 GiB` for 12–16 GB GPU / 16 GB Mac?** "
+        f"[Qwen3.6-16B-A3B (`9.7 GiB`)]"
+        f"(https://huggingface.co/tenet-lab/Tenet-Qwen3.6-16B-A3B-Compact-Terse-Unslop-v4-GGUF)"
+        f" · [Gemma-4-14B-A4B (`9.7 GiB`)]"
+        f"(https://huggingface.co/tenet-lab/Tenet-Gemma-4-14B-A4B-Compact-Terse-Unslop-v4-GGUF)"
+        f" · [Qwen3.5-4B (`2.6 GiB`)]"
+        f"(https://huggingface.co/tenet-lab/Tenet-Qwen3.5-4B-Terse-Unslop-v4-GGUF)\n"
+        f"- ⚡ **CLI & Offline AppSec (`pip install tenet-lab`):** "
+        f"[⭐ GitHub](https://github.com/mrAndreyIsachenko/tenet-lab) · "
+        f"[tenet-lab.org](https://tenet-lab.org) · "
+        f"[Foundry](https://foundry.tenet-lab.org) · "
+        f"[PyPI](https://pypi.org/project/tenet-lab/) · "
+        f"[Colab]({colab_url})\n\n"
     )
 
 
