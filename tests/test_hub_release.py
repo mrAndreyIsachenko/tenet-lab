@@ -984,7 +984,9 @@ def test_solo_lab_support_callout_is_above_the_fold() -> None:
         gguf_repo_name="Tenet-Inkling-2-Mini-26B-A3B-Abliterated-Unslop-v3-GGUF",
     )
     assert "Independent 1-person research lab" in gguf_card
+    assert "follow @tenet-lab" in gguf_card
     assert "follow @mr-andrey-isachenko" in gguf_card
+    assert "tenet-lab/Tenet-Qwen3.6-16B-A3B-Compact-Terse-Unslop-v4-GGUF" in gguf_card
     assert "https://tenet-lab.org" in gguf_card
     assert "https://foundry.tenet-lab.org" in gguf_card
     assert (

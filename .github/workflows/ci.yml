@@ -40,3 +40,43 @@ jobs:
         run: |
           uv run sml dry-run --experiment experiments/h3_wsd_100m.yaml --output-dir results/dry_run_ci
           uv run sml report --results-dir results/dry_run_ci --output reports/sprint1/dry_run_ci.md --include-dry-runs
+
+  dogfood-tenet-audit-action:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run composite Tenet Audit Action (local workspace build)
+        id: audit
+        uses: ./
+        with:
+          path: "./src"
+          scan-only: "true"
+          fail-on: "verified"
+          sarif-file: "tenet-audit.sarif"
+          version: "local"
+
+      - name: Validate SARIF 2.1.0 schema output
+        env:
+          SARIF_OUT: ${{ steps.audit.outputs.sarif-file }}
+        run: |
+          python3 -c '
+          import json, os, pathlib
+          p = pathlib.Path(os.environ["SARIF_OUT"])
+          assert p.is_file(), f"Missing SARIF output: {p}"
+          doc = json.loads(p.read_text(encoding="utf-8"))
+          assert doc.get("version") == "2.1.0", doc.get("version")
+          assert len(doc.get("runs", [])) == 1
+          assert "results" in doc["runs"][0]
+          '
+
+      - name: Upload SARIF to GitHub Code Scanning (main push)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: ${{ steps.audit.outputs.sarif-file }}
