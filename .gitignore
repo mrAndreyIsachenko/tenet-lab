@@ -18,6 +18,7 @@ build/
 .mypy_cache/
 .coverage
 htmlcov/
+paper/**/*.log
 
 # Local data shards, raw parquet, and model checkpoints (strict disk discipline)
 /data/
@@ -36,7 +37,10 @@ results/*/models/
 .hf_cache/
 wandb/
 
-# Keep dry-run scratch out of git while tracking official experiment JSONs in results/
+# Keep dry-run scratch & private grants/advisories out of git while tracking official experiment JSONs in results/
+results/grants/
+results/cve_hunt_*/
+results/secgym_private/
 /artifacts/
 results/dry_run_*/
 results/smoke_*/

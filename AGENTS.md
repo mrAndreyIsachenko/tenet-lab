@@ -8,7 +8,7 @@ These rules are **mandatory** for every agent session operating in `/Users/mr_a_
 
 All delegation and pod operations go through `agent-harness` (`/Users/mr_a_i/Developer/personal/Harness`):
 
-- **`harness run` — delegating code edits:** `openrouter/z-ai/glm-5.3-flash`, max 1–3 files per call, exact absolute file paths and symbol names, no `find`/`glob`, only the listed files. Always review `git diff` and run `pytest` in the main session after the worker exits.
+- **`/opt/homebrew/bin/harness run` / `harness plan` — delegating all `>150`-LOC code & test work:** Default worker `openrouter/deepseek/deepseek-v4.1-flash-1017` (`max_steps: 16`–`22`), escalating to `openrouter/z-ai/glm-5.3` (`max_steps: 28`, `timeout_seconds: 420`) on failure/timeout; max 1–3 editable files and `<=350` new LOC per batch, exact absolute file paths and symbol names, pre-validated with `harness run --check`. Always review `git diff` and run `pytest` in the main session after the worker exits.
 - **`harness pod` — all cloud GPU pod operations** (training, Tenet Foundry, OpenEvals, H18/H19 benchmarks), exposed via Makefile targets:
   - `make pod-preflight POD_HOST=<host>` → `harness pod preflight --host ... --workdir ... --min-free-vram-mib 6144`
   - `make pod-sync-daemon POD_HOST=<host>` → `harness pod sync ... --daemon --interval 60`
@@ -63,8 +63,10 @@ After any environment setup, package install, or script modification on a pod:
 
 ## 3. Coding, Delegation & Context Hygiene Rules
 
-1. **Delegate mechanical multi-line code edits to `harness run` (`openrouter/z-ai/glm-5.3-flash`):**
-   - Max 1–3 files per call; pass exact absolute paths, function names, and `/Users/mr_a_i/Developer/personal/Small Model Lab/.venv/bin/pytest`; instruct the worker to read/edit only the listed files (no `find`/`glob`).
+1. **Mandatory `harness` delegation above `150` LOC (`openrouter/deepseek/deepseek-v4.1-flash-1017` → `openrouter/z-ai/glm-5.3`):**
+   - Only compact surgical fixes (`<=150` total lines across `1–3` files) may be applied directly via `edit_file` in the main session.
+   - **Every** feature, new module, CLI subcommand, refactor, or test suite exceeding `150` total lines **MUST** be split into `<=350`-LOC batches (`1–3` editable files per batch; separate `>300`-LOC module implementation from its test suite) and executed via `/opt/homebrew/bin/harness run /abs/task.json` (`harness run --check` first) or `/opt/homebrew/bin/harness plan /abs/plan.json` — **never** chain multiple `write_file`/`edit_file` calls in the main session to bypass delegation.
+   - Pass exact absolute paths, symbol signatures, `explicit_read_only_files`, and `/Users/mr_a_i/Developer/personal/Small Model Lab/.venv/bin/pytest`; instruct the worker to read/edit only the listed files (no `find`/`glob`).
    - Always review `git diff` and run `uv run ruff check`, `uv run ruff format --check`, and `uv run pytest -q` in the main session after edits.
 2. **Isolate multi-file codebase exploration in `research` subagents (`Model: "flash"`):**
    - Never perform >3 exploratory `read_file` calls in the main session.
@@ -90,3 +92,18 @@ To prevent version inflation (`v1 → v2 → v3` on every iterative run or bench
    - **Private Staging & Atomic Release:** Always stage new `Base` and `GGUF` repositories with `private=True` (default in `run_tenet_v3_foundry.py` and `build_gguf_ladder.py`) until `OpenEvals`, `foundry_summary.json`, and the full `CKA + imatrix GGUF` ladder are uploaded and validated; then flip the entire wave public atomically via `scripts/hub/publish_release_wave.py`. Never expose bare `safetensors` checkpoints before official GGUFs are ready (prevents scraper bots like `mradermacher` from stealing the first 30–46 hours of traffic).
    - **Full SEO Naming for New Base Repos:** Because private staging + atomic release eliminates the bot head-start, **new** base `safetensors` repositories (`v3.1+` / `v4+`) should use full SEO names matching the exact upstream model name (preserving hyphens) + `Abliterated` (e.g., `Tenet-<ExactUpstreamName>-Abliterated-Unslop-vN`), just like official GGUF companion repos.
    - **Never `move_repo` Existing `v3` Base Repos & Single Upstream `base_model` in GGUFs:** Do not rename already-published `v3` base `safetensors` repos (avoids breaking existing links and re-triggering scrapers), and always emit a single upstream `base_model: <upstream>` in GGUF frontmatter (with `base_model_relation: quantized`) so HF Hub never drops the upstream *Quantizations* tree link.
+5. **Cloud Inference Providers (`Featherless`, `Chutes`) vs Local `GGUF` — Day-0 Targeting & Repo Hygiene:**
+   - **Pure `safetensors` Base Checkpoints (Zero `.gguf` / `lora/` Pollution):** Never store `*.gguf` (`gguf_lora-f16.gguf`) or nested `lora/adapter_config.json` files inside base `safetensors` repos, and never include `- gguf` in `v3+` base frontmatter (`gguf_lora-f16.gguf` belongs exclusively in the `-GGUF` companion repo). A single `.gguf` file causes HF to auto-tag the base repo `gguf`, making cloud provider crawlers (Featherless) skip it. Always include both `abliterated` and `uncensored` tags on full-SEO base cards.
+   - **Zero Backfill on Old Models (`$0` Direct Revshare):** Neither Featherless nor Chutes pays author royalties, so never spend GPU compute backfilling months-old base models whose uncensored slots are already occupied. Strike **only on Day-0 / Day-1** of newly released upstream flagships:
+     - **`<=35B` MoEs (`Qwen4-35B-A3B`, `Qwen3.6-35B-A3B`, `Gemma-4-26B-A4B`):** Focus distribution on **Day-0 `-GGUF` / `-MLX`** (20–24 GB fits home GPUs/Macs → 40k+ downloads/week). Do not waste effort pushing MoE-VL finetunes to Featherless (their serverless hot-swap loader currently supports **dense** models only, `0` community MoE-VL finetunes) or Chutes (cloud voters do not pay API rates for home-runnable MoEs).
+     - **Featherless & Chutes Sweet Spot:** Target **Featherless** on **Day-0 fresh dense `safetensors`** releases (auto-indexed by their serverless dense loader). Target **Chutes** (`27` curated TEE slots on `96 GB RTX PRO 6000` or `8×H200`) on **Day-0 fresh `#1` dense `27B–32B` models or large `100B–750B+` MoEs** that cannot run locally; whenever `BF16 > 90 GiB` (e.g., VLM+MTP checkpoints), ship a native **`-FP8`** checkpoint so it fits a single `96 GB RTX PRO 6000` node.
+
+---
+
+## 5. Single Source of Truth (SSOT) & Zero-Drift Gate
+
+- **Canonical inputs:** `configs/project_facts.toml` (identity, versions, metrics, advisories summary) + `pyproject.toml` (`project.version`) + local GHSA JSON receipts (`results/cve_hunt_*/verified_advisories/*/submitted_ghsa_receipt.json`) are the only sources of truth. Never hand-edit `CITATION.cff`, `.zenodo.json`, or `src/sml/hub/citations.toml`.
+- **Regeneration:** `make sync-facts` (or `python scripts/sync_project_facts.py`) rewrites the citation/metadata manifests from `configs/project_facts.toml`; `--check` verifies without writing and is the CI gate.
+- **Blocking gate:** `tests/test_ssot_consistency.py` fails on any version / metric / URL / 90-day-PVR drift across `README.md`, `site/` (incl. `deploy-pages.yml` bundle + `sitemap.xml` paper PDFs), `paper/tenet_appsec_v4/main.tex`, and `results/grants/`.
+- **90-day PVR:** Unpatched (non-`published`) advisory repo slugs must never appear in facts, README, site, the v4 paper, or grant drafts — cite `GHSA-*` IDs and "withheld under 90d PVR" only.
+- **Workflow:** bump `pypi_version` once in `configs/project_facts.toml`, mirror it in `pyproject.toml`, run `make sync-facts`, then `pytest -q tests/test_ssot_consistency.py` before any release or site deploy.

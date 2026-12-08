@@ -1,0 +1,130 @@
+# Single source of truth for project identity, citations, metrics, and advisories.
+
+[identity]
+project_name = "Tenet Lab"
+package_name = "tenet-lab"
+pypi_version = "0.3.9"
+release_date = "2026-12-08"
+year = 2026
+author_display = "Andrey Isachenko"
+author_bibtex = "Isachenko, Andrey"
+author_alias = "mr-andrey-isachenko"
+orcid = "0009-0008-0461-4954"
+contact_email = "andrey.isachenko@tenet-lab.org"
+operator_type = "Independent Software Developer & Researcher"
+jurisdiction = "Dubai, United Arab Emirates"
+github_url = "https://github.com/mrAndreyIsachenko/tenet-lab"
+hf_org_url = "https://huggingface.co/tenet-lab"
+website_url = "https://tenet-lab.org"
+foundry_url = "https://foundry.tenet-lab.org"
+forbidden_urls = [
+    "https://github.com/mr-andrey-isachenko/tenet-lab",
+    "http://github.com/mr-andrey-isachenko/tenet-lab",
+    "github.com/mr-andrey-isachenko/tenet-lab",
+]
+
+[citations]
+software_title = "Tenet Lab: Reproducible Local LLM Customization, MoE Compaction, CKA-Guided Quantization Survival, and Air-Gapped DevSecOps Auditing"
+zenodo_title = "Tenet Lab: Structure-Preserving Subspace Surgery (Lancet & Strata), Streaming MoE Compaction, Low-Bit Quantization Survival, and Air-Gapped Vulnerability Remediation"
+paper_title = "Lancet & Strata: Anchor-Orthogonal Subspace Surgery, Coupled Speculative Drafter Sync, and CKA-Guided Low-Bit Quantization Survival Across 3B-125B Language Models"
+v4_paper_title = "Tenet Audit & SecGym: Subspace-Safe RLVR, Paired-SAFE Abstention, and Streaming MoE Compaction for Air-Gapped Vulnerability Patching"
+arxiv_id = ""
+v3_hal_id = "hal-05889094"
+v3_zenodo_doi = "10.5281/zenodo.24845085"
+v3_paper_pdf = "paper/strata_lancet_v3/main.pdf"
+v3_site_pdf = "papers/strata_lancet_v3.pdf"
+v4_hal_id = "hal-05898766"
+v4_zenodo_doi = "10.5281/zenodo.24945467"
+v4_paper_pdf = "paper/tenet_appsec_v4/main.pdf"
+v4_site_pdf = "papers/tenet_appsec_v4.pdf"
+concept_doi = "10.5281/zenodo.24705757"
+software_doi = "10.5281/zenodo.24705522"
+keywords = [
+    "llm",
+    "weight-surgery",
+    "mixture-of-experts",
+    "model-compression",
+    "quantization",
+    "gguf",
+    "mlx",
+    "speculative-decoding",
+    "grpo",
+    "devsecops",
+    "vulnerability-remediation",
+]
+abstract = "End-to-end language model systems, representation-surgery, and air-gapped DevSecOps auditing framework introducing Phase-Segmented Tri-Anchor Lancet (H15), Strata Tier-Aware MoE Surgery (H21), Looped-MoE and Coupled Speculative MTP Drafter Bi-Projection (H22), Streaming REAP MoE Compaction, CKA-Guided Mixed-Precision GGUF/MLX/FP8 Quantization Survival (H7/H11/H14/H18), and Tenet Audit / SecGym sandbox-verified vulnerability remediation (H23)."
+zenodo_description = "Reference implementation, pre-registered experimental manifests (H1-H23), streaming REAP MoE compaction, CKA-GGUF / Strata-MLX mixed-precision recipes, and Tenet Audit / SecGym air-gapped vulnerability verification suites."
+
+[metrics]
+compact_qwen36_source_params_b = "35.95"
+compact_qwen36_target_params_b = "17.37"
+compact_qwen36_reduction_pct = "51.69"
+compact_qwen36_routed_experts = 112
+compact_qwen36_q4_gib = "9.74"
+compact_qwen36_iq3_gib = "7.23"
+compact_qwen36_retention_pct = "96.5"
+secgym_episodes = 16
+secgym_vuln_episodes = 12
+secgym_safe_episodes = 4
+secgym_overall_pass_at_4_pct = "87.5"
+secgym_vuln_pass_at_4_pct = "83.3"
+secgym_vuln_pass_at_1_pct = "66.7"
+secgym_safe_abstention_pct = "100.0"
+secgym_mean_cot_words = "25.3"
+
+[advisories_summary]
+total_count = 7
+published_count = 1
+triage_count = 6
+high_count = 5
+medium_count = 2
+
+[[advisories]]
+ghsa_id = "GHSA-r6vv-4vqv-8m75"
+state = "published"
+severity = "medium"
+cwe_ids = ["CWE-22"]
+public_target = "oaslananka/kicad-mcp-pro"
+public_url = "https://github.com/oaslananka/kicad-mcp-pro/security/advisories/GHSA-r6vv-4vqv-8m75"
+
+[[advisories]]
+ghsa_id = "GHSA-fgw8-98v6-hc49"
+state = "triage"
+severity = "high"
+cwe_ids = ["CWE-200", "CWE-918"]
+public_target = "Python MCP web-search server (withheld under 90d PVR)"
+
+[[advisories]]
+ghsa_id = "GHSA-9wqp-f2gj-j5ph"
+state = "triage"
+severity = "high"
+cwe_ids = ["CWE-22"]
+public_target = "Python MCP file-generation server (withheld under 90d PVR)"
+
+[[advisories]]
+ghsa_id = "GHSA-v3m9-xjjf-wjr6"
+state = "triage"
+severity = "high"
+cwe_ids = ["CWE-22", "CWE-73"]
+public_target = "Python MCP library server (withheld under 90d PVR)"
+
+[[advisories]]
+ghsa_id = "GHSA-wj7f-q2qq-8654"
+state = "triage"
+severity = "medium"
+cwe_ids = ["CWE-918"]
+public_target = "Python RAG ingestion package (withheld under 90d PVR)"
+
+[[advisories]]
+ghsa_id = "GHSA-r8hx-2m97-7m43"
+state = "triage"
+severity = "high"
+cwe_ids = ["CWE-22", "CWE-306"]
+public_target = "Python MCP data-matching server (withheld under 90d PVR)"
+
+[[advisories]]
+ghsa_id = "GHSA-m92j-rc94-qrcq"
+state = "triage"
+severity = "high"
+cwe_ids = ["CWE-918"]
+public_target = "Python MCP document-reader server (withheld under 90d PVR)"

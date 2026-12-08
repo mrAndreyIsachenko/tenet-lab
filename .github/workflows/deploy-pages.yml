@@ -6,12 +6,14 @@ on:
     paths:
       - "site/**"
       - "paper/strata_lancet_v3/main.pdf"
+      - "paper/tenet_appsec_v4/main.pdf"
       - ".github/workflows/deploy-pages.yml"
   pull_request:
     branches: [main]
     paths:
       - "site/**"
       - "paper/strata_lancet_v3/main.pdf"
+      - "paper/tenet_appsec_v4/main.pdf"
       - ".github/workflows/deploy-pages.yml"
   workflow_dispatch:
 
@@ -41,7 +43,8 @@ jobs:
           mkdir -p _site/papers
           cp -R site/. _site/
           cp paper/strata_lancet_v3/main.pdf _site/papers/strata_lancet_v3.pdf
-          for required in index.html terms.html privacy.html refunds.html robots.txt sitemap.xml llms.txt CNAME og-card.png papers/strata_lancet_v3.pdf; do
+          cp paper/tenet_appsec_v4/main.pdf _site/papers/tenet_appsec_v4.pdf
+          for required in index.html terms.html privacy.html refunds.html legal.html robots.txt sitemap.xml llms.txt CNAME og-card.png papers/strata_lancet_v3.pdf papers/tenet_appsec_v4.pdf; do
             test -s "_site/$required" || { echo "Missing or empty _site/$required" >&2; exit 1; }
           done
 
