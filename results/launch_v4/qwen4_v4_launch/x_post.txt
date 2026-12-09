@@ -1,12 +1,12 @@
 Qwen4-35B-A3B has no 8B or 14B sibling, and its 4-bit GPU backbone still needs 20.6 GiB VRAM even with the 20.5B PLE table in CPU RAM.
 
-I compacted the MoE backbone by 51.1% (256 -> 112 experts across all 40 hybrid layers + blk.40 drafter, pinning hot experts 0..2 + 200-step Top-64 teacher KL) while keeping the 20.5B PLE n-gram table intact.
+I compacted the MoE backbone by 51.1% (256 -> 112 experts across all 40 hybrid layers + blk.40 MTP drafter, pinning hot experts 0..2 + 200-step Top-64 teacher KL + terse-unslop CoT pass) while keeping the 20.5B PLE n-gram table intact.
 
-Because factual tail memory lives in PLE, Top-64 teacher KL settled at 0.152 nats:
-- 10.10 GiB VRAM (CKA-Q4_K_M Shard 1, fits 12-16 GB GPUs) + 10.73 GiB RAM
-- 7.65 GiB VRAM (CKA-IQ3_M Shard 1, fits 8-10 GB GPUs)
-- 95.0% GSM8K, 88.3% HumanEval (n=60 each, 95.7% of full 35B Macro Avg kept)
+Because factual tail lookup lives in PLE, Top-64 teacher KL settled at 0.152 nats:
+- 10.10 GiB VRAM (imatrix Q4_K_M Shard 1, fits 12-16 GB GPUs) + 10.73 GiB RAM
+- 7.65 GiB VRAM (imatrix IQ3_M Shard 1, fits 8-10 GB GPUs)
+- WikiText-2 PPL 2.69 vs 2.44 (95.0% GSM8K, 88.3% HumanEval on n=60 smoke check)
 - Full 35B pre-split GGUF also up (20.6 GiB Q4_K_M / 15.3 GiB IQ3_M)
 
 Run on llama.cpp (#33626+):
-llama-server -m Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-CKA-Q4_K_M-00001-of-00002.gguf -ngl 99 -ot per_layer_token_embd=CPU
+llama-server -m Q4_K_M/Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-Q4_K_M-00001-of-00002.gguf -ngl 99 -ot per_layer_token_embd=CPU -fa on --jinja

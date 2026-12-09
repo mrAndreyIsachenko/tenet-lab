@@ -1,26 +1,26 @@
 {
   "title": "Compacting Qwen4-35B-A3B (256 -> 112 Experts) for 8-16 GB GPUs",
-  "subtitle": "GPU Backbone Split + CPU PLE Offload (-ot per_layer_token_embd=CPU, +10.7 GiB RAM) · REAP + Top-64 KL",
-  "footer": "tenet-lab v0.3.10 (Apache-2.0) · hf.co/tenet-lab/Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF · n=60/bench",
+  "subtitle": "GPU MoE Shard + CPU PLE Split (-ot per_layer_token_embd=CPU, +10.73 GiB RAM) · Terse-Unslop + Top-64 KL",
+  "footer": "tenet-lab v0.3.10 (Apache-2.0) · hf.co/tenet-lab/Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF · smoke n=60/task",
   "groups": [
     {
       "metric": "GPU VRAM Footprint: Shard 1 Backbone w/ CPU PLE Offload (Lower % = Less VRAM)",
       "max": 100.0,
       "bars": [
         {"label": "Qwen4-35B-A3B v4 (256 exp, Q4_K_M)", "value": 100.00, "tone": "neutral", "note": "(20.60 GiB VRAM, needs 24 GB GPU)"},
-        {"label": "Qwen4-35B-A3B v4 (256 exp, CKA-IQ3_M)", "value": 74.13, "tone": "control", "note": "(15.27 GiB VRAM, fits 16-20 GB)"},
-        {"label": "Compact-16B-v4 (112 exp, CKA-Q4_K_M)", "value": 49.03, "tone": "highlight", "note": "(10.10 GiB VRAM, fits 12-16 GB)"},
-        {"label": "Compact-16B-v4 (112 exp, CKA-IQ3_M)", "value": 37.14, "tone": "control", "note": "(7.65 GiB VRAM, fits 8-10 GB)"}
+        {"label": "Qwen4-35B-A3B v4 (256 exp, IQ3_M)", "value": 74.13, "tone": "control", "note": "(15.27 GiB VRAM, fits 16-20 GB)"},
+        {"label": "Compact-16B-v4 (112 exp, Q4_K_M)", "value": 49.03, "tone": "highlight", "note": "(10.10 GiB VRAM, fits 12-16 GB)"},
+        {"label": "Compact-16B-v4 (112 exp, IQ3_M)", "value": 37.14, "tone": "control", "note": "(7.65 GiB VRAM, fits 8-10 GB)"}
       ]
     },
     {
-      "metric": "0-Shot Coding & Math Retention (CKA-Q4_K_M, n = 60 per benchmark, Higher = Better)",
+      "metric": "0-Shot Smoke Retention (imatrix Q4_K_M, n = 60 per task, Higher = Better)",
       "max": 100.0,
       "bars": [
-        {"label": "Qwen4-35B-A3B v4 (GSM8K 0-shot)", "value": 100.00, "tone": "neutral", "note": "(60/60 · PPL 2.44 · 180 tok/s)"},
-        {"label": "Compact-16B-v4 (GSM8K 0-shot)", "value": 95.00, "tone": "highlight", "note": "(57/60 · PPL 2.69 · 123 tok/s)"},
-        {"label": "Qwen4-35B-A3B v4 (HumanEval Pass@1)", "value": 91.67, "tone": "neutral", "note": "(55/60 · Macro Avg 95.8%)"},
-        {"label": "Compact-16B-v4 (HumanEval Pass@1)", "value": 88.33, "tone": "highlight", "note": "(53/60 · 95.7% Macro retained)"}
+        {"label": "Qwen4-35B-A3B v4 (GSM8K 0-shot)", "value": 100.00, "tone": "neutral", "note": "(60/60 · WikiText-2 PPL 2.44)"},
+        {"label": "Compact-16B-v4 (GSM8K 0-shot)", "value": 95.00, "tone": "highlight", "note": "(57/60 · WikiText-2 PPL 2.69)"},
+        {"label": "Qwen4-35B-A3B v4 (HumanEval Pass@1)", "value": 91.67, "tone": "neutral", "note": "(55/60 · 256 routed experts)"},
+        {"label": "Compact-16B-v4 (HumanEval Pass@1)", "value": 88.33, "tone": "highlight", "note": "(53/60 · 95.7% smoke avg · KL 0.152)"}
       ]
     }
   ]
