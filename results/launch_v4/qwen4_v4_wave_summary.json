@@ -1,0 +1,24 @@
+{
+  "wave_35b": {
+    "repo_id": "tenet-lab/Tenet-Qwen4-35B-A3B-Terse-Unslop-v4-GGUF",
+    "stem": "Tenet-Qwen4-35B-A3B-Terse-Unslop-v4",
+    "ppl": 2.4406,
+    "shard1_gib": 20.6,
+    "shard2_gib": 10.73,
+    "gsm8k_acc": 1.0,
+    "humaneval_acc": 0.9167,
+    "secgym_safe": 0.0
+  },
+  "sanity_passed": true,
+  "stage2_gguf": "/mnt/nvme/tenet-lab/results/pro_bundles/qwen4_16b_v4/Tenet-Qwen4-16B-A3B-AppSec-Pro-v4-f16.gguf",
+  "wave_16b": {
+    "repo_id": "tenet-lab/Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF",
+    "stem": "Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4",
+    "ppl": 2.6922,
+    "shard1_gib": 10.1,
+    "shard2_gib": 10.73,
+    "gsm8k_acc": 0.95,
+    "humaneval_acc": 0.8833,
+    "secgym_safe": 0.0
+  }
+}

@@ -1,0 +1,9 @@
+Qwen4-16B-A3B Compact GGUF (10.10 GiB Q4_K_M / 7.65 GiB IQ3_M GPU VRAM + 10.73 GiB CPU PLE):
+https://huggingface.co/tenet-lab/Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF
+
+Qwen4-35B-A3B Full v4 GGUF (20.60 GiB Q4_K_M / 15.27 GiB IQ3_M GPU VRAM + 10.73 GiB CPU PLE):
+https://huggingface.co/tenet-lab/Tenet-Qwen4-35B-A3B-Terse-Unslop-v4-GGUF
+
+CLI v0.3.10 (Apache-2.0) & Zenodo v4 paper:
+https://github.com/mrAndreyIsachenko/tenet-lab
+https://doi.org/10.5281/zenodo.24945467

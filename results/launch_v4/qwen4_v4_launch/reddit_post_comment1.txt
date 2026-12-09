@@ -1,0 +1,15 @@
+Alibaba shipped Qwen4-35B-A3B (Apache-2.0) with no 8B or 14B sibling. Of its 56.8B scalars, 20.5B sit in a per-layer n-gram table (per_layer_token_embd) that llama.cpp (#33626) keeps in host RAM (10.73 GiB IQ4_NL, zero VRAM). Even then, the 35.5B MoE backbone needs 20.60 GiB VRAM at Q4_K_M, locking out 12 GB and 16 GB cards.
+
+I ran activation-calibrated REAP plus a 200-step Top-64 teacher KL pass on Qwen4-35B-A3B, cutting routed experts from 256 to 112 across all 40 layers + blk.40 drafter while pinning hot experts 0..2 and leaving the 20.5B PLE table untouched (Top-64 KL 0.164 to 0.152 nats).
+
+The GPU backbone shrinks 51.1% (35.51B to 17.38B). CKA-Q4_K_M Shard 1 takes 10.10 GiB VRAM (11.0 GiB live at 8k ctx, fits 12-16 GB GPUs) + 10.73 GiB RAM, scoring 95.0% GSM8K and 88.3% HumanEval on n = 60 each (95.7% of full 35B Macro Avg at 122.8 tok/s, PPL 2.69 vs 2.44). CKA-IQ3_M takes 7.65 GiB VRAM for 8-10 GB cards.
+
+Both the 16B-Compact and full 35B v4 ladders (20.60 GiB Q4_K_M, 100% GSM8K / 91.7% HumanEval on n = 60) ship pre-split into 00001 + 00002 / engram with mmproj-f16 vision and sanitized imatrix.dat (#34062 fix).
+
+Run locally on llama.cpp (#33626+):
+llama-server -m Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-CKA-Q4_K_M-00001-of-00002.gguf -ngl 99 -ot per_layer_token_embd=CPU -c 8192
+
+Qwen4-16B-A3B Compact GGUF: https://huggingface.co/tenet-lab/Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF
+Qwen4-35B-A3B Full v4 GGUF: https://huggingface.co/tenet-lab/Tenet-Qwen4-35B-A3B-Terse-Unslop-v4-GGUF
+CLI & surgery code (Apache-2.0): https://github.com/mrAndreyIsachenko/tenet-lab
+Paper: https://doi.org/10.5281/zenodo.24945467

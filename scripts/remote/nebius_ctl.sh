@@ -737,7 +737,7 @@ wait_for_ssh_ready() {
     if ssh -o BatchMode=yes -o ConnectTimeout=5 "$SSH_HOST" true >/dev/null 2>&1; then
       return 0
     fi
-    sleep "${POD_SSH_POLL_SEC:-5}"
+    sleep "${POD_SSH_POLL_SEC:-10}"
   done
   return 1
 }
@@ -786,8 +786,10 @@ cmd_wait_and_stop() {
       if [[ "${max_idle_gpu_sec:-0}" -gt 0 ]] 2>/dev/null; then
         extra_wait_args+=(--max-idle-gpu-sec "$max_idle_gpu_sec")
       fi
+      local poll_sec="${POD_POLL_INTERVAL_SEC:-35}"
       $harness_cmd pod wait --host "$SSH_HOST" --workdir "$workdir" \
-        --max-wait-sec "$max_wait_sec" --local-dir "$local_dir" \
+        --max-wait-sec "$max_wait_sec" --poll-interval-sec "$poll_sec" \
+        --local-dir "$local_dir" \
         ${extra_wait_args[@]+"${extra_wait_args[@]}"} || rc=$?
     fi
 
