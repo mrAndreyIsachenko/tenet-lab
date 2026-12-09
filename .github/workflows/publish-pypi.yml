@@ -68,37 +68,42 @@ jobs:
           name: python-package-distributions
           path: dist/
 
-      - name: Create GitHub Release
+      - name: Create GitHub Release and sync SemVer tag
         run: |
           TAG="${GITHUB_REF_NAME}"
           VERSION="${TAG#tenet-lab-v}"
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            echo "GitHub Release ${TAG} already exists; skipping."
-            exit 0
-          fi
-          PREV_TAG=$(gh release list --repo "${GITHUB_REPOSITORY}" --exclude-drafts --exclude-pre-releases --json tagName --jq '[.[].tagName | select(startswith("tenet-lab-v"))][0] // empty' || true)
-          NOTES_ARGS=()
-          if [ -n "${PREV_TAG}" ]; then
-            NOTES_ARGS+=(--notes-start-tag "${PREV_TAG}")
-          fi
-          RELEASE_TYPE=(--latest)
-          if [[ "${VERSION}" =~ (a|b|rc|dev|alpha|beta) ]]; then
-            RELEASE_TYPE=(--prerelease)
-          fi
-          HEADER=$(cat <<EOF
+            echo "GitHub Release ${TAG} already exists; skipping release creation."
+          else
+            PREV_TAG=$(gh release list --repo "${GITHUB_REPOSITORY}" --exclude-drafts --exclude-pre-releases --json tagName --jq '[.[].tagName | select(startswith("tenet-lab-v"))][0] // empty' || true)
+            NOTES_ARGS=()
+            if [ -n "${PREV_TAG}" ]; then
+              NOTES_ARGS+=(--notes-start-tag "${PREV_TAG}")
+            fi
+            RELEASE_TYPE=(--latest)
+            if [[ "${VERSION}" =~ (a|b|rc|dev|alpha|beta) ]]; then
+              RELEASE_TYPE=(--prerelease)
+            fi
+            HEADER=$(cat <<EOF
           - **PyPI Package:** https://pypi.org/project/tenet-lab/${VERSION}/ (\`pip install tenet-lab==${VERSION}\`)
           - **Model Checkpoints & GGUFs (Hugging Face):** https://huggingface.co/tenet-lab
           - **Technical Report & Benchmarks:** https://tenet-lab.org · DOI: [10.5281/zenodo.24845085](https://doi.org/10.5281/zenodo.24845085)
           EOF
-          )
-          gh release create "${TAG}" dist/* \
-            --repo "${GITHUB_REPOSITORY}" \
-            --title "tenet-lab v${VERSION}" \
-            --notes "${HEADER}" \
-            --generate-notes \
-            "${NOTES_ARGS[@]}" \
-            "${RELEASE_TYPE[@]}"
+            )
+            gh release create "${TAG}" dist/* \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "tenet-lab v${VERSION}" \
+              --notes "${HEADER}" \
+              --generate-notes \
+              "${NOTES_ARGS[@]}" \
+              "${RELEASE_TYPE[@]}"
+          fi
           if [[ ! "${VERSION}" =~ (a|b|rc|dev|alpha|beta) ]]; then
-            git tag -f "v${VERSION}" "${GITHUB_SHA}"
-            git push -f origin "refs/tags/v${VERSION}"
+            if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/v${VERSION}" >/dev/null 2>&1; then
+              gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/v${VERSION}" \
+                -f sha="${GITHUB_SHA}" -F force=true >/dev/null
+            else
+              gh api -X POST "repos/${GITHUB_REPOSITORY}/git/refs" \
+                -f ref="refs/tags/v${VERSION}" -f sha="${GITHUB_SHA}" >/dev/null
+            fi
           fi
