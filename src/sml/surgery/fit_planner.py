@@ -232,8 +232,14 @@ def plan_hardware_fit(
         ("num_experts_per_tok", "top_k_experts", "num_selected_experts", "top_k"),
         8 if num_experts > 1 else 0,
     )
+    mtp_cfg = text_cfg.get("mtp") if isinstance(text_cfg.get("mtp"), dict) else {}
     num_mtp_layers = int(
-        text_cfg.get("num_nextn_predict_layers") or raw_cfg.get("num_nextn_predict_layers") or 0
+        text_cfg.get("num_nextn_predict_layers")
+        or raw_cfg.get("num_nextn_predict_layers")
+        or text_cfg.get("mtp_num_hidden_layers")
+        or raw_cfg.get("mtp_num_hidden_layers")
+        or mtp_cfg.get("num_hidden_layers")
+        or 0
     )
     moe_inter = int(
         text_cfg.get("moe_intermediate_size") or text_cfg.get("intermediate_size") or hidden * 4

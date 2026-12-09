@@ -1,0 +1,13 @@
+Shipped pre-split GPU Backbone + CPU PLE GGUF ladders for Qwen/Qwen4-35B-A3B under @tenet-lab: both a 51.1%-compacted 16B-A3B build for 8-16 GB GPUs and the full 35B-A3B terse-unslop v4 build.
+
+Qwen4-35B-A3B has no official 8B or 14B sibling, and even with its 20.5B PLE n-gram table offloaded to host RAM (-ot per_layer_token_embd=CPU, 10.73 GiB IQ4_NL), the 35.5B MoE backbone still needs 20.60 GiB VRAM at Q4_K_M.
+
+Activation-calibrated expert pruning (REAP, 256 -> 112 experts across all 40 layers + blk.40 drafter, pinning hot experts 0..2) + 200-step Top-64 teacher KL + terse-unslop calibration (layers 10..29, 0.0 nats router drift) shrank the GPU backbone from 35.51B to 17.38B while keeping PLE untouched (0.152 nats KL):
+
+- Compact 16B-A3B (10.10 GiB Q4_K_M / 7.65 GiB IQ3_M VRAM): PPL 2.69, 95.0% GSM8K & 88.3% HumanEval (0-shot smoke n=60 each)
+- Full 35B-A3B v4 (20.60 GiB Q4_K_M / 15.27 GiB IQ3_M VRAM): PPL 2.44, 100.0% GSM8K & 91.7% HumanEval (n=60 smoke)
+- Both ship 00001 (GPU MoE) + 00002 (CPU PLE) splits, mmproj-model-f16.gguf vision, and sanitized imatrix.dat (llama.cpp #34062 fix)
+
+Compact 16B: https://huggingface.co/tenet-lab/Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF
+Full 35B: https://huggingface.co/tenet-lab/Tenet-Qwen4-35B-A3B-Terse-Unslop-v4-GGUF
+CLI & paper: https://github.com/mrAndreyIsachenko/tenet-lab

@@ -1,0 +1,12 @@
+Alibaba's new Qwen4-35B-A3B (Apache-2.0) uses a clever memory split, yet still shuts out 12 GB and 16 GB GPUs without an 8B or 14B model in the family.
+
+Under the hood, 20.5B of its 56.8B parameters sit in a sparse per-layer n-gram table (PLE) that llama.cpp maps into ordinary system RAM (10.7 GiB at 4-bit, zero GPU VRAM). The catch is that the remaining 35.5B MoE GPU backbone still requires 20.6 GiB of VRAM at Q4_K_M.
+
+I ran activation-calibrated expert compaction (256 to 112 routed experts across all 40 hybrid attention layers plus the NextN speculative drafter, pinning hot VRAM experts 0..2) followed by a 200-step Top-64 teacher KL distillation pass and post-thinking terse-unslop calibration while leaving the 20.5B CPU PLE table untouched.
+
+Because long-tail factual lookup stays intact in system RAM, teacher-student KL divergence settled at 0.152 nats while cutting the GPU backbone by 51.1% (35.5B to 17.4B):
+
+1. Imatrix Q4_K_M Shard 1 drops from 20.60 GiB to 10.10 GiB GPU VRAM (fits 12-16 GB cards, 7.65 GiB in IQ3_M for 8-10 GB cards) alongside 10.73 GiB host RAM.
+2. WikiText-2 perplexity moves from 2.44 to 2.69, and on a 0-shot coding and math smoke check (n = 60 per task) the 10.10 GiB build scores 95.0% on GSM8K and 88.3% on HumanEval (95.7% of the full 35B smoke average).
+
+Both the 16B-Compact and full 35B pre-split GGUF ladders (including mmproj vision weights) and the tenet-lab surgery CLI are live under Apache-2.0. Links are in the first comment.

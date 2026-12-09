@@ -1,0 +1,5 @@
+Qwen4-16B-A3B Compact GGUF (10.10 GiB Q4_K_M / 7.65 GiB IQ3_M GPU VRAM, Apache-2.0): https://huggingface.co/tenet-lab/Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF
+Qwen4-35B-A3B Full v4 GGUF (20.60 GiB Q4_K_M / 15.27 GiB IQ3_M GPU VRAM, Apache-2.0): https://huggingface.co/tenet-lab/Tenet-Qwen4-35B-A3B-Terse-Unslop-v4-GGUF
+Tenet v4 Collection (Qwen4, Qwen3.6, Gemma-4, Edge 4B): https://huggingface.co/collections/tenet-lab/tenet-v4-compact-moe-edge-cka-gguf-and-air-gapped-appsec-6b19215fdd229aa9a132f55c
+Apache-2.0 CLI (pip install -U tenet-lab): https://github.com/mrAndreyIsachenko/tenet-lab
+Tenet v4 Preprint (Zenodo): https://doi.org/10.5281/zenodo.24945467

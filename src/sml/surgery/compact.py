@@ -6,6 +6,7 @@ import argparse
 import json
 import re
 import shutil
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -247,7 +248,13 @@ def _scores(g_norm, g_hat, w_norm, activity):
     return router_mass * (w_norm / w_norm.mean().clamp_min(1e-6)), router_mass
 
 
-def _select(score, g_hat, keep: int, penalty: float) -> list[int]:
+def _select(
+    score,
+    g_hat,
+    keep: int,
+    penalty: float,
+    pinned_experts: Sequence[int] | None = None,
+) -> list[int]:
     import torch
 
     similarity = (g_hat @ g_hat.T).clamp(0.0, 1.0)
@@ -255,7 +262,16 @@ def _select(score, g_hat, keep: int, penalty: float) -> list[int]:
     chosen: list[int] = []
     max_sim = torch.zeros_like(score)
     available = score.clone()
-    for _ in range(keep):
+    if pinned_experts is not None:
+        for candidate in pinned_experts:
+            index = int(candidate)
+            if len(chosen) >= keep:
+                break
+            if 0 <= index < score.numel() and index not in chosen:
+                chosen.append(index)
+                available[index] = float("-inf")
+                max_sim = torch.maximum(max_sim, similarity[index])
+    for _ in range(keep - len(chosen)):
         index = int(torch.argmax(available * (1.0 - penalty * max_sim)).item())
         chosen.append(index)
         available[index] = float("-inf")
@@ -301,6 +317,7 @@ def plan_moe_compaction(
     diversity_penalty: float = 0.15,
     activity_profile: Any = None,
     revision: str | None = None,
+    pinned_experts: Sequence[int] | None = None,
 ) -> dict[str, Any]:
     """Compute a per-layer REAP/HOPE routing plan without mutating the checkpoint."""
     model_path = _resolve_model_dir(model_dir, revision=revision)
@@ -321,7 +338,9 @@ def plan_moe_compaction(
         score, router_mass = _scores(
             g_norm, g_hat, w_norm, _activity(activity_profile, layer, experts)
         )
-        keep = _select(score, g_hat, target_experts, diversity_penalty)
+        keep = _select(
+            score, g_hat, target_experts, diversity_penalty, pinned_experts=pinned_experts
+        )
         keep_all[str(layer)] = set(keep)
         layers[str(layer)] = {
             "keep_indices": keep,
@@ -401,6 +420,7 @@ def compact_moe_checkpoint_streaming(
     diversity_penalty: float = 0.15,
     activity_profile: Any = None,
     revision: str | None = None,
+    pinned_experts: Sequence[int] | None = None,
 ) -> dict[str, Any]:
     """Stream-prune routed experts shard-by-shard into a new checkpoint directory."""
     from safetensors.torch import load_file, save_file
@@ -413,6 +433,7 @@ def compact_moe_checkpoint_streaming(
         target_experts=target_experts,
         diversity_penalty=diversity_penalty,
         activity_profile=activity_profile,
+        pinned_experts=pinned_experts,
     )
     experts = plan["num_experts"]
     keep_map = {layer: set(data["keep_indices"]) for layer, data in plan["layers"].items()}
@@ -438,6 +459,10 @@ def compact_moe_checkpoint_streaming(
             weight_map[name] = shard
             total_size += int(tensor.numel()) * int(tensor.element_size())
     for entry in model_path.iterdir():
+        if entry.is_dir():
+            if entry.name not in {".git", "__pycache__"}:
+                shutil.copytree(entry, out_path / entry.name, dirs_exist_ok=True)
+            continue
         if (
             not entry.is_file()
             or entry.name in shard_set

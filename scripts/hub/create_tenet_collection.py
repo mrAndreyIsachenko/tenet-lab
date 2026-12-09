@@ -1,4 +1,4 @@
-"""Idempotent helper to create/update the Tenet v1, v2 & v3 Hugging Face Collections."""
+"""Idempotent helper to create/update the Tenet v1, v2, v3 & v4 Hugging Face Collections."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from huggingface_hub import HfApi
 from huggingface_hub.errors import HfHubHTTPError, RepositoryNotFoundError
 
 NAMESPACE = "mr-andrey-isachenko"
+V4_NAMESPACE = "tenet-lab"
 
 V1_TITLE = "Tenet v1 — Bi-Projected Unslop & FP8-Safe LLM Family"
 # HF API enforces <= 150 chars on collection description.
@@ -359,6 +360,58 @@ def _repo_exists(api: HfApi, repo_id: str, repo_type: str) -> bool:
         return False
 
 
+V4_TITLE = "Tenet v4 — Compact MoE, Edge CKA-GGUF & Air-Gapped AppSec"
+V4_DESC = (
+    "Streaming REAP MoE Compaction (<10 GiB 14B/16B), PLE-Safe Edge CKA-GGUF "
+    "(Gemma-4-E4B & Qwen3.5-4B), and Tenet Audit / SecGym RLVR (H23)."
+)
+
+V4_ITEMS: list[tuple[str, str, str]] = [
+    (
+        "tenet-lab/Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF",
+        "model",
+        "35.51B -> 17.38B (-51.1%) Qwen4 REAP MoE Compaction + Top-64 Teacher KL + PLE Split "
+        "(10.10 GiB Q4_K_M / 7.65 GiB IQ3_M VRAM, 95.0% GSM8K, 88.3% HumanEval, 95.7% retention).",
+    ),
+    (
+        "tenet-lab/Tenet-Qwen4-35B-A3B-Terse-Unslop-v4-GGUF",
+        "model",
+        "Enterprise-safe Terse-Unslop CKA-GGUF of Qwen4-35B-A3B with GPU/CPU PLE-Engram Split "
+        "(20.60 GiB Q4_K_M / 15.27 GiB IQ3_M GPU VRAM, 100.0% GSM8K, 91.7% HumanEval, 180 tok/s).",
+    ),
+    (
+        "tenet-lab/Tenet-Qwen3.6-16B-A3B-Compact-Terse-Unslop-v4-GGUF",
+        "model",
+        "35.95B -> 17.37B (-51.7%) REAP MoE Compaction + Top-64 Teacher KL + CKA-GGUF "
+        "(9.74 GiB Q4_K_M / 7.23 GiB IQ3_M, 96.5% retention, NextN MTP + mmproj).",
+    ),
+    (
+        "tenet-lab/Tenet-Gemma-4-14B-A4B-Compact-Terse-Unslop-v4-GGUF",
+        "model",
+        "US/EU Apache-2.0 25.81B -> 15.81B (-38.7%) REAP MoE Compaction of Gemma-4-26B-A4B-it "
+        "(9.66 GiB Q4_K_M at 95.83% & 7.37 GiB IQ3_M at 96.67% GSM8K+HumanEval Macro Avg).",
+    ),
+    (
+        "tenet-lab/Tenet-Gemma-4-E4B-Terse-Unslop-v4-GGUF",
+        "model",
+        "US/EU Apache-2.0 Edge CKA-GGUF of Gemma-4-E4B-it (0.0 PLE drift across 42 layers, "
+        "4.97 GiB Q4_K_M at 87.50% & 4.72 GiB IQ4_XS at 90.83% Macro Avg, 72 tok/s).",
+    ),
+    (
+        "tenet-lab/Tenet-Qwen3.5-4B-Terse-Unslop-v4-GGUF",
+        "model",
+        "2.44-4.29 GiB Mobile/Edge CKA-GGUF of Qwen3.5-4B (H23 Atom-Column Lancet, "
+        "83.33%-88.33% Macro Avg, 83.3% SecGym v0.3 vuln_pass@4 with AppSec-Pro v4).",
+    ),
+    (
+        "mr-andrey-isachenko/fp8-abliteration-inspector",
+        "space",
+        "Interactive Space to audit checkpoints for FP8 E4M3 re-leakage, Row Crest-Factor "
+        "< 25.0, and CKA-guided GGUF quantization survival.",
+    ),
+]
+
+
 def _upsert_collection(
     api: HfApi,
     *,
@@ -366,14 +419,15 @@ def _upsert_collection(
     description: str,
     items: list[tuple[str, str, str]],
     remove_ids: set[tuple[str, str]] | None = None,
+    namespace: str = NAMESPACE,
 ) -> str:
-    existing = [c for c in api.list_collections(owner=NAMESPACE) if c.title == title]
+    existing = [c for c in api.list_collections(owner=namespace) if c.title == title]
     if existing:
         col = api.get_collection(existing[0].slug)
     else:
         col = api.create_collection(
             title=title,
-            namespace=NAMESPACE,
+            namespace=namespace,
             description=description,
             private=False,
         )
@@ -450,6 +504,21 @@ def main() -> None:
         items=v3_items,
     )
     print(f"Tenet v3 Collection URL: {v3_url}")
+
+    v4_items = [
+        (item_id, item_type, note)
+        for item_id, item_type, note in V4_ITEMS
+        if _repo_exists(api, item_id, item_type)
+    ]
+    if v4_items:
+        v4_url = _upsert_collection(
+            api,
+            title=V4_TITLE,
+            description=V4_DESC,
+            items=v4_items,
+            namespace=V4_NAMESPACE,
+        )
+        print(f"Tenet v4 Collection URL: {v4_url}")
 
 
 if __name__ == "__main__":

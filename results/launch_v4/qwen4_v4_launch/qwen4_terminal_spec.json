@@ -1,0 +1,11 @@
+{
+  "title": "zsh — tenet-lab v0.3.10 (Qwen4-16B-A3B Compaction + GPU/CPU PLE Split)",
+  "cmd_bin": "tenet",
+  "cmd_args": "compact Qwen/Qwen4-35B-A3B --preset terse-think --target-experts 112 --kd-steps 200 --ple-split",
+  "lines": [
+    ["#A1A1AA", "[qwen4exp] Activation-calibrated pruning (256 -> 112 experts, 40 layers + mtp.0, hot 0..2 pinned)"],
+    ["#DF7C59", "  ✓ Backbone shrunk  : 35.51B -> 17.38B (-51.06%) · Top-64 Teacher KL 0.164 -> 0.152 nats"],
+    ["#88C0DD", "  ✓ Split VRAM / RAM : 10.10 GiB Q4_K_M Shard 1 (7.65 GiB IQ3_M) + 10.73 GiB CPU PLE mmap"],
+    ["#F4F4F5", "  ✓ 0-shot smoke n=60: 95.0% GSM8K · 88.3% HumanEval (PPL 2.69 vs 2.44 on 35B)"]
+  ]
+}
