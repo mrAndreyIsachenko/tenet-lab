@@ -170,6 +170,18 @@ def test_deploy_pages_bundles_all_paper_pdfs() -> None:
         assert Path(site_pdf).name in sitemap, f"sitemap.xml misses {site_pdf}"
 
 
+def test_verified_advisories_trophy_wall_lists_all_ghsas() -> None:
+    site = _read("site/index.html")
+    facts = _load_facts()
+    start = site.find('id="advisories"')
+    assert start != -1, "site/index.html is missing the #advisories Trophy Wall"
+    wall = site[start:]
+    for adv in facts["advisories"]:
+        ghsa_id = adv["ghsa_id"]
+        assert ghsa_id in wall, f"#advisories Trophy Wall is missing {ghsa_id}"
+    assert "7 real-world sandbox-verified" not in site
+
+
 def test_pvr_90day_embargo_withholds_triage_repo_names() -> None:
     withheld = [r for r in _receipts() if r.get("state") != "published"]
     if not withheld:

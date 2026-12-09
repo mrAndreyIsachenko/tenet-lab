@@ -140,6 +140,30 @@ def test_fit_cli_moe_41_block_plan(tmp_path: Path, capsys: pytest.CaptureFixture
     assert plan["num_mtp_layers"] == 1
 
 
+def test_fit_plan_estimates_vram_cliff_tok_s_speedup(tmp_path: Path) -> None:
+    from io import StringIO
+
+    from rich.console import Console
+
+    from sml.surgery import fit_planner
+
+    root = _write_config(tmp_path / "moe35", _MOE_CONFIG)
+    plan = fit_planner.plan_hardware_fit(root, vram_gib=12, backend="metal", quant="Q4_K_M")
+    assert plan["fits_unpruned"] is False
+    assert plan["fits_after_compact"] is True
+    row = next(item for item in plan["quant_table"] if item["quant"] == "Q4_K_M")
+    assert row["fits_unpruned"] is False
+    assert row["fits_compacted"] is True
+    assert row["est_compacted_tok_s"] > row["est_unpruned_tok_s"] * 2.5
+    assert row["speedup_vs_unpruned_x"] >= 2.5
+
+    buffer = StringIO()
+    fit_planner.render_fit_plan_table(plan, Console(file=buffer, width=120))
+    output = buffer.getvalue()
+    assert "Est. tok/s" in output
+    assert "x)" in output
+
+
 def test_fit_and_compact_remote_download_zero_weights(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

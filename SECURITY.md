@@ -8,7 +8,7 @@ If you discover a security vulnerability in `tenet-lab`, `SecGym`, or Tenet Lab 
 - **Direct contact:** [`andrey.isachenko@tenet-lab.org`](mailto:andrey.isachenko@tenet-lab.org)
 - **Response SLA:** Initial triage acknowledgement within **48 hours**; verified remediation patch and advisory timeline within **7 days**.
 
-Supported versions receiving security updates: `tenet-lab >= 0.3.9` (`main` branch and latest PyPI release).
+Supported versions receiving security updates: `tenet-lab >= 0.3.10` (`main` branch and latest PyPI release).
 
 ---
 

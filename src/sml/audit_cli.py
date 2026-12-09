@@ -86,6 +86,11 @@ def build_audit_parser() -> argparse.ArgumentParser:
         help="Optional path to export GitHub Code Scanning SARIF 2.1.0 JSON",
     )
     parser.add_argument(
+        "--pr-comment-out",
+        default=None,
+        help="Optional path to export GitHub PR review Markdown with 1-click patch suggestions",
+    )
+    parser.add_argument(
         "--fail-on",
         choices=("none", "verified", "candidate"),
         default="none",
@@ -95,6 +100,14 @@ def build_audit_parser() -> argparse.ArgumentParser:
         "--json",
         action="store_true",
         help="Emit machine-readable tenet.appsec.v1 JSON report to stdout",
+    )
+    parser.add_argument(
+        "--all-sinks",
+        action="store_true",
+        help=(
+            "Include local CLI/argparse scripts, benchmark dirs, and internal checkpoint helpers "
+            "(disables default sniper entrypoint filter)"
+        ),
     )
     return parser
 
@@ -119,7 +132,9 @@ def run_audit_cli(
             python_bin=args.python_bin,
             out_dir=args.out_dir,
             sarif_out=args.sarif_out,
+            pr_comment_out=args.pr_comment_out,
             generator_fn=generator_fn,
+            all_sinks=args.all_sinks,
         )
     except (FileNotFoundError, ValueError, OSError, ConnectionError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
@@ -138,8 +153,9 @@ def run_audit_cli(
             f"bottleneck={tel.get('dominant_bottleneck', 'none')}"
         )
         for cand in report["sink_candidates"]:
+            exposure_tag = "[entrypoint] " if cand.get("exposure") == "entrypoint" else ""
             print(
-                f"  [sink] {cand['cwe_id']} ({cand['confidence']}) "
+                f"  [sink] {exposure_tag}{cand['cwe_id']} ({cand['confidence']}) "
                 f"{cand['rel_path']}:{cand['sink_line']} `{cand['function_name']}` "
                 f"— {cand['summary']}"
             )

@@ -23,7 +23,13 @@ from typing import Any
 
 from ..data.contrastive_gate import _SEARCH_REPLACE_RE, _apply_search_replace_hunks, unicode_words
 from ..data.phase_segmenter import PhaseSegmenter
-from .scanner import SKIP_DIR_NAMES, SinkCandidate, iter_python_source_files, scan_python_sinks
+from .scanner import (
+    SKIP_DIR_NAMES,
+    SinkCandidate,
+    iter_python_source_files,
+    scan_repository_sinks,
+)
+from .ts_scanner import iter_ts_source_files
 
 APPSEC_SCHEMA_VERSION = "tenet.appsec.v1"
 
@@ -794,6 +800,142 @@ def render_ghsa_advisory_markdown(finding: VerifiedFinding) -> str:
     )
 
 
+_HUNK_HEADER_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+
+def _extract_first_hunk_suggestion(unified_diff: str) -> tuple[int, int, str] | None:
+    """Convert the first unified-diff hunk into a GitHub 1-click suggestion span.
+
+    Returns `(line_start, line_end, replacement_body)` where the replacement keeps context
+    (`' '`) and added (`'+'`) lines while dropping removed (`'-'`) lines. Returns `None` for
+    empty-span hunks (`old_count == 0`) or diffs with more than one hunk.
+    """
+    lines = unified_diff.splitlines()
+    hunk_idxs = [i for i, ln in enumerate(lines) if _HUNK_HEADER_RE.match(ln)]
+    if len(hunk_idxs) != 1:
+        return None
+    start_idx = hunk_idxs[0]
+    m = _HUNK_HEADER_RE.match(lines[start_idx])
+    if m is None:
+        return None
+    old_start = int(m.group(1))
+    old_count = int(m.group(2)) if m.group(2) is not None else 1
+    if old_count == 0:
+        return None
+
+    body: list[str] = []
+    for ln in lines[start_idx + 1 :]:
+        if _HUNK_HEADER_RE.match(ln):
+            return None
+        if not ln:
+            continue
+        if ln.startswith("\\"):
+            continue
+        marker = ln[0]
+        if marker == "-":
+            continue
+        if marker in (" ", "+"):
+            body.append(ln[1:])
+            continue
+        # Trailing diff metadata (e.g. `---`/`+++`) ends the hunk body.
+        break
+
+    if not body:
+        return None
+    return old_start, old_start + old_count - 1, "\n".join(body)
+
+
+def _render_sink_candidates_details(sinks: list[dict[str, Any]]) -> str:
+    rows = [
+        "| CWE | Exposure | Location | Function | Summary |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for cand in sinks:
+        location = f"{cand.get('rel_path', '')}:{cand.get('sink_line', 0)}"
+        summary = str(cand.get("summary", "")).replace("|", "\\|")
+        rows.append(
+            f"| `{cand.get('cwe_id', '')}` | `{cand.get('exposure', '')}` | "
+            f"`{location}` | `{cand.get('function_name', '')}` | {summary} |"
+        )
+    return (
+        f"<details><summary>{len(sinks)} AST sink candidate(s) triaged</summary>\n\n"
+        + "\n".join(rows)
+        + "\n\n</details>"
+    )
+
+
+def render_github_pr_comment_markdown(report: dict[str, Any]) -> str:
+    """Render `tenet.appsec.v1` findings as a GitHub PR review comment with suggestions."""
+    verified = list(report.get("verified_findings", []) or [])
+    sinks = list(report.get("sink_candidates", []) or [])
+    parts: list[str] = [
+        "## 🛡️ Tenet Audit Report",
+        "",
+        f"- Verified findings: **{report.get('verified_count', 0)}**",
+        f"- AST sink candidates: **{report.get('sink_count', 0)}**",
+        f"- Mode: `{report.get('mode', '')}`",
+        "",
+    ]
+
+    for vf in verified:
+        rel_path = vf["rel_path"]
+        parts.extend(
+            [
+                f"### {vf['finding_id']} — {vf['cwe_id']} in `{rel_path}` "
+                f"(`{vf['function_name']}`)",
+                "",
+                "Verified offline in sandbox: **RED** pytest reproducer -> **GREEN** minimal "
+                f"patch (`{vf['regressions_count']}` regressions across "
+                f"`{vf['baseline_repo_tests_checked']}` baseline tests).",
+                "",
+            ]
+        )
+        diff_text = str(vf.get("unified_diff", "")).strip()
+        suggestion = _extract_first_hunk_suggestion(diff_text)
+        if suggestion is not None:
+            line_start, line_end, replacement_body = suggestion
+            parts.extend(
+                [
+                    f"Suggested fix for `{rel_path}` (lines {line_start}–{line_end}):",
+                    "",
+                    "```suggestion",
+                    replacement_body,
+                    "```",
+                    "",
+                    "<details><summary>Unified diff (`git apply`)</summary>",
+                    "",
+                    "```diff",
+                    diff_text,
+                    "```",
+                    "",
+                    "</details>",
+                    "",
+                ]
+            )
+        else:
+            parts.extend(["```diff", diff_text, "```", ""])
+
+        repro = str(vf.get("reproducer_test", "")).strip()
+        parts.extend(
+            [
+                "<details><summary>Offline pytest reproducer</summary>",
+                "",
+                "```python",
+                repro,
+                "```",
+                "",
+                "</details>",
+                "",
+            ]
+        )
+
+    if not verified and sinks:
+        parts.append(_render_sink_candidates_details(sinks))
+        parts.append("")
+
+    return "\n".join(parts).rstrip() + "\n"
+
+
 def export_sarif_report(report: dict[str, Any]) -> dict[str, Any]:
     """Export `tenet.appsec.v1` findings in GitHub-compatible SARIF 2.1.0 format."""
     rules_map: dict[str, dict[str, Any]] = {}
@@ -810,7 +952,12 @@ def export_sarif_report(report: dict[str, Any]) -> dict[str, Any]:
                 "shortDescription": {"text": f"{cwe}: {cand['vuln_family']}"},
             }
         vf = verified_by_cand.get(cid)
-        level = "error" if vf is not None else "warning"
+        if vf is not None:
+            level = "error"
+        elif cand.get("exposure") == "cli":
+            level = "note"
+        else:
+            level = "warning"
         msg = (
             f"[SANDBOX VERIFIED] {cand['summary']} (patch: {vf['finding_id']}.patch)"
             if vf is not None
@@ -908,13 +1055,24 @@ def audit_repository(
     python_bin: str | Path | None = None,
     out_dir: str | Path | None = None,
     sarif_out: str | Path | None = None,
+    pr_comment_out: str | Path | None = None,
     generator_fn: Callable[[str, int], str] | None = None,
+    all_sinks: bool = False,
 ) -> dict[str, Any]:
     """Scan a file/repo, verify patches in sandbox, and emit training-loop telemetry."""
     target_path = Path(target).resolve()
     resolved_py = resolve_sandbox_python_bin(target_path, python_bin)
-    files_scanned = len(iter_python_source_files(target_path))
-    sinks = scan_python_sinks(target_path)[: max(0, int(max_findings))]
+    if target_path.is_file():
+        if target_path.name.lower().endswith(".py"):
+            files_scanned = len(iter_python_source_files(target_path))
+        else:
+            files_scanned = len(iter_ts_source_files(target_path))
+    else:
+        files_scanned = len(iter_python_source_files(target_path)) + len(
+            iter_ts_source_files(target_path)
+        )
+    sniper_mode = not bool(all_sinks)
+    sinks = scan_repository_sinks(target_path, sniper_only=sniper_mode)[: max(0, int(max_findings))]
 
     gen = generator_fn or (
         lambda prompt, idx: openai_chat_generator(
@@ -952,6 +1110,9 @@ def audit_repository(
 
     if not scan_only and sinks:
         for sink in sinks:
+            if not sink.rel_path.endswith(".py"):
+                unverified_reasons[sink.candidate_id] = "ts_scan_only_candidate"
+                continue
             src_file = target_path if target_path.is_file() else (target_path / sink.rel_path)
             original_source = src_file.read_text(encoding="utf-8")
             base_prompt = build_audit_prompt(sink, original_source)
@@ -1111,6 +1272,7 @@ def audit_repository(
         "schema_version": APPSEC_SCHEMA_VERSION,
         "target": str(target_path),
         "mode": "scan_only" if scan_only else "verify_and_patch",
+        "sniper_mode": sniper_mode,
         "sink_count": len(sinks),
         "verified_count": len(verified),
         "sink_candidates": [s.to_dict() for s in sinks],
@@ -1159,6 +1321,15 @@ def audit_repository(
                 ),
                 encoding="utf-8",
             )
+        if verified:
+            (out_root / "pr_comment.md").write_text(
+                render_github_pr_comment_markdown(report), encoding="utf-8"
+            )
+
+    if pr_comment_out is not None:
+        pr_comment_path = Path(pr_comment_out)
+        pr_comment_path.parent.mkdir(parents=True, exist_ok=True)
+        pr_comment_path.write_text(render_github_pr_comment_markdown(report), encoding="utf-8")
 
     if sarif_out is not None:
         sarif_path = Path(sarif_out)

@@ -70,8 +70,8 @@ def _healthy_gguf(tmp_path: Path) -> Path:
     return _write_gguf(tmp_path / "healthy.gguf", router_qtype=gguf.GGMLQuantizationType.Q8_0)
 
 
-def test_version_is_039() -> None:
-    assert sml.__version__ == "0.3.9"
+def test_version_matches_current_release() -> None:
+    assert sml.__version__ == "0.3.10"
 
 
 def test_inspect_healthy_moe_passes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
