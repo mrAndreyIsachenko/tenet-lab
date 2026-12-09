@@ -571,6 +571,30 @@ def build_compact_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional Hugging Face Hub revision when model_dir is a repo ID",
     )
+    parser.add_argument(
+        "--ple-split",
+        action="store_true",
+        help=("Split exported Qwen4 GGUF into 00001 (GPU MoE backbone) + 00002 (CPU PLE) shards"),
+    )
+    parser.add_argument(
+        "--sanitize-imatrix",
+        action="store_true",
+        help=(
+            "Strip incompatible 1D conv1d imatrix descriptors before quantization "
+            "(llama.cpp #34062)"
+        ),
+    )
+    parser.add_argument(
+        "--kd-steps",
+        type=int,
+        default=0,
+        help="Optional Qwen4 Subspace-Safe Top-64 Teacher KL distillation steps (e.g. 200)",
+    )
+    parser.add_argument(
+        "--preset",
+        default=None,
+        help="Optional surgical preset label (e.g. terse-think)",
+    )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--json", action="store_true")
     return parser

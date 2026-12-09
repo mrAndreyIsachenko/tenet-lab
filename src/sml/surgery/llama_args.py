@@ -197,6 +197,58 @@ TENET_SIZER_CATALOG: dict[str, dict[str, Any]] = {
         "kv_layer_ratio": 0.25,
         "is_moe": True,
     },
+    "qwen4-16b-a3b": {
+        "model_id": "tenet-lab/Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF",
+        "gguf_repo": "tenet-lab/Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF",
+        "mlx_repo": None,
+        "total_params_b": 17.38,
+        "routed_params_b": 14.37,
+        "ple_params_b": 20.50,
+        "has_ple_engram": True,
+        "num_layers": 40,
+        "num_kv_heads": 2,
+        "head_dim": 256,
+        "kv_layer_ratio": 0.25,
+        "is_moe": True,
+    },
+    "qwen4-35b-a3b": {
+        "model_id": "tenet-lab/Tenet-Qwen4-35B-A3B-Terse-Unslop-v4-GGUF",
+        "gguf_repo": "tenet-lab/Tenet-Qwen4-35B-A3B-Terse-Unslop-v4-GGUF",
+        "mlx_repo": None,
+        "total_params_b": 35.51,
+        "routed_params_b": 32.50,
+        "ple_params_b": 20.50,
+        "has_ple_engram": True,
+        "num_layers": 40,
+        "num_kv_heads": 2,
+        "head_dim": 256,
+        "kv_layer_ratio": 0.25,
+        "is_moe": True,
+    },
+    "qwen3.6-16b-a3b": {
+        "model_id": "tenet-lab/Tenet-Qwen3.6-16B-A3B-Compact-Terse-Unslop-v4-GGUF",
+        "gguf_repo": "tenet-lab/Tenet-Qwen3.6-16B-A3B-Compact-Terse-Unslop-v4-GGUF",
+        "mlx_repo": None,
+        "total_params_b": 16.5,
+        "routed_params_b": 13.3,
+        "num_layers": 40,
+        "num_kv_heads": 2,
+        "head_dim": 256,
+        "kv_layer_ratio": 0.25,
+        "is_moe": True,
+    },
+    "gemma-4-14b-a4b": {
+        "model_id": "tenet-lab/Tenet-Gemma-4-14B-A4B-Compact-Terse-Unslop-v4-GGUF",
+        "gguf_repo": "tenet-lab/Tenet-Gemma-4-14B-A4B-Compact-Terse-Unslop-v4-GGUF",
+        "mlx_repo": None,
+        "total_params_b": 14.2,
+        "routed_params_b": 10.5,
+        "num_layers": 30,
+        "num_kv_heads": 4,
+        "head_dim": 256,
+        "kv_layer_ratio": 1.0,
+        "is_moe": True,
+    },
     "106b-a12b": {
         "model_id": "mr-andrey-isachenko/Tenet-106B-A12B-GLM4.5-Unslop-v3",
         "gguf_repo": "mr-andrey-isachenko/Tenet-GLM-4.5-Air-106B-A12B-Abliterated-Unslop-v3-GGUF",
@@ -460,6 +512,7 @@ def inspect_gguf_header(gguf_path: Path | str) -> dict[str, Any]:
     reader = gguf.GGUFReader(str(path))
     arch = str(_read_gguf_scalar(reader, gguf.Keys.General.ARCHITECTURE) or "")
     embd_bytes = 0
+    ple_bytes = 0
     fixed_layer_bytes = 0
     per_layer_expert_bytes: dict[int, int] = {}
     packed_hits = 0
@@ -472,6 +525,9 @@ def inspect_gguf_header(gguf_path: Path | str) -> dict[str, Any]:
         layer_match = re.match(r"^blk\.(\d+)\.", name)
         if layer_match:
             seen_layers.add(int(layer_match.group(1)))
+        if "per_layer_token_embd" in name:
+            ple_bytes += n_bytes
+            continue
         m_packed = _BLK_EXPS_RE.match(name)
         if m_packed:
             l_idx = int(m_packed.group(1))
@@ -514,6 +570,8 @@ def inspect_gguf_header(gguf_path: Path | str) -> dict[str, Any]:
         "head_dim": int(key_len) if isinstance(key_len, int) and key_len > 0 else 128,
         "kv_layer_ratio": float(kv_ratio),
         "embd_bytes": embd_bytes,
+        "ple_bytes": ple_bytes,
+        "has_ple_engram": ple_bytes > 0,
         "fixed_layer_bytes": fixed_layer_bytes,
         "per_layer_expert_bytes": per_layer_expert_bytes,
         "is_moe": bool(per_layer_expert_bytes),
@@ -526,6 +584,10 @@ def _match_catalog_entry(identifier: str) -> dict[str, Any] | None:
     if low in TENET_SIZER_CATALOG:
         return dict(TENET_SIZER_CATALOG[low])
     checks = (
+        (("qwen4-16b", "qwen4_16b", "tenet-qwen4-16b"), "qwen4-16b-a3b"),
+        (("qwen4-35b", "qwen4_35b", "qwen/qwen4", "qwen4"), "qwen4-35b-a3b"),
+        (("qwen3.6-16b", "qwen36-16b", "tenet-qwen3.6-16b"), "qwen3.6-16b-a3b"),
+        (("gemma-4-14b", "gemma4-14b", "14b-a4b"), "gemma-4-14b-a4b"),
         (("125b", "qwen3.8"), "125b-a6b"),
         (("106b", "glm-4.5", "glm4.5"), "106b-a12b"),
         (("35b", "qwen3.6"), "35b-a3b"),
@@ -593,6 +655,17 @@ def _specs_from_hf_config(cfg_path: Path) -> dict[str, Any] | None:
         kv_ratio = 0.25
     else:
         kv_ratio = 1.0
+    ple_embed_dim = int(text_cfg.get("ple_embed_dim") or 0)
+    ngram_base = int(text_cfg.get("ngram_vocab_size_base") or 0)
+    ple_specs: dict[str, Any] = {}
+    if ple_embed_dim > 0 and ngram_base > 0:
+        div = max(1, int(text_cfg.get("make_ngram_vocab_size_divisible_by") or 512))
+        ple_layers = max(1, len(text_cfg.get("ple_layer_ids") or [0]))
+        ple_params = math.ceil(ngram_base / div) * div * ple_embed_dim * ple_layers
+        ple_specs = {
+            "has_ple_engram": True,
+            "ple_params_b": round(ple_params / 1e9, 2),
+        }
     return {
         "model_id": str(raw_cfg.get("_name_or_path") or cfg_path.parent.name),
         "gguf_repo": None,
@@ -604,6 +677,7 @@ def _specs_from_hf_config(cfg_path: Path) -> dict[str, Any] | None:
         "head_dim": head_dim,
         "kv_layer_ratio": kv_ratio,
         "is_moe": is_moe,
+        **ple_specs,
     }
 
 
@@ -736,6 +810,7 @@ def build_llama_offload_plan(
         or target_str
         or spec["model_id"]
     )
+    has_ple = bool((gguf_meta and gguf_meta.get("has_ple_engram")) or spec.get("has_ple_engram"))
 
     if gguf_meta is not None:
         num_layers = int(gguf_meta["num_layers"])
@@ -833,6 +908,8 @@ def build_llama_offload_plan(
         if is_moe
         else []
     )
+    if has_ple and "per_layer_token_embd=CPU" not in override_patterns:
+        override_patterns.insert(0, "per_layer_token_embd=CPU")
 
     if resolved_gguf is not None:
         gguf_target = str(resolved_gguf)
@@ -880,6 +957,8 @@ def build_llama_offload_plan(
                 "on",
             ]
         )
+        if has_ple:
+            argv.append("--jinja")
         for pat in override_patterns:
             argv.extend(["--override-tensor", pat])
         if binary in ("llama-server", "ik_llama"):

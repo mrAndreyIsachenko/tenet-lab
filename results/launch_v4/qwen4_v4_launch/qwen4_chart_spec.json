@@ -1,7 +1,7 @@
 {
   "title": "Compacting Qwen4-35B-A3B (256 -> 112 Experts) for 8-16 GB GPUs",
   "subtitle": "GPU MoE Shard + CPU PLE Split (-ot per_layer_token_embd=CPU, +10.73 GiB RAM) · Terse-Unslop + Top-64 KL",
-  "footer": "tenet-lab v0.3.10 (Apache-2.0) · hf.co/tenet-lab/Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF · smoke n=60/task",
+  "footer": "tenet-lab v0.3.11 (Apache-2.0) · hf.co/tenet-lab/Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF · smoke n=60/task",
   "groups": [
     {
       "metric": "GPU VRAM Footprint: Shard 1 Backbone w/ CPU PLE Offload (Lower % = Less VRAM)",

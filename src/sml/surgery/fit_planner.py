@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import re
 from pathlib import Path
 from typing import Any
 
@@ -120,6 +122,58 @@ def build_fit_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _lookup_builtin_config(raw: str) -> tuple[dict[str, Any], str] | None:
+    """Return a zero-download Qwen4 MoE config for known built-in identifiers."""
+    key = raw.strip().lower()
+    canonical_16b = "tenet-lab/Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF"
+    canonical_35b = "tenet-lab/Tenet-Qwen4-35B-A3B-Terse-Unslop-v4-GGUF"
+    if key in {
+        "qwen4-16b",
+        "qwen4-16b-a3b",
+        "tenet-qwen4-16b-a3b-compact-terse-unslop-v4-gguf",
+        "tenet-lab/tenet-qwen4-16b-a3b-compact-terse-unslop-v4-gguf",
+    }:
+        num_experts = 112
+        label = raw if "/" in raw else canonical_16b
+    elif key in {
+        "qwen4-35b",
+        "qwen4-35b-a3b",
+        "tenet-qwen4-35b-a3b-terse-unslop-v4-gguf",
+        "tenet-lab/tenet-qwen4-35b-a3b-terse-unslop-v4-gguf",
+    }:
+        num_experts = 256
+        label = raw if "/" in raw else canonical_35b
+    else:
+        return None
+
+    text_cfg: dict[str, Any] = {
+        "hidden_size": 2048,
+        "num_hidden_layers": 40,
+        "mtp_num_hidden_layers": 1,
+        "moe_intermediate_size": 512,
+        "shared_expert_intermediate_size": 512,
+        "num_attention_heads": 16,
+        "num_key_value_heads": 2,
+        "head_dim": 256,
+        "vocab_size": 248320,
+        "tie_word_embeddings": False,
+        "layer_types": (["linear_attention"] * 3 + ["full_attention"]) * 10,
+        "ple_embed_dim": 2048,
+        "ngram_vocab_size_base": 10000000,
+        "make_ngram_vocab_size_divisible_by": 512,
+        "ple_layer_ids": [2],
+        "num_experts_per_tok": 8,
+        "num_experts": num_experts,
+    }
+    cfg = {
+        "architectures": ["Qwen4MoeForConditionalGeneration"],
+        "model_type": "qwen4_moe",
+        "num_experts": num_experts,
+        "text_config": text_cfg,
+    }
+    return cfg, label
+
+
 def load_model_config_zero_download(
     model_or_path: str | Path, *, revision: str | None = None
 ) -> tuple[dict[str, Any], str]:
@@ -132,13 +186,51 @@ def load_model_config_zero_download(
         payload = (path / "config.json").read_text(encoding="utf-8")
         return json.loads(payload), path.name or raw
 
+    builtin = _lookup_builtin_config(raw)
+    if builtin is not None:
+        return builtin
+
     segments = [part for part in raw.split("/") if part]
     is_repo_id = len(segments) == 2 and not raw.startswith((".", "/", "~")) and "\\" not in raw
     if is_repo_id:
         import huggingface_hub
 
         kwargs: dict[str, Any] = {"revision": revision} if revision else {}
-        local_path = huggingface_hub.hf_hub_download(repo_id=raw, filename="config.json", **kwargs)
+        try:
+            local_path = huggingface_hub.hf_hub_download(
+                repo_id=raw, filename="config.json", **kwargs
+            )
+        except Exception as exc:
+            if not raw.lower().endswith("-gguf"):
+                raise exc
+            readme_path = huggingface_hub.hf_hub_download(
+                repo_id=raw, filename="README.md", **kwargs
+            )
+            readme = Path(readme_path).read_text(encoding="utf-8")
+            match = re.search(r"^base_model:\s*([^\s]+)", readme, re.MULTILINE)
+            if not match:
+                raise exc
+            base_model = match.group(1).strip().strip("\"'")
+            base_kwargs: dict[str, Any] = {"revision": revision} if revision else {}
+            base_path = huggingface_hub.hf_hub_download(
+                repo_id=base_model, filename="config.json", **base_kwargs
+            )
+            cfg = json.loads(Path(base_path).read_text(encoding="utf-8"))
+            target_experts: int | None = None
+            try:
+                report_path = huggingface_hub.hf_hub_download(
+                    repo_id=raw, filename="compact_report.json", **kwargs
+                )
+                report = json.loads(Path(report_path).read_text(encoding="utf-8"))
+                target_experts = int(report["target_experts"])
+            except Exception:
+                pass
+            if target_experts is not None:
+                cfg["num_experts"] = target_experts
+                text_cfg = cfg.get("text_config")
+                if isinstance(text_cfg, dict):
+                    text_cfg["num_experts"] = target_experts
+            return cfg, raw
         return json.loads(Path(local_path).read_text(encoding="utf-8")), raw
 
     raise FileNotFoundError(f"cannot resolve model config for {raw!r}")
@@ -214,6 +306,19 @@ def plan_hardware_fit(
         text_cfg = text_cfg[0]
     if not isinstance(text_cfg, dict):
         text_cfg = raw_cfg
+
+    ple_embed_dim = _first_int((text_cfg, raw_cfg), ("ple_embed_dim",), 0)
+    ngram_base = _first_int((text_cfg, raw_cfg), ("ngram_vocab_size_base",), 0)
+    if ple_embed_dim > 0 and ngram_base > 0:
+        ple_div = _first_int((text_cfg, raw_cfg), ("make_ngram_vocab_size_divisible_by",), 512)
+        ple_layers = max(
+            1, len(text_cfg.get("ple_layer_ids") or raw_cfg.get("ple_layer_ids") or [0])
+        )
+        ple_params = float(math.ceil(ngram_base / ple_div) * ple_div * ple_embed_dim * ple_layers)
+        ple_host_ram_gib = round((ple_params * 4.5 / 8.0) / (1024.0**3), 2)
+    else:
+        ple_params = 0.0
+        ple_host_ram_gib = 0.0
 
     hidden = _int_setting(text_cfg, "hidden_size", 4096)
     num_layers = _int_setting(text_cfg, "num_hidden_layers", 32)
@@ -403,6 +508,9 @@ def plan_hardware_fit(
         "kv_quant": kv_quant,
         "kv_cache_gib": round(kv_cache_gib, 2),
         "runtime_overhead_gib": RUNTIME_OVERHEAD_GIB,
+        "has_ple_engram": ple_params > 0,
+        "ple_params_b": round(ple_params / 1e9, 2),
+        "ple_host_ram_gib": ple_host_ram_gib,
         "num_layers": num_layers,
         "num_mtp_layers": num_mtp_layers,
         "num_experts": num_experts,
@@ -440,6 +548,10 @@ def render_fit_plan_table(plan: dict[str, Any], console: Any) -> None:
             f"Dense {plan.get('params_before_b', 0):.2f}B params | "
             f"KV ctx={plan.get('ctx_size')} ({plan.get('kv_quant')}): "
             f"{plan.get('kv_cache_gib', 0):.2f} GiB"
+        )
+    if plan.get("has_ple_engram"):
+        caption += (
+            f" | CPU PLE (-ot per_layer_token_embd=CPU): +{plan['ple_host_ram_gib']:.2f} GiB RAM"
         )
 
     table = Table(

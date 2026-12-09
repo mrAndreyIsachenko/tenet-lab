@@ -41,7 +41,7 @@ inputs:
   version:
     description: "PyPI tenet-lab version constraint to install."
     required: false
-    default: ">=0.3.10"
+    default: ">=0.3.11"
 
 outputs:
   sarif-file:

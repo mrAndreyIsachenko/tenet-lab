@@ -41,7 +41,7 @@ tenet llama-args 35b-a3b --vram 24 --ctx-size 8192
 - [Tenet Lab Website & Pricing](https://tenet-lab.org/#pricing): Community CLI (`$0`), AppSec Pro offline bundles (`$39–$149 USD`), and Foundry credits (`$10–$200 USD`)
 - [Tenet Foundry](https://foundry.tenet-lab.org/): Online zero-LLM Contrastive SFT/DPO Dataset Linter & Stage-2 subspace-safe LoRA foundry
 - [Terms of Service & Acceptable Use](https://tenet-lab.org/terms.html) | [Privacy Policy](https://tenet-lab.org/privacy.html) | [Refund Policy](https://tenet-lab.org/refunds.html)
-- [PyPI: tenet-lab (v0.3.10)](https://pypi.org/project/tenet-lab/) | [GitHub: mrAndreyIsachenko/tenet-lab](https://github.com/mrAndreyIsachenko/tenet-lab) | [Hugging Face: @tenet-lab](https://huggingface.co/tenet-lab)
+- [PyPI: tenet-lab (v0.3.11)](https://pypi.org/project/tenet-lab/) | [GitHub: mrAndreyIsachenko/tenet-lab](https://github.com/mrAndreyIsachenko/tenet-lab) | [Hugging Face: @tenet-lab](https://huggingface.co/tenet-lab)
 - [Tenet v4 Preprint (AppSec RLVR, MoE Compaction & 11 GHSAs (1 Critical, 8 High, 2 Medium))](https://doi.org/10.5281/zenodo.24945467): `DOI: 10.5281/zenodo.24945467` · `HAL: hal-05898766` · PDF: https://tenet-lab.org/papers/tenet_appsec_v4.pdf
 - [Technical Report PDF (v3.1.0)](https://tenet-lab.org/papers/strata_lancet_v3.pdf): Lancet & Strata (`DOI: 10.5281/zenodo.24845085` · `HAL: hal-05889094`)
 - Companion Sator Square CLIs: [retem-wire](https://pypi.org/project/retem-wire/), [edere-eval](https://pypi.org/project/edere-eval/), [ereme-box](https://pypi.org/project/ereme-box/), [meter-scan](https://pypi.org/project/meter-scan/)

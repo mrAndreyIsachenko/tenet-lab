@@ -1,5 +1,5 @@
 {
-  "title": "zsh — tenet-lab v0.3.10 (Qwen4-16B-A3B Compaction + GPU/CPU PLE Split)",
+  "title": "zsh — tenet-lab v0.3.11 (Qwen4-16B-A3B Compaction + GPU/CPU PLE Split)",
   "cmd_bin": "tenet",
   "cmd_args": "compact Qwen/Qwen4-35B-A3B --preset terse-think --target-experts 112 --kd-steps 200 --ple-split",
   "lines": [
