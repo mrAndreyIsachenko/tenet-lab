@@ -22,6 +22,7 @@ __all__ = [
     "QUANT_LADDER",
     "RUNTIME_OVERHEAD_GIB",
     "build_fit_parser",
+    "estimate_decode_tok_s",
     "load_model_config_zero_download",
     "plan_hardware_fit",
     "render_fit_plan_table",
@@ -43,6 +44,51 @@ BPW_BY_QUANT: dict[str, float] = {
 }
 KV_BYTES_PER_ELEM: dict[str, float] = {"f16": 2.0, "q8_0": 1.0625, "q4_0": 0.5625}
 RUNTIME_OVERHEAD_GIB = 0.65
+
+_BW_VRAM_GBS: dict[str, float] = {
+    "cuda": 420.0,
+    "rocm": 380.0,
+    "metal": 240.0,
+    "mlx": 240.0,
+    "vulkan": 280.0,
+    "cpu": 48.0,
+}
+_DEFAULT_BW_VRAM_GBS = 320.0
+_KERNEL_EFFICIENCY = 0.58
+
+
+def estimate_decode_tok_s(
+    *,
+    active_weights_gib: float,
+    total_footprint_gib: float,
+    vram_gib: float,
+    backend: str = "auto",
+) -> float:
+    """Estimate deterministic decode tokens/s from memory bandwidth and VRAM spills."""
+    key = str(backend).strip().lower()
+    eff_vram_bw = _BW_VRAM_GBS.get(key, _DEFAULT_BW_VRAM_GBS) * _KERNEL_EFFICIENCY
+    if key in ("metal", "mlx"):
+        eff_spill_bw = 4.5
+    elif key == "cpu":
+        eff_spill_bw = 48.0 * _KERNEL_EFFICIENCY
+    else:
+        eff_spill_bw = 14.0
+
+    active_gib = max(0.05, float(active_weights_gib))
+    tot_gib = max(active_gib, float(total_footprint_gib))
+
+    if key == "cpu" or vram_gib <= 0:
+        time_s = active_gib / eff_spill_bw
+    elif tot_gib <= vram_gib:
+        time_s = active_gib / eff_vram_bw
+    else:
+        spill_ratio = min(1.0, (tot_gib - vram_gib) / tot_gib)
+        resident_active = active_gib * (1.0 - spill_ratio)
+        spilled_active = active_gib * spill_ratio
+        spilled_active = max(spilled_active, min(tot_gib - vram_gib, active_gib * 1.5) * 0.5)
+        time_s = (resident_active / eff_vram_bw) + (spilled_active / eff_spill_bw)
+
+    return round(1.0 / max(time_s, 1e-4), 1)
 
 
 def build_fit_parser() -> argparse.ArgumentParser:
@@ -275,26 +321,56 @@ def plan_hardware_fit(
                 break
         fits_unpruned = _weights_gib(num_experts, norm_quant) <= budget
 
+    if is_moe:
+        active_params = (
+            non_routed_params
+            + min(num_experts_per_tok, max(1, recommended_experts)) * per_expert_params
+        )
+        unpruned_active_params = non_routed_params + num_experts_per_tok * per_expert_params
+    else:
+        active_params = non_routed_params
+        unpruned_active_params = non_routed_params
+
     ladder = list(QUANT_LADDER)
     if norm_quant not in ladder:
         ladder.append(norm_quant)
 
     quant_table: list[dict[str, Any]] = []
     for tier in ladder:
+        bpw = BPW_BY_QUANT.get(tier, 4.85)
         unpruned_weights = _weights_gib(num_experts if is_moe else 0, tier)
         compacted_weights = _weights_gib(recommended_experts, tier)
         unpruned_total = unpruned_weights + kv_cache_gib + RUNTIME_OVERHEAD_GIB
         compacted_total = compacted_weights + kv_cache_gib + RUNTIME_OVERHEAD_GIB
+        active_gib = (active_params * bpw / 8.0) / _GIB
+        unpruned_active_gib = (unpruned_active_params * bpw / 8.0) / _GIB
+        est_unpruned_tok_s = estimate_decode_tok_s(
+            active_weights_gib=unpruned_active_gib,
+            total_footprint_gib=unpruned_total,
+            vram_gib=eff_vram,
+            backend=resolved_backend,
+        )
+        est_compacted_tok_s = estimate_decode_tok_s(
+            active_weights_gib=active_gib,
+            total_footprint_gib=compacted_total,
+            vram_gib=eff_vram,
+            backend=resolved_backend,
+        )
         quant_table.append(
             {
                 "quant": tier,
-                "bpw": round(BPW_BY_QUANT.get(tier, 4.85), 2),
+                "bpw": round(bpw, 2),
                 "unpruned_weights_gib": round(unpruned_weights, 2),
                 "unpruned_total_gib": round(unpruned_total, 2),
                 "compacted_weights_gib": round(compacted_weights, 2),
                 "compacted_total_gib": round(compacted_total, 2),
                 "fits_unpruned": unpruned_total <= eff_vram,
                 "fits_compacted": compacted_total <= eff_vram,
+                "est_unpruned_tok_s": est_unpruned_tok_s,
+                "est_compacted_tok_s": est_compacted_tok_s,
+                "speedup_vs_unpruned_x": round(
+                    est_compacted_tok_s / max(est_unpruned_tok_s, 0.1), 2
+                ),
             }
         )
 
@@ -328,6 +404,7 @@ def plan_hardware_fit(
         "recommended_experts": recommended_experts,
         "fits_unpruned": fits_unpruned,
         "fits_after_compact": fits_after_compact,
+        "active_params_b": round(active_params / 1e9, 2),
         "params_before_b": round((non_routed_params + num_experts * per_expert_params) / 1e9, 2),
         "params_after_b": round(
             (non_routed_params + recommended_experts * per_expert_params) / 1e9, 2
@@ -370,6 +447,7 @@ def render_fit_plan_table(plan: dict[str, Any], console: Any) -> None:
     table.add_column("Weights GiB", justify="right")
     table.add_column("Total GiB", justify="right")
     table.add_column("Fits VRAM", justify="center")
+    table.add_column("Est. tok/s", justify="right")
 
     for row in plan.get("quant_table", []):
         fit = "yes" if row.get("fits_compacted") else "no"
@@ -380,11 +458,25 @@ def render_fit_plan_table(plan: dict[str, Any], console: Any) -> None:
         ]
         if plan.get("is_moe"):
             cells.append(f"{row.get('unpruned_total_gib', 0):.2f}")
+        speedup = row.get("speedup_vs_unpruned_x", 1.0)
+        if (
+            plan.get("is_moe")
+            and row.get("fits_compacted")
+            and not row.get("fits_unpruned")
+            and speedup >= 1.25
+        ):
+            tok_s = (
+                f"{row['est_unpruned_tok_s']:.0f}->{row['est_compacted_tok_s']:.0f} "
+                f"({speedup:.1f}x)"
+            )
+        else:
+            tok_s = f"{row.get('est_compacted_tok_s', 0.0):.0f}"
         cells.extend(
             [
                 f"{row.get('compacted_weights_gib', 0):.2f}",
                 f"{row.get('compacted_total_gib', 0):.2f}",
                 f"[{style}]{fit}[/{style}]",
+                tok_s,
             ]
         )
         table.add_row(*cells)

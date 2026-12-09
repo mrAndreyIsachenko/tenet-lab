@@ -8,15 +8,15 @@ from __future__ import annotations
 
 import html
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import torch
 from rich.console import Console
 from rich.markup import escape as escape_markup
 from rich.prompt import Prompt
 from rich.table import Table
 
-from sml.surgery.live_hooks import LancetLiveHookSession
+if TYPE_CHECKING:
+    from sml.surgery.live_hooks import LancetLiveHookSession
 
 
 def make_progress_console(json_output: bool = False) -> Console:
@@ -190,6 +190,8 @@ def render_surgery_report_html(
 
 
 def _generate_reply(session: LancetLiveHookSession, tokenizer: Any, prompt: str) -> str:
+    import torch
+
     model = session.model
     try:
         device = next(model.parameters()).device

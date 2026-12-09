@@ -26,6 +26,14 @@ inputs:
     description: "Output file path for GitHub Code Scanning SARIF 2.1.0 report."
     required: false
     default: "tenet-audit.sarif"
+  all-sinks:
+    description: "Include local CLI/argparse scripts and benchmark directories in AST triage."
+    required: false
+    default: "false"
+  pr-comment-file:
+    description: "Optional output path for GitHub PR Markdown report with 1-click patch suggestions."
+    required: false
+    default: ""
   fail-on:
     description: "CI exit gate level: 'none', 'verified', or 'candidate'."
     required: false
@@ -33,12 +41,15 @@ inputs:
   version:
     description: "PyPI tenet-lab version constraint to install."
     required: false
-    default: ">=0.3.9"
+    default: ">=0.3.10"
 
 outputs:
   sarif-file:
     description: "Path to the generated SARIF 2.1.0 report for github/codeql-action/upload-sarif."
     value: ${{ inputs.sarif-file }}
+  pr-comment-file:
+    description: "Path to the generated GitHub PR Markdown report with 1-click patch suggestions."
+    value: ${{ inputs.pr-comment-file }}
 
 runs:
   using: "composite"
@@ -57,6 +68,8 @@ runs:
         INPUT_API_BASE: ${{ inputs.api-base }}
         INPUT_MODEL: ${{ inputs.model }}
         INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        INPUT_ALL_SINKS: ${{ inputs.all-sinks }}
+        INPUT_PR_COMMENT_FILE: ${{ inputs.pr-comment-file }}
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
         INPUT_VERSION: ${{ inputs.version }}
       run: |
@@ -74,6 +87,12 @@ runs:
           python -m pip install --quiet --no-deps "tenet-lab${INPUT_VERSION}"
         fi
         ARGS=("$INPUT_PATH" --sarif-out "$INPUT_SARIF_FILE" --fail-on "$INPUT_FAIL_ON")
+        if [ "$INPUT_ALL_SINKS" = "true" ]; then
+          ARGS+=(--all-sinks)
+        fi
+        if [ -n "$INPUT_PR_COMMENT_FILE" ]; then
+          ARGS+=(--pr-comment-out "$INPUT_PR_COMMENT_FILE")
+        fi
         if [ "$INPUT_SCAN_ONLY" = "true" ]; then
           ARGS+=(--scan-only)
         elif [ -n "$INPUT_API_BASE" ]; then

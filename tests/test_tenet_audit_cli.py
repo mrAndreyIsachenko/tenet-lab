@@ -684,3 +684,170 @@ def test_auditor_safe_verdict_env_abort_and_two_turn_self_repair(tmp_path: Path)
     assert len(sliced_prompt) < 12000
     assert "def sink_fn(p):" in sliced_prompt
     assert "omitted" in sliced_prompt
+
+
+def test_sniper_mode_filters_cli_argparse_noise_until_all_sinks(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Sniper mode drops CLI/argparse sinks; `--all-sinks` restores them as SARIF notes."""
+    cli_file = tmp_path / "cli.py"
+    cli_file.write_text(
+        "import argparse\n"
+        "from pathlib import Path\n\n\n"
+        "def dump_out(out_dir: Path, name: str) -> None:\n"
+        '    (out_dir / name).write_text("x", encoding="utf-8")\n',
+        encoding="utf-8",
+    )
+    server_file = tmp_path / "server.py"
+    server_file.write_text(
+        "from pathlib import Path\n\n"
+        "import mcp\n\n\n"
+        "@mcp.tool()\n"
+        "def read_sheet(root: Path, sheet_file: str) -> str:\n"
+        '    return (root / sheet_file).read_text(encoding="utf-8")\n',
+        encoding="utf-8",
+    )
+
+    # Default sniper mode: only the MCP entrypoint survives, CLI helper is filtered out.
+    assert tenet_cli.main(["audit", str(tmp_path), "--scan-only", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["sniper_mode"] is True
+    sniper_cands = payload["sink_candidates"]
+    assert [c["rel_path"] for c in sniper_cands] == ["server.py"]
+    assert sniper_cands[0]["exposure"] == "entrypoint"
+
+    # `--all-sinks` keeps both, ranks the entrypoint first, and downgrades CLI to a SARIF note.
+    sarif_path = tmp_path / "all.sarif"
+    rc = tenet_cli.main(
+        [
+            "audit",
+            str(tmp_path),
+            "--scan-only",
+            "--all-sinks",
+            "--sarif-out",
+            str(sarif_path),
+            "--json",
+        ]
+    )
+    assert rc == 0
+    payload_all = json.loads(capsys.readouterr().out)
+    assert payload_all["sniper_mode"] is False
+    rels = [c["rel_path"] for c in payload_all["sink_candidates"]]
+    assert set(rels) == {"server.py", "cli.py"}
+    assert rels[0] == "server.py"
+    cli_cand = next(c for c in payload_all["sink_candidates"] if c["rel_path"] == "cli.py")
+    assert cli_cand["exposure"] == "cli"
+
+    sarif = json.loads(sarif_path.read_text(encoding="utf-8"))
+    levels = {
+        result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]: result["level"]
+        for result in sarif["runs"][0]["results"]
+    }
+    assert levels["cli.py"] == "note"
+    assert levels["server.py"] == "warning"
+
+
+def test_pr_comment_out_emits_github_suggestion_block(tmp_path: Path) -> None:
+    """PR comment Markdown renders a 1-click `suggestion` fence and pytest reproducer details."""
+    from sml.appsec.auditor import render_github_pr_comment_markdown
+
+    unified_diff = (
+        "--- a/app/service.py\n"
+        "+++ b/app/service.py\n"
+        "@@ -10,2 +10,3 @@\n"
+        " def load_note(root: Path, name: str) -> str:\n"
+        '-    return (root / name).read_text(encoding="utf-8")\n'
+        "+    root_res = root.resolve()\n"
+        '+    return (root_res / name).read_text(encoding="utf-8")\n'
+    )
+    reproducer = (
+        "import pytest\n"
+        "from app.service import load_note\n\n"
+        "def test_traversal_blocked(tmp_path):\n"
+        "    with pytest.raises(ValueError):\n"
+        "        load_note(tmp_path, '../secret.txt')\n"
+    )
+    report = {
+        "mode": "offline-sandbox",
+        "sink_count": 1,
+        "verified_count": 1,
+        "sink_candidates": [],
+        "verified_findings": [
+            {
+                "finding_id": "VF-0001",
+                "candidate_id": "sink_deadbeef00",
+                "rel_path": "app/service.py",
+                "function_name": "load_note",
+                "cwe_id": "CWE-22",
+                "vuln_family": "path_traversal",
+                "status": "verified",
+                "unified_diff": unified_diff,
+                "reproducer_test": reproducer,
+                "baseline_repo_tests_checked": 3,
+                "regressions_count": 0,
+                "attempt_used": 1,
+            }
+        ],
+    }
+    md = render_github_pr_comment_markdown(report)
+    assert "```suggestion" in md
+    assert "    root_res = root.resolve()" in md
+    assert '    return (root_res / name).read_text(encoding="utf-8")' in md
+    assert "<details><summary>Offline pytest reproducer</summary>" in md
+    assert "test_traversal_blocked" in md
+    suggestion_body = md.split("```suggestion", 1)[1].split("```", 1)[0]
+    assert "-    return (root / name).read_text" not in suggestion_body
+
+    vuln_file = tmp_path / "vuln_service.py"
+    vuln_file.write_text(
+        "from pathlib import Path\n\n\n"
+        "def read_blob(root: Path, rel: str) -> str:\n"
+        '    return (root / rel).read_text(encoding="utf-8")\n',
+        encoding="utf-8",
+    )
+    md_path = tmp_path / "comment.md"
+    rc_md = tenet_cli.main(
+        ["audit", str(vuln_file), "--scan-only", "--pr-comment-out", str(md_path)]
+    )
+    assert rc_md == 0
+    assert md_path.is_file()
+    assert "Tenet Audit Report" in md_path.read_text(encoding="utf-8")
+
+
+def test_typescript_mcp_scanner_detects_vuln_tools_and_skips_guarded(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """TS MCP tool scanner flags CWE-22/78/89 entrypoints and ignores startsWith-guarded tools."""
+    src = tmp_path / "src"
+    src.mkdir(parents=True)
+    (src / "index.ts").write_text(
+        'server.tool("read_note", {}, async (args) => {\n'
+        "  const p = path.join(root, args.file);\n"
+        '  return fs.readFileSync(p, "utf8");\n'
+        "});\n\n"
+        'server.tool("safe_note", {}, async (args) => {\n'
+        "  const p = path.resolve(root, args.file);\n"
+        "  if (!p.startsWith(root)) throw new Error();\n"
+        '  return fs.readFileSync(p, "utf8");\n'
+        "});\n\n"
+        'server.tool("run_ping", {}, async (args) => {\n'
+        "  exec(`ping -c 1 ${args.host}`);\n"
+        "});\n\n"
+        'server.tool("find_user", {}, async (args) => {\n'
+        "  return db.query(`SELECT * FROM users WHERE name = '${args.user}'`);\n"
+        "});\n",
+        encoding="utf-8",
+    )
+
+    assert tenet_cli.main(["audit", str(tmp_path), "--scan-only", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    found = {(c["function_name"], c["cwe_id"]): c for c in payload["sink_candidates"]}
+    expected = [
+        ("read_note", "CWE-22"),
+        ("run_ping", "CWE-78"),
+        ("find_user", "CWE-89"),
+    ]
+    for key in expected:
+        assert key in found
+        assert found[key]["exposure"] == "entrypoint"
+    assert "safe_note" not in [c["function_name"] for c in payload["sink_candidates"]]

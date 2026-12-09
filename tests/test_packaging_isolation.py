@@ -94,14 +94,19 @@ def test_pyproject_dependency_groups() -> None:
         assert not any(d.startswith(pkg) for d in deps)
         assert any(d.startswith(pkg) for d in opt["envs"])
 
-    for pkg in ("safetensors", "transformers", "accelerate", "rich"):
+    for pkg in ("rich", "pyyaml", "huggingface-hub", "gguf", "numpy"):
         assert any(d.startswith(pkg) for d in deps)
+
+    for pkg in ("torch", "safetensors", "transformers", "accelerate", "tokenizers"):
+        assert not any(d.startswith(pkg) for d in deps)
+        assert any(d.startswith(pkg) for d in opt["gpu"])
+        assert any(d.startswith(pkg) for d in opt["surgery"])
 
     only_include = data["tool"]["hatch"]["build"]["targets"]["sdist"]["only-include"]
     assert "results" not in only_include
     assert "site" not in only_include
 
-    assert project["requires-python"] == ">=3.11,<3.14"
+    assert project["requires-python"] == ">=3.11,<3.15"
     assert {"devsecops", "appsec", "moe", "gguf", "lora", "unslop"}.issubset(
         set(project["keywords"])
     )
@@ -187,20 +192,13 @@ def test_zero_torch_cli_startup_for_v039_commands(tmp_path: Path) -> None:
     code = f"""
 import sys
 
-# ``sml.cli`` and the surgery package still eagerly import torch at module
-# load time; pre-load them so this test can assert that the *commands* below
-# run without torch at runtime.  Once loaded, torch is blocked below.
-import sml.cli
-import sml.hub.report_schema  # noqa: F401
-import sml.surgery.fit_planner  # noqa: F401
-import sml.tui  # noqa: F401
-
-sml.cli.build_parser().format_help()
-
 sys.modules['torch'] = None
 sys.modules['safetensors'] = None
+sys.modules['transformers'] = None
+sys.modules['accelerate'] = None
 
 import sml.tenet_cli as cli
+import sml.tui  # noqa: F401
 import sml.update_check as uc
 
 uc.maybe_notify_pypi_update = lambda *a, **k: None
@@ -208,6 +206,8 @@ uc.fetch_pypi_latest_version = lambda *a, **k: None
 
 rc_fit = cli.main(["fit", {str(ckpt)!r}, "--vram", "12", "--json"])
 assert rc_fit == 0, rc_fit
+rc_llama = cli.main(["llama-args", {str(ckpt)!r}, "--vram", "12", "--json"])
+assert rc_llama == 0, rc_llama
 rc_doctor = cli.main(["doctor", "--json"])
 assert rc_doctor == 0, rc_doctor
 rc_completions = cli.main(["completions", "zsh"])

@@ -95,6 +95,7 @@ class SinkCandidate:
     sink_line: int
     entrypoint_snippet: str = ""
     repo_precedent_snippet: str = ""
+    exposure: str = "service"
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -222,7 +223,48 @@ def _attr_chain(node: ast.AST) -> str:
 
 
 _TOOL_DECORATOR_LEAVES: frozenset[str] = frozenset(
-    {"tool", "get", "post", "put", "delete", "route", "command"}
+    {
+        "tool",
+        "resource",
+        "prompt",
+        "get",
+        "post",
+        "put",
+        "delete",
+        "patch",
+        "route",
+        "api_route",
+        "websocket",
+        "endpoint",
+        "rpc",
+        "webhook",
+    }
+)
+
+_CLI_MODULE_IMPORTS: frozenset[str] = frozenset({"argparse", "typer", "click"})
+_CLI_FILE_NAMES: frozenset[str] = frozenset({"cli.py", "__main__.py"})
+_PATH_INPUT_HINTS: tuple[str, ...] = (
+    "file",
+    "filename",
+    "path",
+    "rel",
+    "sheet",
+    "name",
+    "uri",
+    "url",
+    "key",
+    "slug",
+    "doc",
+    "asset",
+    "template",
+    "target_file",
+    "block",
+    "item",
+    "req",
+    "payload",
+    "data",
+    "args",
+    "params",
 )
 
 
@@ -259,6 +301,65 @@ def _guarded_snippet(source: str, fn_node: ast.AST) -> str:
 def _decorator_leaf(dec: ast.expr) -> str:
     expr = dec.func if isinstance(dec, ast.Call) else dec
     return _attr_chain(expr).rsplit(".", 1)[-1]
+
+
+def _has_network_decorator(fn_node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    return any(_decorator_leaf(d) in _TOOL_DECORATOR_LEAVES for d in fn_node.decorator_list)
+
+
+def _function_call_names(fn_node: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
+    names: set[str] = set()
+    for sub in ast.walk(fn_node):
+        if not isinstance(sub, ast.Call):
+            continue
+        fn = sub.func
+        if isinstance(fn, ast.Name):
+            names.add(fn.id)
+        elif isinstance(fn, ast.Attribute):
+            names.add(fn.attr)
+    return names
+
+
+def _entrypoint_called_names(tree: ast.AST) -> set[str]:
+    called: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if _has_network_decorator(node):
+            called |= _function_call_names(node)
+    return called
+
+
+def _classify_exposure(
+    rel_path: str,
+    fn_node: ast.FunctionDef | ast.AsyncFunctionDef,
+    entrypoint_called: set[str],
+    module_imports: set[str],
+) -> str:
+    if _has_network_decorator(fn_node) or fn_node.name in entrypoint_called:
+        return "entrypoint"
+    path = Path(rel_path)
+    if (
+        _is_low_priority_path(path)
+        or path.name in _CLI_FILE_NAMES
+        or path.name.endswith("_cli.py")
+        or bool(module_imports & _CLI_MODULE_IMPORTS)
+    ):
+        return "cli"
+    return "service"
+
+
+def _sniper_keeps_candidate(
+    cand: SinkCandidate,
+    fn_node: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> bool:
+    if cand.exposure == "cli":
+        return False
+    if cand.cwe_id == "CWE-22" and cand.exposure != "entrypoint":
+        params = [a.arg.lower() for a in fn_node.args.args if a.arg not in {"self", "cls"}]
+        if not any(hint in param for param in params for hint in _PATH_INPUT_HINTS):
+            return False
+    return True
 
 
 def _source_line(lines: list[str], lineno: int | None) -> str:
@@ -581,9 +682,12 @@ def scan_python_sinks(
     *,
     exclude_tests: bool = True,
     max_files: int = 500,
+    sniper_only: bool = False,
 ) -> list[SinkCandidate]:
     """Scan a Python file or repository directory for candidate security sinks."""
-    files = iter_python_source_files(Path(target), exclude_tests=exclude_tests, max_files=max_files)
+    target_path = Path(target)
+    sniper_directory = sniper_only and not target_path.resolve().is_file()
+    files = iter_python_source_files(target_path, exclude_tests=exclude_tests, max_files=max_files)
     parsed: list[tuple[str, str, ast.AST]] = []
     for abs_path, rel_path in files:
         try:
@@ -615,25 +719,79 @@ def scan_python_sinks(
             elif isinstance(node, ast.ImportFrom) and node.module:
                 module_imports.add(node.module.split(".", 1)[0])
 
+        entrypoint_called = _entrypoint_called_names(tree)
         for node in ast.walk(tree):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
+            exposure = _classify_exposure(rel_path, node, entrypoint_called, module_imports)
             for cand in _scan_function_node(rel_path, node, module_imports):
-                candidates.append(
-                    replace(
-                        cand,
-                        entrypoint_snippet=_entrypoint_snippet(source, tree, cand.function_name),
-                        repo_precedent_snippet=precedents.get(cand.cwe_id, ""),
-                    )
+                enriched = replace(
+                    cand,
+                    entrypoint_snippet=_entrypoint_snippet(source, tree, cand.function_name),
+                    repo_precedent_snippet=precedents.get(cand.cwe_id, ""),
+                    exposure=exposure,
                 )
+                if sniper_directory and not _sniper_keeps_candidate(enriched, node):
+                    continue
+                candidates.append(enriched)
 
     conf_rank = {"high": 0, "medium": 1, "low": 2}
+    exposure_rank = {"entrypoint": 0, "service": 1, "cli": 2}
     candidates.sort(
         key=lambda c: (
             1 if _is_low_priority_path(Path(c.rel_path)) else 0,
+            exposure_rank.get(c.exposure, 9),
             conf_rank.get(c.confidence, 9),
             c.rel_path,
             c.start_line,
         )
     )
     return candidates
+
+
+def scan_repository_sinks(
+    target: str | Path,
+    *,
+    exclude_tests: bool = True,
+    max_files: int = 500,
+    sniper_only: bool = False,
+) -> list[SinkCandidate]:
+    """Scan Python and TypeScript/JavaScript sources under `target` for sinks."""
+    from .ts_scanner import TS_EXTENSIONS, scan_typescript_sinks
+
+    target_path = Path(target)
+    if target_path.resolve().is_file():
+        name = target_path.name.lower()
+        if name.endswith(".py"):
+            return scan_python_sinks(
+                target_path,
+                exclude_tests=exclude_tests,
+                max_files=max_files,
+                sniper_only=sniper_only,
+            )
+        if name.endswith(".d.ts") or not name.endswith(TS_EXTENSIONS):
+            raise ValueError(f"Unsupported file type for sink scanning: {target}")
+        return scan_typescript_sinks(
+            target_path,
+            exclude_tests=exclude_tests,
+            max_files=max_files,
+            sniper_only=sniper_only,
+        )
+
+    merged = scan_python_sinks(
+        target_path, exclude_tests=exclude_tests, max_files=max_files, sniper_only=sniper_only
+    ) + scan_typescript_sinks(
+        target_path, exclude_tests=exclude_tests, max_files=max_files, sniper_only=sniper_only
+    )
+    conf_rank = {"high": 0, "medium": 1, "low": 2}
+    exposure_rank = {"entrypoint": 0, "service": 1, "cli": 2}
+    merged.sort(
+        key=lambda c: (
+            1 if _is_low_priority_path(Path(c.rel_path)) else 0,
+            exposure_rank.get(c.exposure, 9),
+            conf_rank.get(c.confidence, 9),
+            c.rel_path,
+            c.start_line,
+        )
+    )
+    return merged

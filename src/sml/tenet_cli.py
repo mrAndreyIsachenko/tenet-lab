@@ -708,7 +708,7 @@ def _dispatch_main(args_list: list[str]) -> int:
     except ImportError as exc:
         print(
             f"Error: PyTorch/surgery dependencies unavailable ({exc}). "
-            "Install with: pip install 'tenet-lab'",
+            "Install with: pip install 'tenet-lab[gpu]'",
             file=sys.stderr,
         )
         return EX_CONFIG

@@ -61,7 +61,7 @@
         "alternateName": "Tenet DevSecOps & Model Calibration CLI",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "Linux, macOS, Windows",
-        "softwareVersion": "0.3.9",
+        "softwareVersion": "0.3.10",
         "license": "https://www.apache.org/licenses/LICENSE-2.0",
         "url": "https://pypi.org/project/tenet-lab/",
         "downloadUrl": "https://pypi.org/project/tenet-lab/",
@@ -342,6 +342,34 @@
       flex-wrap: wrap;
       gap: 8px 16px;
     }
+    table.trophy-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.5px;
+    }
+    table.trophy-table th,
+    table.trophy-table td {
+      text-align: left;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    table.trophy-table th {
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+    .sev-badge {
+      display: inline-block;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 4px;
+    }
+    .sev-critical { background: #fee2e2; color: #991b1b; }
+    .sev-high { background: #ffedd5; color: #9a3412; }
+    .sev-medium { background: #eef2f7; color: #1a365d; }
   </style>
 </head>
 <body>
@@ -357,6 +385,7 @@
       </p>
       <div class="nav-links">
         <a href="#pricing">Products &amp; Pricing</a>
+        <a href="#advisories">Verified Advisories (11 GHSAs)</a>
         <a href="https://foundry.tenet-lab.org">Tenet Foundry Studio</a>
         <a href="https://pypi.org/project/tenet-lab/">PyPI (<code>pip install tenet-lab</code>)</a>
         <a href="https://github.com/mrAndreyIsachenko/tenet-lab">GitHub Repository</a>
@@ -531,6 +560,112 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
       </div>
     </section>
 
+    <section id="advisories">
+      <h2>Verified Security Advisories &amp; Sandbox Patch Trophy Wall (11 GHSAs)</h2>
+      <div class="card">
+        <p style="font-size: 14.5px; margin: 0 0 12px;">
+          Every advisory below was discovered and validated fully offline by <code>tenet audit</code>: each finding starts
+          as a <strong>RED</strong> sandbox <code>pytest</code> reproducer and is closed only by a <strong>GREEN</strong>
+          minimal patch with <strong>0</strong> regressions and <strong>100%</strong> Paired-SAFE abstention. The published
+          <code>GHSA-r6vv-4vqv-8m75</code> (<code>kicad-mcp-pro</code> <code>v4.27.1</code>) shipped with a
+          <strong><code>7h 01m</code> Time-to-Upstream-Patch</strong>. Repository names for findings still under triage are
+          withheld per the 90-day GitHub Private Vulnerability Reporting (PVR) policy.
+        </p>
+        <div style="overflow-x: auto;">
+          <table class="trophy-table">
+            <thead>
+              <tr>
+                <th>Advisory ID</th>
+                <th>Severity</th>
+                <th>CWE</th>
+                <th>Target (90d PVR Policy)</th>
+                <th>Verification &amp; Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><a href="https://github.com/oaslananka/kicad-mcp-pro/security/advisories/GHSA-r6vv-4vqv-8m75"><code>GHSA-r6vv-4vqv-8m75</code></a></td>
+                <td><span class="sev-badge sev-medium">Medium</span></td>
+                <td><code>CWE-22</code></td>
+                <td><code>oaslananka/kicad-mcp-pro</code> (<code>&lt;= 4.27.0</code>)</td>
+                <td><strong>Published &amp; Patched in <code>v4.27.1</code> (<code>7h 01m</code> turnaround)</strong></td>
+              </tr>
+              <tr>
+                <td><code>GHSA-7929-m925-p889</code></td>
+                <td><span class="sev-badge sev-critical">Critical</span></td>
+                <td><code>CWE-78, CWE-862</code></td>
+                <td>Python multi-agent workflow &amp; MCP framework (withheld under 90d PVR)</td>
+                <td>Sandbox <code>RED -&gt; GREEN</code> verified &middot; Maintainer 90d PVR triage</td>
+              </tr>
+              <tr>
+                <td><code>GHSA-fgw8-98v6-hc49</code></td>
+                <td><span class="sev-badge sev-high">High</span></td>
+                <td><code>CWE-200, CWE-918</code></td>
+                <td>Python MCP web-search server (withheld under 90d PVR)</td>
+                <td>Sandbox <code>RED -&gt; GREEN</code> verified &middot; Maintainer 90d PVR triage</td>
+              </tr>
+              <tr>
+                <td><code>GHSA-9wqp-f2gj-j5ph</code></td>
+                <td><span class="sev-badge sev-high">High</span></td>
+                <td><code>CWE-22</code></td>
+                <td>Python MCP file-generation server (withheld under 90d PVR)</td>
+                <td>Sandbox <code>RED -&gt; GREEN</code> verified &middot; Maintainer 90d PVR triage</td>
+              </tr>
+              <tr>
+                <td><code>GHSA-v3m9-xjjf-wjr6</code></td>
+                <td><span class="sev-badge sev-high">High</span></td>
+                <td><code>CWE-22, CWE-73</code></td>
+                <td>Python MCP library server (withheld under 90d PVR)</td>
+                <td>Sandbox <code>RED -&gt; GREEN</code> verified &middot; Maintainer 90d PVR triage</td>
+              </tr>
+              <tr>
+                <td><code>GHSA-r8hx-2m97-7m43</code></td>
+                <td><span class="sev-badge sev-high">High</span></td>
+                <td><code>CWE-22, CWE-306</code></td>
+                <td>Python MCP data-matching server (withheld under 90d PVR)</td>
+                <td>Sandbox <code>RED -&gt; GREEN</code> verified &middot; Maintainer 90d PVR triage</td>
+              </tr>
+              <tr>
+                <td><code>GHSA-m92j-rc94-qrcq</code></td>
+                <td><span class="sev-badge sev-high">High</span></td>
+                <td><code>CWE-918</code></td>
+                <td>Python MCP document-reader server (withheld under 90d PVR)</td>
+                <td>Sandbox <code>RED -&gt; GREEN</code> verified &middot; Maintainer 90d PVR triage</td>
+              </tr>
+              <tr>
+                <td><code>GHSA-pvhf-3jm2-gjh7</code></td>
+                <td><span class="sev-badge sev-high">High</span></td>
+                <td><code>CWE-73, CWE-22, CWE-918</code></td>
+                <td>Python multi-platform IM bot &amp; agent platform (withheld under 90d PVR)</td>
+                <td>Sandbox <code>RED -&gt; GREEN</code> verified &middot; Maintainer 90d PVR triage</td>
+              </tr>
+              <tr>
+                <td><code>GHSA-246r-835f-xmjh</code></td>
+                <td><span class="sev-badge sev-high">High</span></td>
+                <td><code>CWE-918, CWE-73</code></td>
+                <td>Python enterprise AI assistant &amp; search platform (withheld under 90d PVR)</td>
+                <td>Sandbox <code>RED -&gt; GREEN</code> verified &middot; Maintainer 90d PVR triage</td>
+              </tr>
+              <tr>
+                <td><code>GHSA-6wrv-q5wr-8cv3</code></td>
+                <td><span class="sev-badge sev-high">High</span></td>
+                <td><code>CWE-22, CWE-863</code></td>
+                <td>Python enterprise agent &amp; ingestion platform (withheld under 90d PVR)</td>
+                <td>Sandbox <code>RED -&gt; GREEN</code> verified &middot; Maintainer 90d PVR triage</td>
+              </tr>
+              <tr>
+                <td><code>GHSA-wj7f-q2qq-8654</code></td>
+                <td><span class="sev-badge sev-medium">Medium</span></td>
+                <td><code>CWE-918</code></td>
+                <td>Python RAG ingestion package (withheld under 90d PVR)</td>
+                <td>Sandbox <code>RED -&gt; GREEN</code> verified &middot; Maintainer 90d PVR triage</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
     <section id="publications">
       <h2>Publications &amp; Technical Reports</h2>
       <div class="card" style="margin-bottom: 14px;">
@@ -545,7 +680,7 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
           Introduces zero-padding REAP activation profiling + Teacher Top-64 Forward-KL MoE compaction across <code>Qwen3.6-35B-A3B &rarr; 16B-A3B</code>
           (96.5% retention) and <code>Gemma-4-26B-A4B &rarr; 14B-A4B</code> (95.8%–96.7% GSM8K+HumanEval Macro Avg), paired with subspace-orthogonal
           SwiGLU Stage-2 RLVR (83.3% <code>SecGym v0.3</code> <code>vuln_pass@4</code>, 87.5% overall <code>pass@4</code>, 100.0% <code>Paired-SAFE</code>)
-          and 7 real-world sandbox-verified GitHub Security Advisories in open-source MCP and RAG servers.
+          and 11 real-world sandbox-verified GitHub Security Advisories (1 Critical, 8 High, 2 Medium) in open-source MCP and RAG servers.
         </p>
         <div class="pill-row">
           <a class="pill" href="/papers/tenet_appsec_v4.pdf">Download PDF</a>
