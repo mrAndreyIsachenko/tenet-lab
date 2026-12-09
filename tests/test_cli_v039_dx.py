@@ -71,7 +71,7 @@ def _healthy_gguf(tmp_path: Path) -> Path:
 
 
 def test_version_matches_current_release() -> None:
-    assert sml.__version__ == "0.3.10"
+    assert sml.__version__ == "0.3.11"
 
 
 def test_inspect_healthy_moe_passes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

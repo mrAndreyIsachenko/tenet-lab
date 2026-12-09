@@ -3,7 +3,7 @@
 [identity]
 project_name = "Tenet Lab"
 package_name = "tenet-lab"
-pypi_version = "0.3.10"
+pypi_version = "0.3.11"
 release_date = "2026-12-09"
 year = 2026
 author_display = "Andrey Isachenko"

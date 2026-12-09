@@ -8,6 +8,7 @@ import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from rich.console import Console
 
@@ -68,6 +69,16 @@ def _build_quant_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--output", "-o", default=None, help="Output GGUF file or MLX directory")
     parser.add_argument("--imatrix", default=None, help="Optional llama.cpp imatrix file")
+    parser.add_argument(
+        "--ple-split",
+        action="store_true",
+        help=("Split quantized Qwen4 GGUF into 00001 (GPU MoE) + 00002 (CPU PLE) shards"),
+    )
+    parser.add_argument(
+        "--sanitize-imatrix",
+        action="store_true",
+        help="Strip incompatible 1D conv1d imatrix descriptors (llama.cpp #34062)",
+    )
     parser.add_argument("--quantize-bin", default="llama-quantize", help="llama-quantize binary")
     parser.add_argument("--moe", action=argparse.BooleanOptionalAction, default=None)
     parser.add_argument("--vlm", action=argparse.BooleanOptionalAction, default=None)
@@ -364,6 +375,8 @@ def _run_quant(argv: Sequence[str]) -> int:
     )
 
     args = _build_quant_parser().parse_args(list(argv))
+    ple_split_info: dict[str, Any] | None = None
+    imatrix_removed: int | None = None
     try:
         plan = build_quant_plan(
             args.path_or_recipe,
@@ -396,7 +409,17 @@ def _run_quant(argv: Sequence[str]) -> int:
                 json.dumps(manifest_payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
             )
         if args.execute:
+            if args.backend == "gguf" and args.imatrix and args.sanitize_imatrix:
+                from sml.surgery.gguf_ple_split import sanitize_imatrix_gguf
+
+                imatrix_removed = sanitize_imatrix_gguf(args.imatrix)
             execute_quant_plan(plan)
+            if args.backend == "gguf" and args.ple_split:
+                from sml.surgery.gguf_ple_split import split_gguf_ple_engram
+
+                out_gguf = Path(plan.output_path)
+                out_prefix = out_gguf.with_suffix("")
+                ple_split_info = split_gguf_ple_engram(out_gguf, out_prefix)
         mf_path = None
         if args.modelfile or args.ollama:
             from sml.surgery.ollama_export import run_ollama_create, write_ollama_modelfile
@@ -427,6 +450,10 @@ def _run_quant(argv: Sequence[str]) -> int:
             payload["modelfile_path"] = str(mf_path)
             if args.ollama:
                 payload["ollama_tag"] = args.ollama
+        if ple_split_info is not None:
+            payload["ple_split"] = ple_split_info
+        if imatrix_removed is not None:
+            payload["imatrix_sanitized_dropped"] = imatrix_removed
         print(json.dumps(payload, indent=2, sort_keys=True))
         return 0
     if args.raw_args:
@@ -551,6 +578,32 @@ def _run_compact(argv: Sequence[str]) -> int:
             )
         else:
             target_experts = int(args.target_experts)
+        if args.dry_run and fit_plan is None and not Path(args.model_dir).expanduser().exists():
+            try:
+                plan_moe_compaction(
+                    args.model_dir, target_experts=target_experts, revision=args.revision
+                )
+            except FileNotFoundError:
+                from sml.surgery.fit_planner import plan_hardware_fit
+
+                fit_plan = plan_hardware_fit(
+                    args.model_dir,
+                    quant=args.quant,
+                    ctx_size=args.ctx_size,
+                    revision=args.revision,
+                )
+                payload = dict(fit_plan)
+                payload["target_experts"] = target_experts
+                if args.json:
+                    print(json.dumps(payload, indent=2, sort_keys=True))
+                else:
+                    print(
+                        f"tenet compact (dry-run fit): {fit_plan['num_experts']} -> "
+                        f"{target_experts} experts ({fit_plan['params_after_b']:.2f}B / "
+                        f"{fit_plan['params_before_b']:.2f}B params) for "
+                        f"{fit_plan['vram_gib']:.2f} GiB VRAM"
+                    )
+                return 0
         if args.dry_run and fit_plan is not None and not Path(args.model_dir).expanduser().exists():
             if args.json:
                 print(json.dumps(fit_plan, indent=2, sort_keys=True))
@@ -587,6 +640,10 @@ def _run_compact(argv: Sequence[str]) -> int:
         if fit_plan is not None:
             result["fit_plan"] = fit_plan
         if not args.dry_run:
+            if args.imatrix and args.sanitize_imatrix:
+                from sml.surgery.gguf_ple_split import sanitize_imatrix_gguf
+
+                result["imatrix_sanitized_dropped"] = sanitize_imatrix_gguf(args.imatrix)
             if args.export_gguf is not None or args.ollama is not None:
                 from sml.surgery.ollama_export import export_checkpoint_to_gguf_and_ollama
 
@@ -614,6 +671,18 @@ def _run_compact(argv: Sequence[str]) -> int:
                         ctx_size=args.ctx_size,
                     )
                 )
+            if args.ple_split and "ollama_export" in result:
+                from sml.surgery.gguf_ple_split import split_gguf_ple_engram
+
+                export = result["ollama_export"]
+                gguf_candidate = (
+                    export.get("quantized_gguf")
+                    or export.get("gguf_path")
+                    or export.get("output_gguf")
+                )
+                if gguf_candidate and Path(gguf_candidate).is_file():
+                    out_gguf = Path(gguf_candidate)
+                    result["ple_split"] = split_gguf_ple_engram(out_gguf, out_gguf.with_suffix(""))
     except (
         FileNotFoundError,
         ValueError,
