@@ -7,6 +7,8 @@ Enforces file size budgets and blocks dark SaaS Bento marketing patterns.
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -47,6 +49,32 @@ def lint_path(path: Path) -> list[str]:
         header = path.read_bytes()[:6]
         if header not in (b"GIF87a", b"GIF89a"):
             errors.append(f"{path}: invalid GIF magic header {header!r}")
+    elif suffix == ".png":
+        header = path.read_bytes()[:8]
+        if header != b"\x89PNG\r\n\x1a\n":
+            errors.append(f"{path}: invalid PNG magic header")
+        elif shutil.which("magick"):
+            dim_out = subprocess.check_output(
+                ["magick", "identify", "-format", "%w %h", str(path)], text=True
+            ).strip()
+            bbox_out = subprocess.check_output(
+                ["magick", str(path), "-fuzz", "3%", "-format", "%@", "info:"], text=True
+            ).strip()
+            w_str, h_str = dim_out.split()
+            w, h = int(w_str), int(h_str)
+            m = re.match(r"^(\d+)x(\d+)\+(\d+)\+(\d+)$", bbox_out)
+            if m:
+                bw, bh, bx, by = (int(m.group(i)) for i in range(1, 5))
+                l_pad, t_pad = bx, by
+                r_pad, b_pad = w - (bx + bw), h - (by + bh)
+                min_x = 56 if w >= 1500 else 16
+                min_y = 28 if w >= 1500 else 16
+                if l_pad < min_x or r_pad < min_x or t_pad < min_y or b_pad < min_y:
+                    errors.append(
+                        f"{path}: content clipped/flush to edge "
+                        f"(pads L={l_pad} R={r_pad} T={t_pad} B={b_pad}px; "
+                        f"need x>={min_x}, y>={min_y})"
+                    )
     elif suffix in (".html", ".json"):
         text = path.read_text(encoding="utf-8", errors="replace")
         for label, pat in BANNED_PATTERNS:

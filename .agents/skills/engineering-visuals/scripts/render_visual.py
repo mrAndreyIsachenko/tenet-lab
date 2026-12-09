@@ -549,7 +549,7 @@ def render_paper_chart(spec: dict[str, Any], png_out: Path) -> None:
                 f"""<div class="brow">
                   <div class="blabel" style="font-weight:{weight}">{name}</div>
                   <div class="btrack"><div class="bfill" style="width:{pct:.1f}%;background:{bar_col}"></div></div>
-                  <div class="bval" style="font-weight:{weight}">{val:.2f}% <span class="bnote">{note}</span></div>
+                  <div class="bval" style="font-weight:{weight}"><span class="bpct">{val:.2f}%</span><span class="bnote">{note}</span></div>
                 </div>"""
             )
         rows_html.append(
@@ -559,21 +559,23 @@ def render_paper_chart(spec: dict[str, Any], png_out: Path) -> None:
     doc = f"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"><style>
   * {{ margin:0; padding:0; box-sizing:border-box; }}
-  html, body {{
+  html {{ width:1600px; height:900px; background:#FCFCFA; }}
+  body {{
     width:1600px; height:900px; background:#FCFCFA; color:#16181D;
     font-family: -apple-system, BlinkMacSystemFont, "Inter", sans-serif;
-    padding: 52px 68px; display:flex; flex-direction:column;
+    padding: 52px 80px; display:flex; flex-direction:column; overflow:hidden;
   }}
-  h1 {{ font-family: Georgia, serif; font-size: 40px; font-weight: 700; margin-bottom: 8px; }}
+  h1 {{ font-family: Georgia, serif; font-size: 38px; letter-spacing: -0.01em; font-weight: 700; margin-bottom: 8px; }}
   .sub {{ font-size: 21px; color: #525866; margin-bottom: 34px; border-bottom: 1.5px solid #E2E4E9; padding-bottom: 18px; }}
-  .grp {{ margin-bottom: 30px; }}
-  .gtitle {{ font-size: 22px; font-weight: 700; margin-bottom: 12px; color: #1A365D; }}
-  .brow {{ display:flex; align-items:center; margin-bottom: 11px; gap: 18px; }}
-  .blabel {{ width: 470px; font-family: 'SF Mono', Menlo, monospace; font-size: 19px; color:#1E293B; }}
+  .grp {{ margin-bottom: 32px; }}
+  .gtitle {{ font-size: 22px; font-weight: 700; margin-bottom: 14px; color: #1A365D; }}
+  .brow {{ display:flex; align-items:center; margin-bottom: 14px; gap: 18px; }}
+  .blabel {{ width: 448px; flex-shrink:0; font-family: 'SF Mono', Menlo, monospace; font-size: 19px; color:#1E293B; white-space:nowrap; }}
   .btrack {{ flex:1; height: 28px; background:#EEF2F7; border-radius: 3px; overflow:hidden; }}
   .bfill {{ height:100%; }}
-  .bval {{ width: 250px; font-family: 'SF Mono', Menlo, monospace; font-size: 20px; text-align:right; }}
-  .bnote {{ font-size: 16px; color:#525866; }}
+  .bval {{ width: 456px; flex-shrink:0; display:flex; align-items:baseline; gap: 10px; font-family: 'SF Mono', Menlo, monospace; font-size: 20px; text-align:left; white-space:nowrap; }}
+  .bpct {{ width: 88px; flex-shrink:0; text-align:right; font-variant-numeric: tabular-nums; }}
+  .bnote {{ font-size: 16px; color:#525866; font-weight:400; }}
   .ftr {{ margin-top:auto; font-family:'SF Mono', Menlo, monospace; font-size: 17px; color:#525866; border-top:1px solid #E2E4E9; padding-top:14px; }}
 </style></head><body>
   <h1>{title}</h1>
