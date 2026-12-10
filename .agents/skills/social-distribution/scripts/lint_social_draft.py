@@ -4,7 +4,8 @@ Structural linting is 100% Python 3.12 stdlib. Optional neural scoring
 (torch / transformers) is lazy-imported inside _load_neural_model, so the
 default structural pass has zero ML import overhead.
 
-Channels: reddit-comment, reddit-post, x, linkedin, hf-post, slack.
+Channels: reddit-comment, reddit-post, x, x-links, linkedin, hf-post,
+slack, show-hn.
 """
 
 from __future__ import annotations
@@ -18,7 +19,24 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VALID_CHANNELS = ("reddit-comment", "reddit-post", "x", "linkedin", "hf-post", "slack")
+VALID_CHANNELS = (
+    "reddit-comment",
+    "reddit-post",
+    "x",
+    "x-links",
+    "linkedin",
+    "hf-post",
+    "slack",
+    "show-hn",
+)
+
+CANONICAL_GITHUB_URL = "https://github.com/mrAndreyIsachenko/tenet-lab"
+_EXTRACT_URLS_RE = re.compile(r"https?://\S+")
+_COMMERCIAL_URL_RE = re.compile(r"(?i)(?:[?&]buy=|#pricing\b|polar\.sh|utm_source=)")
+_TENET_CLI_RE = re.compile(
+    r"\b(?:pip\s+install\s+(?:-U\s+)?tenet-lab"
+    r"|tenet\s+(?:fit|compact|quant|llama-args|audit|inspect|doctor|lint))\b"
+)
 
 _HEADING_RE = re.compile(r"^\s*#{1,6}\s+", re.M)
 _FENCE_RE = re.compile(r"```.*?```", re.S)
@@ -42,6 +60,17 @@ _LLM_SIGNOFF_RE = re.compile(
     r"(?i)\b(?:happy\s+to\s+share\b.*?\bif\s+useful"
     r"|let\s+me\s+know\s+what\s+you\s+think"
     r"|delve\b)"
+)
+_SMOOTH_LLM_CONNECTOR_RE = re.compile(
+    r"(?i)\b(?:"
+    r"though\s+in\s+practice"
+    r"|almost\s+as\s+much\s+as"
+    r"|changes\s+the\s+feel\s+of"
+    r"|at\s+the\s+end\s+of\s+the\s+day"
+    r"|it(?:'s|\s+is)\s+worth\s+noting\s+that"
+    r"|the\s+real\s+takeaway\s+here"
+    r"|in\s+practice\s+what\s+matters"
+    r")\b"
 )
 _INTERNAL_JARGON_RE = re.compile(
     r"(?i)\b(?:tenet\s+v\d|h1[4-9]|h2[0-9]|lancet|strata|gram-schmidt)\b"
@@ -73,6 +102,41 @@ def _hook_block(text: str) -> str:
     return "\n".join(block)
 
 
+def _check_github_first_links(
+    text: str,
+    *,
+    max_urls: int,
+    require_cli_when_linked: bool = False,
+    allow_hf_first: bool = False,
+) -> list[str]:
+    """Enforce GitHub-star conversion invariants on launch links."""
+    violations: list[str] = []
+    urls = [url.rstrip(".,)") for url in _EXTRACT_URLS_RE.findall(text)]
+
+    for url in urls:
+        if _COMMERCIAL_URL_RE.search(url):
+            violations.append(
+                "commercial/tracking url in community launch "
+                "(kills GitHub star conversion & triggers spam filters)"
+            )
+
+    if urls:
+        if len(urls) > max_urls:
+            violations.append(
+                f"link bloat: {len(urls)} > {max_urls} outbound urls dilutes GitHub star CTR"
+            )
+        if not allow_hf_first and not urls[0].startswith(CANONICAL_GITHUB_URL):
+            violations.append(
+                "github repo https://github.com/mrAndreyIsachenko/tenet-lab must be the first url"
+            )
+        if require_cli_when_linked and not _TENET_CLI_RE.search(text):
+            violations.append(
+                "missing tenet CLI command (show tenet fit/compact/llama-args/inspect "
+                "so readers have a utility reason to star GitHub)"
+            )
+    return violations
+
+
 def _lint_reddit_comment(text: str, *, allow_links: bool, allow_long: bool) -> list[str]:
     violations: list[str] = []
     prose = _strip_fences(text)
@@ -87,6 +151,8 @@ def _lint_reddit_comment(text: str, *, allow_links: bool, allow_long: bool) -> l
         violations.append("colon-titled list item")
     if _LLM_TEMPLATE_RE.search(text):
         violations.append("llm template phrase (curious if / have you tried / happy to share)")
+    if _SMOOTH_LLM_CONNECTOR_RE.search(text):
+        violations.append("smooth llm connector phrase (stylome trigger)")
     if not allow_links and _URL_RE.search(text):
         violations.append("outbound url (pass --allow-links to permit)")
     if not allow_long and len(text.split()) > 95:
@@ -94,7 +160,7 @@ def _lint_reddit_comment(text: str, *, allow_links: bool, allow_long: bool) -> l
     return violations
 
 
-def _lint_reddit_post(text: str, *, allow_long: bool) -> list[str]:
+def _lint_reddit_post(text: str, *, allow_long: bool, allow_hf_first: bool = False) -> list[str]:
     violations: list[str] = []
     without_fences = _strip_fences(text)
     kept_lines: list[str] = []
@@ -119,6 +185,14 @@ def _lint_reddit_post(text: str, *, allow_long: bool) -> list[str]:
     words = len(prose.split())
     if not allow_long and words > 240:
         violations.append(f"prose word count {words} > 240")
+    violations.extend(
+        _check_github_first_links(
+            text,
+            max_urls=3,
+            require_cli_when_linked=True,
+            allow_hf_first=allow_hf_first,
+        )
+    )
     return violations
 
 
@@ -153,6 +227,76 @@ def _lint_x(text: str, *, allow_long: bool, is_reply: bool) -> list[str]:
             violations.append(f"hook length {utf16_units(hook)} > 160")
         if _INTERNAL_JARGON_RE.search(hook):
             violations.append("internal jargon in hook")
+    return violations
+
+
+def _lint_x_links(text: str, *, allow_hf_first: bool = False) -> list[str]:
+    """Lint an X Reply #1 link block (links are allowed here)."""
+    violations: list[str] = []
+    stripped = text.strip()
+    units = utf16_units(stripped)
+
+    if not (1 <= units <= 280):
+        violations.append(f"x-links utf16 length {units} outside 1..280")
+    if "*" in text:
+        violations.append("asterisk")
+    if "`" in text:
+        violations.append("backtick")
+    if _HASHTAG_RE.search(text):
+        violations.append("hashtag")
+
+    urls = [url.rstrip(".,)") for url in _EXTRACT_URLS_RE.findall(text)]
+    if not urls:
+        violations.append("x-links reply must include at least one url")
+    violations.extend(
+        _check_github_first_links(
+            text,
+            max_urls=3,
+            require_cli_when_linked=False,
+            allow_hf_first=allow_hf_first,
+        )
+    )
+    return violations
+
+
+def _lint_show_hn(
+    text: str, *, allow_long: bool = False, allow_hf_first: bool = False
+) -> list[str]:
+    """Lint a Hacker News Show HN launch."""
+    violations: list[str] = []
+    lines = text.strip().splitlines()
+    first_line = lines[0].strip() if lines else ""
+    if not first_line.startswith("Show HN: ") or len(first_line) > 80:
+        violations.append("Show HN title must start with 'Show HN: ' and be <= 80 chars")
+
+    prose = _strip_fences(text)
+    if _HEADING_RE.search(prose):
+        violations.append("markdown heading")
+    if "*" in prose:
+        violations.append("asterisk")
+    if "`" in prose:
+        violations.append("inline backtick in prose")
+    if "\u2014" in text:
+        violations.append("em-dash")
+    if _LLM_SIGNOFF_RE.search(text):
+        violations.append("llm sign-off (happy to share / let me know / delve)")
+
+    words = len(prose.split())
+    if not allow_long and words > 220:
+        violations.append(f"prose word count {words} > 220")
+    if CANONICAL_GITHUB_URL not in text:
+        violations.append(
+            "show-hn body must include https://github.com/mrAndreyIsachenko/tenet-lab"
+        )
+
+    violations.extend(
+        _check_github_first_links(
+            text,
+            max_urls=2,
+            require_cli_when_linked=True,
+            allow_hf_first=allow_hf_first,
+        )
+    )
     return violations
 
 
@@ -424,6 +568,7 @@ def lint_draft(
     stylome: bool = False,
     stylome_operating_point: str = "0.01%",
     allow_ai_edited: bool = False,
+    allow_hf_first: bool = False,
     _scores_out: dict[str, float] | None = None,
 ) -> list[str]:
     if channel not in VALID_CHANNELS:
@@ -434,9 +579,13 @@ def lint_draft(
     if channel == "reddit-comment":
         violations = _lint_reddit_comment(text, allow_links=allow_links, allow_long=allow_long)
     elif channel == "reddit-post":
-        violations = _lint_reddit_post(text, allow_long=allow_long)
+        violations = _lint_reddit_post(text, allow_long=allow_long, allow_hf_first=allow_hf_first)
     elif channel == "x":
         violations = _lint_x(text, allow_long=allow_long, is_reply=is_reply)
+    elif channel == "x-links":
+        violations = _lint_x_links(text, allow_hf_first=allow_hf_first)
+    elif channel == "show-hn":
+        violations = _lint_show_hn(text, allow_long=allow_long, allow_hf_first=allow_hf_first)
     elif channel == "linkedin":
         violations = _lint_linkedin(text, allow_long=allow_long)
     elif channel == "slack":
@@ -480,6 +629,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--stylome", action="store_true")
     parser.add_argument("--stylome-operating-point", default="0.01%")
     parser.add_argument("--allow-ai-edited", action="store_true")
+    parser.add_argument("--allow-hf-first", action="store_true")
     args = parser.parse_args(argv)
 
     if args.file:
@@ -504,6 +654,7 @@ def main(argv: list[str] | None = None) -> int:
         stylome=args.stylome,
         stylome_operating_point=args.stylome_operating_point,
         allow_ai_edited=args.allow_ai_edited,
+        allow_hf_first=args.allow_hf_first,
         _scores_out=neural_scores,
     )
     if violations:

@@ -117,6 +117,56 @@ def test_reddit_comment_spaced_double_hyphen_fails() -> None:
     assert _has(lint_draft("kind of a mess -- but it works", "reddit-comment"), "em-dash")
 
 
+def test_reddit_comment_smooth_llm_connector_fails() -> None:
+    text = "the weights are fine though in practice the router gates drift a bit"
+    assert _has(lint_draft(text, "reddit-comment"), "smooth llm connector")
+
+
+# reddit-post GitHub-first star conversion
+
+
+def test_reddit_post_rejects_commercial_links() -> None:
+    buy = "tenet fit writes args https://github.com/mrAndreyIsachenko/tenet-lab?buy=1"
+    assert _has(lint_draft(buy, "reddit-post"), "commercial/tracking url")
+    tracking = "tenet fit writes args https://github.com/mrAndreyIsachenko/tenet-lab?utm_source=x"
+    assert _has(lint_draft(tracking, "reddit-post"), "commercial/tracking url")
+    pricing = (
+        "tenet fit writes args https://github.com/mrAndreyIsachenko/tenet-lab "
+        "https://example.com/#pricing"
+    )
+    assert _has(lint_draft(pricing, "reddit-post"), "commercial/tracking url")
+
+
+def test_reddit_post_rejects_hf_first_url_order() -> None:
+    text = (
+        "tenet fit writes args https://huggingface.co/example "
+        "https://github.com/mrAndreyIsachenko/tenet-lab"
+    )
+    assert _has(lint_draft(text, "reddit-post"), "must be the first url")
+
+
+def test_reddit_post_rejects_link_bloat() -> None:
+    text = (
+        "tenet fit writes args https://github.com/mrAndreyIsachenko/tenet-lab "
+        "https://huggingface.co/a https://huggingface.co/b https://huggingface.co/c"
+    )
+    assert _has(lint_draft(text, "reddit-post"), "link bloat")
+
+
+def test_reddit_post_requires_tenet_cli_when_linked() -> None:
+    text = "weights at https://github.com/mrAndreyIsachenko/tenet-lab"
+    assert _has(lint_draft(text, "reddit-post"), "missing tenet CLI command")
+
+
+def test_reddit_post_github_first_launch_comment_passes() -> None:
+    text = (
+        "tenet fit writes the llama-server args for your card. weights are at "
+        "https://github.com/mrAndreyIsachenko/tenet-lab and the GGUFs are at "
+        "https://huggingface.co/example."
+    )
+    assert lint_draft(text, "reddit-post") == []
+
+
 # x
 
 
@@ -162,6 +212,72 @@ def test_x_hook_length_and_internal_jargon() -> None:
     assert _has(lint_draft(jargon, "x"), "internal jargon in hook")
     long_hook = "b" * 200 + "\n\n" + "c" * 700
     assert _has(lint_draft(long_hook, "x"), "hook length")
+
+
+# x-links (Reply #1 link block)
+
+
+def test_x_links_valid_reply_passes() -> None:
+    text = "tenet fit https://github.com/mrAndreyIsachenko/tenet-lab"
+    assert lint_draft(text, "x-links") == []
+
+
+def test_x_links_length_bounds() -> None:
+    too_long = "x" * 250 + " https://github.com/mrAndreyIsachenko/tenet-lab"
+    assert _has(lint_draft(too_long, "x-links"), "utf16 length")
+    assert _has(lint_draft("tenet fit is live", "x-links"), "must include at least one url")
+
+
+def test_x_links_requires_github_first() -> None:
+    text = "https://huggingface.co/example https://github.com/mrAndreyIsachenko/tenet-lab"
+    assert _has(lint_draft(text, "x-links"), "must be the first url")
+
+
+def test_x_links_rejects_commercial_urls() -> None:
+    text = "https://github.com/mrAndreyIsachenko/tenet-lab?utm_source=x"
+    assert _has(lint_draft(text, "x-links"), "commercial/tracking url")
+
+
+# show-hn
+
+
+SHOW_HN_VALID = (
+    "Show HN: Tenet router selective abliteration for local MoE models\n\n"
+    "tenet fit writes llama-server args for your GPU, and the weights plus CLI "
+    "are at https://github.com/mrAndreyIsachenko/tenet-lab"
+)
+
+
+def test_show_hn_valid_launch_passes() -> None:
+    assert lint_draft(SHOW_HN_VALID, "show-hn") == []
+
+
+def test_show_hn_title_prefix_and_length() -> None:
+    assert _has(lint_draft("Tenet launch\n\n" + SHOW_HN_VALID, "show-hn"), "Show HN title")
+    long_title = "Show HN: " + "a" * 80 + "\n\n" + SHOW_HN_VALID
+    assert _has(lint_draft(long_title, "show-hn"), "Show HN title")
+
+
+def test_show_hn_limits_urls_and_requires_github_first() -> None:
+    bloat = SHOW_HN_VALID + " https://huggingface.co/a https://huggingface.co/b"
+    assert _has(lint_draft(bloat, "show-hn"), "link bloat")
+    hf_first = (
+        "Show HN: Tenet local launch\n\n"
+        "tenet fit writes args https://huggingface.co/a "
+        "https://github.com/mrAndreyIsachenko/tenet-lab"
+    )
+    assert _has(lint_draft(hf_first, "show-hn"), "must be the first url")
+
+
+def test_show_hn_requires_tenet_cli_and_clean_prose() -> None:
+    no_cli = "Show HN: Tenet local launch\n\nhttps://github.com/mrAndreyIsachenko/tenet-lab"
+    assert _has(lint_draft(no_cli, "show-hn"), "missing tenet CLI command")
+    dirty = SHOW_HN_VALID + "\n\n### heading\n*bold* `code` \u2014 done"
+    violations = lint_draft(dirty, "show-hn")
+    assert _has(violations, "markdown heading")
+    assert _has(violations, "asterisk")
+    assert _has(violations, "inline backtick")
+    assert _has(violations, "em-dash")
 
 
 # linkedin
@@ -289,7 +405,7 @@ def test_release_kit_part3_body_passes_reddit_post() -> None:
     body = _extract_part3_body(RELEASE_KIT.read_text(encoding="utf-8"))
     if not body.strip():
         return
-    assert lint_draft(body, "reddit-post") == []
+    assert lint_draft(body, "reddit-post", allow_hf_first=True) == []
 
 
 # slack
