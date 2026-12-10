@@ -384,6 +384,7 @@
         native <code>llama.cpp</code> <code>.gguf</code> LoRA compilers, and CKA-guided mixed-precision quantization across 3B–125B models.
       </p>
       <div class="nav-links">
+        <a href="#early-access">Free Credits &amp; Repo Audit ($0)</a>
         <a href="#pricing">Products &amp; Pricing</a>
         <a href="#advisories">Verified Advisories (11 GHSAs)</a>
         <a href="https://foundry.tenet-lab.org">Tenet Foundry Studio</a>
@@ -396,6 +397,28 @@
         <a href="/refunds.html">Refunds</a>
       </div>
     </header>
+
+    <section id="early-access">
+      <h2>Early Access, Free $15 Foundry Credits &amp; Free Repo Security Audit ($0 &middot; No Card Required)</h2>
+      <div class="card" style="border: 2px solid var(--accent);">
+        <div class="pill-row" id="early-offer-tabs" role="tablist" aria-label="Early Access Offers">
+          <button id="early-tab-foundry_credits_15" type="button" class="pill-cta" role="tab" aria-selected="true" aria-label="Select the $15 Free Foundry Credits and vote for the next MoE model offer" onclick="selectEarlyOffer('foundry_credits_15', true, true)">🎁 $15 Free Foundry Credits + Vote Next MoE</button>
+          <button id="early-tab-free_repo_audit" type="button" class="pill-cta secondary" role="tab" aria-selected="false" aria-label="Select the Free Repo Security Audit and 30-day Team CI pilot offer" onclick="selectEarlyOffer('free_repo_audit', true, true)">🛡️ Free Repo Security Audit + 30d Team CI Pilot</button>
+          <button id="early-tab-custom_moe_b2b" type="button" class="pill-cta secondary" role="tab" aria-selected="false" aria-label="Select the B2B Custom MoE Compaction GPU cost reduction offer" onclick="selectEarlyOffer('custom_moe_b2b', true, true)">⚡ B2B Custom MoE Compaction (-50% GPU Bill)</button>
+        </div>
+        <p id="early-offer-desc" style="font-size: 14px; margin: 14px 0 0;"></p>
+        <form id="early-access-form" onsubmit="submitEarlyAccess(event)">
+          <div class="pill-row" style="margin-top: 14px; align-items: stretch;">
+            <input id="early-email" name="early_email" aria-label="Work or Developer Email" type="email" required placeholder="you@company.com" style="flex: 1 1 220px; padding: 9px 11px; border: 1px solid var(--border); border-radius: 8px; font-size: 14px;">
+            <input id="early-note" name="early_note" aria-label="Target Model, VRAM, or GitHub Repository" type="text" required maxlength="280" placeholder="e.g. Qwen4-125B -&gt; 24GB RTX 4090, or custom SQL/coding LoRA" style="flex: 2 1 320px; padding: 9px 11px; border: 1px solid var(--border); border-radius: 8px; font-size: 14px;">
+          </div>
+          <div class="pill-row" style="margin-top: 12px;">
+            <button id="early-submit-btn" type="submit" class="pill-cta" aria-label="Submit Early Access Request">Claim $15 Free Credits &rarr;</button>
+          </div>
+          <div id="early-status" class="modal-status"></div>
+        </form>
+      </div>
+    </section>
 
     <section id="pricing">
       <h2>Software Products, Cloud Workspace &amp; Transparent Pricing (USD)</h2>
@@ -866,7 +889,7 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
     <form id="license-form" onsubmit="submitLicenseRequest(event)">
       <div class="modal-field">
         <label for="license-tier"><strong>License Tier</strong></label>
-        <select id="license-tier" onchange="onTierSelectChange()">
+        <select id="license-tier" name="license_tier" aria-label="License Tier" onchange="onTierSelectChange()">
           <option value="edge_4b">Edge-4B SwiGLU AppSec Pro (v4.0) — $39 USD (Pre-order: $31.20)</option>
           <option value="gemma4_e4b">Gemma-4-E4B SwiGLU AppSec Pro (v4.0) — $39 USD (Pre-order: $31.20)</option>
           <option value="compact_16b">Compact-16B-A3B AppSec Pro (v4.0) — $49 USD (Pre-order: $39.20)</option>
@@ -880,11 +903,11 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
       <p id="license-tier-desc" style="font-size: 12.5px; color: var(--muted); margin: 8px 0 0;"></p>
       <div class="modal-field">
         <label for="license-email"><strong>Work or Developer Email</strong></label>
-        <input id="license-email" type="email" required placeholder="you@company.com">
+        <input id="license-email" name="license_email" aria-label="Work or Developer Email" type="email" required placeholder="you@company.com">
       </div>
       <div class="modal-field">
         <label for="license-note"><strong>Optional Note (IDE / Hardware / Company Name for B2B Invoice)</strong></label>
-        <input id="license-note" type="text" maxlength="280" placeholder="e.g. MacBook M3 24GB, Roo Code / Direct B2B invoice">
+        <input id="license-note" name="license_note" aria-label="Optional Note: IDE, Hardware, or Company Name for B2B Invoice" type="text" maxlength="280" placeholder="e.g. MacBook M3 24GB, Roo Code / Direct B2B invoice">
       </div>
       <div class="pill-row" style="margin-top: 16px;">
         <button id="license-submit-btn" type="submit" class="pill-cta" style="padding: 8px 14px; font-size: 13.5px;">Complete Pre-Order ($0 Today) &rarr;</button>
@@ -1143,6 +1166,138 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
       });
     }
 
+    const EARLY_OFFERS = {
+      foundry_credits_15: {
+        label: "\ud83c\udf81 $15 Free Foundry Credits + Vote Next MoE",
+        desc: "Tell us which 70B\u2013125B MoE you want compacted next for 12 / 16 / 24 GB VRAM (or your custom LoRA domain) and lock $15 free Tenet Foundry GPU credits at launch.",
+        placeholder: "e.g. Qwen4-125B -> 24GB RTX 4090, or custom SQL/coding LoRA",
+        submit: "Claim $15 Free Credits \u2192"
+      },
+      free_repo_audit: {
+        label: "\ud83d\udee1\ufe0f Free Repo Security Audit + 30d Team CI Pilot",
+        desc: "Share a Python / TypeScript / MCP repository URL (or private stack). We run offline AppSec-Pro v4 (RED pytest -> GREEN patch, 11 GHSAs discovered) and send your verified report + 30-day Team Air-Gapped CI pilot key.",
+        placeholder: "e.g. https://github.com/org/mcp-server or private FastAPI monorepo (30 devs)",
+        submit: "Request Free Audit & 30d Pilot \u2192"
+      },
+      custom_moe_b2b: {
+        label: "\u26a1 B2B Custom MoE Compaction (-50% GPU Bill)",
+        desc: "Serving Qwen, Gemma, or GLM on expensive 80GB A100/H100s? We compact your production checkpoint by 40\u201355% via REAP + Teacher KL onto a single 16\u201324GB GPU with >96% accuracy retention on your eval prompts.",
+        placeholder: "e.g. Qwen3.6-35B fine-tune on 2x A100 -> target 1x L4 24GB",
+        submit: "Request B2B GPU Cost Assessment \u2192"
+      }
+    };
+    const EARLY_OFFER_KEYS = Object.keys(EARLY_OFFERS);
+    let activeEarlyTier = "foundry_credits_15";
+    let earlyIntentId = "";
+    let earlyIntentPromise = null;
+
+    function recordEarlyIntent(tier) {
+      const cleanTier = tier in EARLY_OFFERS ? tier : "foundry_credits_15";
+      const refSource = (document.referrer || window.location.href || "").slice(0, 256);
+      earlyIntentId = "";
+      earlyIntentPromise = fetch(FOUNDRY_BILLING_API + "/appsec-intent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        keepalive: true,
+        body: JSON.stringify({ tier: cleanTier, referrer: refSource })
+      }).then(function(r) {
+        return r.ok ? r.json() : null;
+      }).then(function(data) {
+        if (data && data.intent_id) earlyIntentId = String(data.intent_id);
+        return earlyIntentId;
+      }).catch(function() {
+        return "";
+      });
+      return earlyIntentPromise;
+    }
+
+    function selectEarlyOffer(key, focusEmail, recordClick) {
+      const cleanKey = key in EARLY_OFFERS ? key : "foundry_credits_15";
+      if (cleanKey !== activeEarlyTier) {
+        earlyIntentId = "";
+        earlyIntentPromise = null;
+      }
+      activeEarlyTier = cleanKey;
+      const offer = EARLY_OFFERS[cleanKey];
+      EARLY_OFFER_KEYS.forEach(function(k) {
+        const tab = document.getElementById("early-tab-" + k);
+        if (!tab) return;
+        const active = k === cleanKey;
+        tab.className = active ? "pill-cta" : "pill-cta secondary";
+        tab.setAttribute("aria-selected", active ? "true" : "false");
+      });
+      const desc = document.getElementById("early-offer-desc");
+      if (desc) desc.textContent = offer.desc;
+      const note = document.getElementById("early-note");
+      if (note) note.placeholder = offer.placeholder;
+      const submitBtn = document.getElementById("early-submit-btn");
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = offer.submit;
+      }
+      const statusEl = document.getElementById("early-status");
+      if (statusEl) statusEl.style.display = "none";
+      if (recordClick) {
+        recordEarlyIntent(cleanKey);
+      }
+      if (focusEmail) {
+        const emailEl = document.getElementById("early-email");
+        if (emailEl) emailEl.focus();
+      }
+    }
+
+    async function submitEarlyAccess(ev) {
+      ev.preventDefault();
+      const offer = EARLY_OFFERS[activeEarlyTier] || EARLY_OFFERS.foundry_credits_15;
+      const emailEl = document.getElementById("early-email");
+      const noteEl = document.getElementById("early-note");
+      const statusEl = document.getElementById("early-status");
+      const submitBtn = document.getElementById("early-submit-btn");
+      const email = (emailEl.value || "").trim();
+      const note = (noteEl.value || "").trim();
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = "Submitting...";
+      }
+      try {
+        let intentId = earlyIntentId;
+        if (!intentId && earlyIntentPromise) intentId = await earlyIntentPromise;
+        if (!intentId) intentId = await recordEarlyIntent(activeEarlyTier);
+        if (intentId) {
+          const resp = await fetch(FOUNDRY_BILLING_API + "/waitlist", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ intent_id: intentId, email: email, note: note || null })
+          });
+          if (resp.ok) {
+            statusEl.style.display = "block";
+            statusEl.innerHTML = "<strong>Early access request received (<code>" + escText(intentId) + "</code>)</strong> for <strong>" + escText(email) + "</strong>.<br>$0 charged and no card required — " + escText(offer.label) + ". We will email your onboarding steps and credits / audit scope to <strong>" + escText(email) + "</strong> shortly.";
+            if (submitBtn) submitBtn.textContent = "Request Received \u2713";
+            return;
+          }
+        }
+      } catch (_) {}
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = offer.submit;
+      }
+      statusEl.style.display = "block";
+      statusEl.innerHTML = "Network capture unavailable — opening your email client addressed to <strong>andrey.isachenko@tenet-lab.org</strong>.";
+      const body = [
+        "Hello Tenet Lab,",
+        "",
+        "I would like early access:",
+        "- Offer: " + offer.label,
+        "- Email: " + (email || "(fill in)"),
+        note ? "- Target model / VRAM / repository: " + note : null,
+        "",
+        "Thank you!"
+      ].filter(function(line) { return line !== null; }).join("\n");
+      window.location.href = "mailto:andrey.isachenko@tenet-lab.org?subject=" + encodeURIComponent("[Early Access] " + offer.label) + "&body=" + encodeURIComponent(body);
+    }
+
+    selectEarlyOffer("foundry_credits_15", false, false);
+
     (function initCheckoutRouting() {
       const params = new URLSearchParams(window.location.search);
       try { sessionStorage.removeItem("tenet_creem_test"); } catch (_) {}
@@ -1173,6 +1328,14 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
       const deepBuy = params.get("buy");
       if (deepBuy && (deepBuy in TIER_CATALOG) && params.get("purchase") !== "success") {
         openLicenseModal(deepBuy);
+      }
+      const earlyKey = params.get("early");
+      if (earlyKey && (earlyKey in EARLY_OFFERS)) {
+        selectEarlyOffer(earlyKey, true, true);
+        const target = document.getElementById("early-access");
+        if (target && typeof target.scrollIntoView === "function") {
+          target.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
       }
     })();
     document.getElementById("license-modal").addEventListener("click", function(ev) {
