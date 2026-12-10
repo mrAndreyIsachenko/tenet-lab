@@ -16,11 +16,11 @@ locals {
   repo_root       = abspath("${path.module}/../../..")
   public_ip       = split("/", nebius_vpc_v1_allocation.public_ip.status.details.allocated_cidr)[0]
   ssh_host        = "${var.ssh_user}@${local.public_ip}"
-  mlflow_uri = coalesce(
-    try(nebius_msp_mlflow_v1alpha1_cluster.mlflow.status.tracking_endpoints.public, null),
-    try(nebius_msp_mlflow_v1alpha1_cluster.mlflow.status.tracking_endpoint, null),
+  mlflow_uri = var.enable_mlflow ? coalesce(
+    try(nebius_msp_mlflow_v1alpha1_cluster.mlflow[0].status.tracking_endpoints.public, null),
+    try(nebius_msp_mlflow_v1alpha1_cluster.mlflow[0].status.tracking_endpoint, null),
     ""
-  )
+  ) : ""
 }
 
 resource "nebius_vpc_v1_network" "main" {
@@ -73,6 +73,7 @@ resource "nebius_storage_v1_bucket" "artifacts" {
 }
 
 resource "nebius_msp_mlflow_v1alpha1_cluster" "mlflow" {
+  count               = var.enable_mlflow ? 1 : 0
   parent_id           = var.parent_id
   name                = "tenet-v3-mlflow"
   description         = "Managed MLflow tracking server for Small Model Lab (Tenet v1-v3)"

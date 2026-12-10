@@ -45,6 +45,7 @@ def test_terraform_files_and_resources_present() -> None:
         "s3_bucket_name",
         "ssh_public_key_path",
         "instance_stopped",
+        "enable_mlflow",
     ):
         assert f'variable "{var_name}"' in variables_text
 
@@ -64,6 +65,7 @@ def test_terraform_files_and_resources_present() -> None:
         "stopped            = var.instance_stopped" in main_text
         or "stopped = var.instance_stopped" in main_text
     )
+    assert "count               = var.enable_mlflow ? 1 : 0" in main_text
 
     outputs_text = (TF_DIR / "outputs.tf").read_text(encoding="utf-8")
     for out_name in (
