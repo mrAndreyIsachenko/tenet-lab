@@ -144,6 +144,15 @@ def _assert_upgraded(repo_id: str, out: str) -> None:
     assert badge.startswith(GITHUB_STAR_BADGE)
 
     assert "<!-- tenet-github-cta -->" in body
+    assert "buy=pro_pack" in body
+    for retired_sku in (
+        "buy=edge_4b",
+        "buy=gemma4_e4b",
+        "buy=compact_16b",
+        "buy=gemma4_14b",
+        "buy=team_5seat",
+    ):
+        assert retired_sku not in out
     for early_key in ("foundry_credits_15", "free_repo_audit", "custom_moe_b2b"):
         assert f"early={early_key}" in body
     assert body.count("Early Access ($0, No Card)") == 1
@@ -210,3 +219,23 @@ def test_upgrade_replaces_legacy_zenodo_badge_urls() -> None:
     _assert_upgraded(COMPACT_REPO, out)
     assert "img.shields.io/badge/v4_Paper_DOI-10.5281%2Fzenodo.24945467-007ec6.svg" in out
     assert "img.shields.io/badge/Systems_Report_DOI-10.5281%2Fzenodo.24845085-475569.svg" in out
+
+
+def test_upgrade_consolidates_legacy_5sku_appsec_links_idempotently() -> None:
+    legacy_badge = (
+        "[![AppSec Pro Add-On](https://img.shields.io/badge/AppSec%20Pro%20v4-%2439%20Add--On-1a365d)]"
+        "(https://tenet-lab.org/?buy=edge_4b&utm_source=hf_card#pricing)"
+    )
+    legacy_bullet = (
+        "- **Optional Stage-2 `AppSec-Pro v4` SwiGLU/GeGLU Add-Ons "
+        "([`tenet-lab.org/#pricing`](https://tenet-lab.org/#pricing)):** "
+        "[**`Edge-4B Pro` ($39)**](https://tenet-lab.org/?buy=edge_4b&utm_source=hf_card#pricing), "
+        "[**`5-Seat Team Pack` ($149, all 4 models)**]"
+        "(https://tenet-lab.org/?buy=team_5seat&utm_source=hf_card#pricing)."
+    )
+    legacy = _compact_card().replace(COLAB, f"{COLAB} {legacy_badge}") + f"\n{legacy_bullet}\n"
+    out = upgrade_v4_model_card(COMPACT_REPO, legacy)
+    _assert_upgraded(COMPACT_REPO, out)
+    assert "buy=team_ci_monthly" in out
+    assert "$149" not in out
+    assert "%2439" not in out

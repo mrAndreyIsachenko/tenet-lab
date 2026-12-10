@@ -23,6 +23,21 @@ GITHUB_STAR_BADGE = (
     "[![GitHub Stars](https://img.shields.io/github/stars/mrAndreyIsachenko/tenet-lab"
     "?style=social&label=Star%20tenet-lab)](https://github.com/mrAndreyIsachenko/tenet-lab)"
 )
+PRO_PACK_BADGE = (
+    "[![AppSec Pro Pack](https://img.shields.io/badge/AppSec_Pro_Pack-%2449_All_4_Models-1a365d.svg)]"
+    "(https://tenet-lab.org/?buy=pro_pack&utm_source=hf_card#pricing)"
+)
+PRO_PACK_BULLET = (
+    "- **Optional Stage-2 `AppSec-Pro v4` Pack & Team Air-Gapped CI "
+    "([`tenet-lab.org/#pricing`](https://tenet-lab.org/#pricing)):** "
+    "Subspace-orthogonal white-box vulnerability patching `.gguf` & PEFT LoRA + "
+    "air-gapped `pytest` Docker runner — "
+    "[**`AppSec Pro Pack` ($49 one-time, all 4 models)**]"
+    "(https://tenet-lab.org/?buy=pro_pack&utm_source=hf_card#pricing) "
+    "(`87.5%` `SecGym v0.3` `pass@4`, `83.3%` `vuln_pass@4`, `100.0%` `Paired-SAFE`) and "
+    "[**`Team Air-Gapped CI` ($249/mo or $2,400/yr, unlimited devs & repos)**]"
+    "(https://tenet-lab.org/?buy=team_ci_monthly&utm_source=hf_card#pricing)."
+)
 BADGE_LINE = " ".join(
     (
         GITHUB_STAR_BADGE,
@@ -40,6 +55,7 @@ BADGE_LINE = " ".join(
         "[![HF Collection](https://img.shields.io/badge/HF_Collection-Tenet_v4-FFD21E.svg)]"
         "(https://huggingface.co/collections/tenet-lab/"
         "tenet-v4-compact-moe-edge-cka-gguf-and-air-gapped-appsec-6b19215fdd229aa9a132f55c)",
+        PRO_PACK_BADGE,
     )
 )
 CTA_MARKER = "<!-- tenet-github-cta -->"
@@ -127,6 +143,8 @@ def _insert_badge(body: str) -> str:
     if nxt < len(lines) and ("img.shields.io" in lines[nxt] or "[![Open In Colab]" in lines[nxt]):
         if "img.shields.io/github/stars/mrAndreyIsachenko/tenet-lab" not in lines[nxt]:
             lines[nxt] = f"{GITHUB_STAR_BADGE} {lines[nxt]}"
+        if "buy=pro_pack" not in lines[nxt]:
+            lines[nxt] = f"{lines[nxt]} {PRO_PACK_BADGE}"
         return "\n".join(lines)
     if nxt == h1 + 1:
         lines[h1 + 1 : h1 + 1] = ["", BADGE_LINE, ""]
@@ -180,6 +198,18 @@ def _upgrade_versions(body: str) -> str:
         "and `6` privately reported advisories under maintainer triage",
         "and `10` privately reported advisories under 90-day PVR maintainer triage",
     )
+    body = re.sub(
+        r"\[!\[AppSec Pro Add-On\]\(https://img\.shields\.io/badge/[^)]+\)\]"
+        r"\(https://tenet-lab\.org/\?buy=[a-z0-9_]+&utm_source=hf_card#pricing\)",
+        PRO_PACK_BADGE,
+        body,
+    )
+    body = re.sub(
+        r"^- \*\*Optional Stage-2 `AppSec-Pro v4` SwiGLU/GeGLU Add-Ons[^\n]*$",
+        PRO_PACK_BULLET,
+        body,
+        flags=re.MULTILINE,
+    )
     return re.sub(r"tenet-lab>=\d+\.\d+\.\d+", f"tenet-lab>={PYPI_VERSION}", body)
 
 
@@ -230,7 +260,7 @@ def main(argv: list[str] | None = None) -> int:
 
     api = HfApi(token=_load_token(args.env_file))
     repos = tuple(args.repos) if args.repos else V4_REPOS
-    commit = "docs(card): replace blocked zenodo.org DOI badges with shields.io & sync v4 metadata"
+    commit = "docs(card): unify AppSec Pro Pack ($49 all 4 models) & Team CI pricing links"
     for repo_id in repos:
         path = hf_hub_download(repo_id=repo_id, filename="README.md")
         raw = Path(path).read_text(encoding="utf-8")
