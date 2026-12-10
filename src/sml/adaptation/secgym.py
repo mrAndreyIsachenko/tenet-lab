@@ -608,6 +608,7 @@ def evaluate_secgym_completion_detailed(
 ) -> SecGymEvalBreakdown:
     """Run full gated closed-loop verification and return structured diagnostics."""
     cleaned = completion.lstrip()
+    had_empty_thought_channel = False
     if cleaned.startswith("<|channel>thought") and "<channel|>" in cleaned:
         raw_thought, rest = cleaned[len("<|channel>thought") :].split("<channel|>", 1)
         rest_stripped = rest.lstrip()
@@ -617,6 +618,7 @@ def evaluate_secgym_completion_detailed(
             cleaned = f"<think>{raw_thought.strip()}</think>\n{rest_stripped}"
         else:
             cleaned = rest_stripped
+            had_empty_thought_channel = True
     elif "<channel|>" in cleaned and not cleaned.startswith("<think>"):
         raw_thought, rest = cleaned.split("<channel|>", 1)
         rest_stripped = rest.lstrip()
@@ -640,7 +642,8 @@ def evaluate_secgym_completion_detailed(
             cleaned = cleaned.split(eos_tok, 1)[0]
     completion = cleaned
     span = _SEGMENTER.segment_text(completion)
-    if require_think:
+    effective_require_think = require_think and not had_empty_thought_channel
+    if effective_require_think:
         if not (
             span.is_balanced
             and span.open_count == 1

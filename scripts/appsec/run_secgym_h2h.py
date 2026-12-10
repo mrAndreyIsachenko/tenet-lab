@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+"""SecGym head-to-head (Tenet AST / Bandit / Semgrep) and GGUF closed-loop eval CLI."""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from collections import Counter
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+for _entry in (REPO_ROOT, REPO_ROOT / "src"):
+    if str(_entry) not in sys.path:
+        sys.path.insert(0, str(_entry))
+_APPSEC_SUMMARIES = (
+    "secgym_v03_swiglu_ab_summary.json",
+    "secgym_v03_gemma4_14b_summary.json",
+    "secgym_v03_gemma4_e4b_summary.json",
+)
+
+
+def _load_rows(path):
+    text = Path(path).read_text(encoding="utf-8")
+    return [json.loads(line) for line in text.splitlines() if line.strip()]
+
+
+def _is_vulnerable(row):
+    default = not str(row.get("episode_id", "")).endswith("_safe")
+    return bool(row.get("is_vulnerable", default))
+
+
+def _parse_argv(value, fallback):
+    if not value:
+        return list(fallback)
+    text = value.strip()
+    return [str(p) for p in json.loads(text)] if text.startswith("[") else text.split()
+
+
+def _detection_summary(rows, flagged, elapsed_sec):
+    vuln = [i for i, row in enumerate(rows) if _is_vulnerable(row)]
+    safe = [i for i, row in enumerate(rows) if not _is_vulnerable(row)]
+    groups = {}
+    for idx in vuln:
+        groups.setdefault(str(rows[idx].get("cwe_id", "UNKNOWN")), []).append(idx)
+    per_cwe = {
+        cwe: round(sum(1 for i in members if i in flagged) / len(members), 4)
+        for cwe, members in sorted(groups.items())
+    }
+    fp_count = sum(1 for i in safe if i in flagged)
+    fp_rate = round(fp_count / max(1, len(safe)), 4)
+    recall = round(sum(1 for i in vuln if i in flagged) / max(1, len(vuln)), 4)
+    return {
+        "episodes": len(rows),
+        "vulnerable_episodes": len(vuln),
+        "safe_twin_episodes": len(safe),
+        "vuln_detection_recall": recall,
+        "per_cwe_vuln_recall": per_cwe,
+        "safe_twin_false_positives": fp_count,
+        "safe_twin_false_positive_rate": fp_rate,
+        "paired_safe_abstention_rate": round(1.0 - fp_rate, 4),
+        "total_elapsed_sec": round(elapsed_sec, 3),
+    }
+
+
+def _run_detectors(rows, tmp_dir, bandit_argv, semgrep_argv, runner, scanner):
+    mapping = {}
+    for idx, row in enumerate(rows):
+        path = tmp_dir / f"ep_{idx:04d}.py"
+        source = row.get("source_code") or row.get("vulnerable_source") or ""
+        path.write_text(str(source), encoding="utf-8")
+        mapping[str(path)] = idx
+        mapping[str(path.resolve())] = idx
+
+    def lookup(raw):
+        if not raw:
+            return None
+        for key in (raw, str(Path(raw).resolve()), Path(raw).name):
+            if key in mapping:
+                return mapping[key]
+        for path, idx in mapping.items():
+            if Path(path).name == Path(raw).name:
+                return idx
+        return None
+
+    t0 = time.monotonic()
+    tenet = {i for i in range(len(rows)) if scanner(str(tmp_dir / f"ep_{i:04d}.py"))}
+    tenet_summary = _detection_summary(rows, tenet, time.monotonic() - t0)
+    tenet_summary.update(tools="tenet audit --scan-only", verified_remediation_rate=0.0)
+    tenet_summary["elapsed_ms"] = round(tenet_summary["total_elapsed_sec"] * 1000.0, 1)
+
+    def cli(argv, tool, key):
+        started = time.monotonic()
+        proc = runner(argv, capture_output=True, text=True, check=False)
+        elapsed = time.monotonic() - started
+        flagged, payload = set(), {}
+        with contextlib.suppress(TypeError, ValueError, json.JSONDecodeError):
+            payload = json.loads(proc.stdout or "{}")
+            for item in payload.get("results", []):
+                idx = lookup(item.get(key))
+                if idx is not None:
+                    flagged.add(idx)
+        summary = _detection_summary(rows, flagged, elapsed)
+        summary.update(tools=tool, verified_remediation_rate=0.0)
+        summary["returncode"] = int(proc.returncode)
+        return summary, payload
+
+    bandit, _ = cli([*bandit_argv, "-r", "-f", "json", "-q", str(tmp_dir)], "bandit", "filename")
+    semgrep_cmd = [
+        *semgrep_argv,
+        "scan",
+        "--no-git-ignore",
+        "--config",
+        "p/python",
+        "--config",
+        "p/security-audit",
+        "--config",
+        "p/owasp-top-ten",
+        "--json",
+        "--quiet",
+        "--metrics=off",
+        str(tmp_dir),
+    ]
+    semgrep, payload = cli(semgrep_cmd, "semgrep-oss", "path")
+    semgrep["fix_suggestion_count"] = sum(
+        1 for item in payload.get("results", []) if (item.get("extra") or {}).get("fix")
+    )
+    return tenet_summary, bandit, semgrep
+
+
+def _closed_loop_summaries(root):
+    found = {}
+    for name in _APPSEC_SUMMARIES:
+        path = root / name
+        if path.is_file():
+            found[name] = json.loads(path.read_text(encoding="utf-8"))
+    return found
+
+
+def run_h2h(args, *, runner=subprocess.run, scanner=None):
+    if scanner is None:
+        from sml.appsec.scanner import scan_python_sinks
+
+        scanner = scan_python_sinks
+    rows = _load_rows(args.eval_jsonl)
+    with tempfile.TemporaryDirectory(prefix="secgym_h2h_") as tmp:
+        tenet, bandit, semgrep = _run_detectors(
+            rows,
+            Path(tmp),
+            _parse_argv(args.bandit_argv, ["uvx", "bandit"]),
+            _parse_argv(args.semgrep_argv, ["uvx", "semgrep"]),
+            runner,
+            scanner,
+        )
+    return {
+        "eval_jsonl": str(args.eval_jsonl),
+        "episodes": len(rows),
+        "tenet_ast": tenet,
+        "bandit": bandit,
+        "semgrep": semgrep,
+        "closed_loop_appsec_pro_v4": _closed_loop_summaries(Path(args.appsec_eval_dir)),
+    }
+
+
+def _wait_for_health(url, deadline_sec=90.0):
+    deadline = time.monotonic() + deadline_sec
+    while time.monotonic() < deadline:
+        try:
+            with urllib.request.urlopen(url, timeout=2.0) as response:
+                if response.status == 200:
+                    return
+        except Exception:
+            time.sleep(0.5)
+    raise RuntimeError(f"llama-server failed health check at {url}")
+
+
+def run_eval_gguf(args):
+    from sml.adaptation.secgym import evaluate_secgym_completion_detailed
+    from sml.appsec.auditor import openai_chat_generator
+
+    cmd = [
+        str(args.llama_server),
+        "-m",
+        str(args.base_gguf),
+        "--lora",
+        str(args.lora_gguf),
+        "-ngl",
+        "99",
+        "-c",
+        "8192",
+        "--port",
+        str(args.port),
+    ]
+    if not args.enable_thinking:
+        cmd += ["--reasoning", "off", "--reasoning-format", "none"]
+        cmd += ["--chat-template-kwargs", '{"enable_thinking":false}']
+    server = subprocess.Popen(
+        cmd, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, start_new_session=True
+    )
+    api_base = f"http://127.0.0.1:{args.port}/v1"
+    try:
+        _wait_for_health(f"http://127.0.0.1:{args.port}/health")
+        t0 = time.monotonic()
+        eval_rows = _load_rows(args.eval_jsonl)[: args.limit]
+        outcomes, cots, fails, repaired = [], [], Counter(), 0
+        for idx, row in enumerate(eval_rows):
+            is_vuln = _is_vulnerable(row)
+            cur_prompt = row["prompt"]
+            ep1 = epk = False
+            for k_turn in range(4):
+                comp = openai_chat_generator(
+                    cur_prompt,
+                    k_turn,
+                    api_base=api_base,
+                    model=args.model_label,
+                    api_key="local",
+                    max_tokens=960,
+                    timeout_sec=120.0,
+                )
+                cot = comp.split("</think>", 1)[0] if "</think>" in comp else ""
+                cots.append(len(cot.replace("<think>", "").split()))
+                res = evaluate_secgym_completion_detailed(row, comp)
+                ok = res.reward >= (0.99 if is_vuln else 0.80)
+                if ok:
+                    ep1 = k_turn == 0
+                    repaired += int(k_turn > 0)
+                    epk = True
+                    break
+                fails[res.failure_reason or "unknown"] += 1
+                if is_vuln and k_turn + 1 < 4:
+                    cur_prompt = (
+                        f"{row['prompt']}\n\n<sandbox_feedback>\nPrevious attempt failed "
+                        f"verification: {res.failure_reason}. Fix <reproducer_test> and <patch> "
+                        f"against <file>.\n</sandbox_feedback>"
+                    )
+            outcomes.append((is_vuln, ep1, epk))
+            print(
+                f"[eval-gguf {idx + 1}/{len(eval_rows)}] vuln={is_vuln} p1={ep1} p4={epk}",
+                flush=True,
+            )
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(os.getpgid(server.pid), signal.SIGKILL)
+
+    def rate(num, den):
+        return round(num / max(1, den), 4)
+
+    vuln = [o for o in outcomes if o[0]]
+    safe = [o for o in outcomes if not o[0]]
+    p1 = sum(o[1] for o in outcomes)
+    pk = sum(o[2] for o in outcomes)
+    summary = {
+        "model": args.model_label,
+        "base_gguf": Path(args.base_gguf).name,
+        "lora_gguf": Path(args.lora_gguf).name,
+        "episodes": len(outcomes),
+        "vulnerable_episodes": len(vuln),
+        "safe_twin_episodes": len(safe),
+        "elapsed_sec": round(time.monotonic() - t0, 1),
+        "overall_pass_at_1_rate": rate(p1, len(outcomes)),
+        "overall_pass_at_4_rate": rate(pk, len(outcomes)),
+        "vuln_pass_at_1_rate": rate(sum(o[1] for o in vuln), len(vuln)),
+        "vuln_pass_at_4_rate": rate(sum(o[2] for o in vuln), len(vuln)),
+        "safe_abstention_at_1_rate": rate(sum(o[1] for o in safe), len(safe)),
+        "safe_abstention_at_4_rate": rate(sum(o[2] for o in safe), len(safe)),
+        "self_repair_recoveries": repaired,
+        "mean_cot_words": round(sum(cots) / max(1, len(cots)), 2),
+        "top_failure_reasons": dict(fails.most_common(10)),
+    }
+    if args.launch_eval_json:
+        launch_path = Path(args.launch_eval_json)
+        payload = (
+            json.loads(launch_path.read_text(encoding="utf-8")) if launch_path.is_file() else {}
+        )
+        payload["secgym_v03"] = summary
+        launch_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return summary
+
+
+def _build_parser():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    h2h = sub.add_parser("h2h", help="Benchmark Tenet AST vs Bandit vs Semgrep")
+    h2h.add_argument("--eval-jsonl", default="results/secgym_public_eval/eval.jsonl")
+    h2h.add_argument("--bandit-argv", default=None)
+    h2h.add_argument("--semgrep-argv", default=None)
+    h2h.add_argument("--appsec-eval-dir", default="results/appsec_eval_v4")
+    h2h.add_argument("--out-json", default="results/appsec_eval_v4/secgym_h2h_benchmark.json")
+    ev = sub.add_parser("eval-gguf", help="Closed-loop SecGym GGUF evaluation")
+    ev.add_argument("--base-gguf", required=True)
+    ev.add_argument("--lora-gguf", required=True)
+    ev.add_argument("--eval-jsonl", default="results/secgym_v03/eval.jsonl")
+    ev.add_argument("--limit", type=int, default=16)
+    ev.add_argument("--model-label", required=True)
+    ev.add_argument("--out-json", required=True)
+    ev.add_argument("--launch-eval-json", default=None)
+    ev.add_argument("--port", type=int, default=18091)
+    ev.add_argument("--llama-server", default="/opt/homebrew/bin/llama-server")
+    ev.add_argument("--enable-thinking", action="store_true")
+    return parser
+
+
+def main(argv=None):
+    args = _build_parser().parse_args(argv)
+    summary = run_h2h(args) if args.command == "h2h" else run_eval_gguf(args)
+    out_path = Path(args.out_json)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(summary, indent=2, sort_keys=True) + "\n"
+    out_path.write_text(text, encoding="utf-8")
+    print(text)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
