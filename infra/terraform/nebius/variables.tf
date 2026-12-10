@@ -68,6 +68,12 @@ variable "boot_image_family" {
   description = "Nebius compute image family for the GPU VM."
 }
 
+variable "enable_mlflow" {
+  type        = bool
+  default     = false
+  description = "Provision Managed MLflow tracking cluster (disabled by default to avoid idle billing)."
+}
+
 variable "mlflow_admin_username" {
   type        = string
   default     = "admin"

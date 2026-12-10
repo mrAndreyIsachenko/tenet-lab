@@ -109,7 +109,105 @@ def build_audit_parser() -> argparse.ArgumentParser:
             "(disables default sniper entrypoint filter)"
         ),
     )
+    parser.add_argument(
+        "--node-bin",
+        default=os.environ.get("TENET_AUDIT_NODE_BIN") or None,
+        help="Optional Node.js binary for TypeScript sandbox verification",
+    )
+    parser.add_argument(
+        "--diff",
+        "--base-ref",
+        dest="diff_base",
+        default=os.environ.get("TENET_AUDIT_DIFF_BASE") or None,
+        help="Git base ref (branch, tag, or SHA) limiting the audit to diff-touched lines",
+    )
+    parser.add_argument(
+        "--baseline",
+        default=os.environ.get("TENET_AUDIT_BASELINE") or None,
+        help="Path to a known-sinks baseline JSON file excluded from the audit",
+    )
+    parser.add_argument(
+        "--write-baseline",
+        nargs="?",
+        const=".tenet-baseline.json",
+        default=None,
+        metavar="PATH",
+        help=(
+            "Write the scanned sink IDs to a baseline JSON file (defaults to "
+            "<target>/.tenet-baseline.json when no explicit path is given)"
+        ),
+    )
+    parser.add_argument(
+        "--post-github-review",
+        action="store_true",
+        help="Post a GitHub PR review with inline 1-click patch suggestions",
+    )
+    parser.add_argument(
+        "--github-repo",
+        default=os.environ.get("GITHUB_REPOSITORY") or None,
+        help="GitHub repo slug (owner/name) targeted by the PR review",
+    )
+    parser.add_argument(
+        "--github-pr",
+        type=int,
+        default=None,
+        help="GitHub PR number for the review (parsed from the environment when omitted)",
+    )
+    parser.add_argument(
+        "--github-token",
+        default=os.environ.get("GITHUB_TOKEN") or os.environ.get("TENET_GITHUB_TOKEN") or None,
+        help="GitHub token used to post the PR review",
+    )
+    parser.add_argument(
+        "--github-commit-sha",
+        default=os.environ.get("TENET_GITHUB_COMMIT_SHA")
+        or os.environ.get("GITHUB_HEAD_SHA")
+        or None,
+        help="Commit SHA anchoring the PR review comments",
+    )
+    parser.add_argument(
+        "--github-api-url",
+        default=os.environ.get("GITHUB_API_URL", "https://api.github.com"),
+        help="GitHub API base URL (GitHub Enterprise compatible)",
+    )
     return parser
+
+
+def _github_event_payload() -> dict:
+    """Load the GitHub Actions event JSON payload when available."""
+    event_path = os.environ.get("GITHUB_EVENT_PATH")
+    if not event_path:
+        return {}
+    try:
+        with open(event_path, encoding="utf-8") as fh:
+            payload = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _github_pr_from_env() -> int | None:
+    """Resolve the current PR number from GITHUB_REF or the event payload."""
+    ref = os.environ.get("GITHUB_REF", "")
+    parts = ref.split("/")
+    if len(parts) >= 3 and parts[0] == "refs" and parts[1] == "pull" and parts[2].isdigit():
+        return int(parts[2])
+    pull = _github_event_payload().get("pull_request")
+    if isinstance(pull, dict) and isinstance(pull.get("number"), int):
+        return int(pull["number"])
+    return None
+
+
+def _github_commit_sha_from_env() -> str | None:
+    """Resolve the head commit SHA from the GitHub Actions event payload."""
+    pull = _github_event_payload().get("pull_request")
+    if isinstance(pull, dict):
+        head = pull.get("head")
+        if isinstance(head, dict):
+            sha = head.get("sha")
+            if isinstance(sha, str) and sha:
+                return sha
+    return None
 
 
 def run_audit_cli(
@@ -119,6 +217,28 @@ def run_audit_cli(
 ) -> int:
     """Execute `tenet audit` and return standard exit code (0, 1, or 78)."""
     args = build_audit_parser().parse_args(list(argv))
+
+    write_baseline = args.write_baseline
+    if write_baseline == ".tenet-baseline.json":
+        target = Path(args.path)
+        write_baseline = str((target if target.is_dir() else target.parent) / write_baseline)
+
+    github_repo = args.github_repo
+    github_pr = args.github_pr
+    github_token = args.github_token
+    if args.post_github_review:
+        if github_pr is None:
+            github_pr = _github_pr_from_env()
+        if not (github_repo and github_pr and github_token):
+            print(
+                "Error: --post-github-review requires --github-repo, "
+                "a PR number, and a GitHub token",
+                file=sys.stderr,
+            )
+            return EX_CONFIG
+    else:
+        github_repo = github_pr = github_token = None
+    github_commit_sha = args.github_commit_sha or _github_commit_sha_from_env()
     try:
         report = audit_repository(
             Path(args.path),
@@ -135,6 +255,15 @@ def run_audit_cli(
             pr_comment_out=args.pr_comment_out,
             generator_fn=generator_fn,
             all_sinks=args.all_sinks,
+            node_bin=args.node_bin,
+            diff_base=args.diff_base,
+            baseline_file=args.baseline,
+            write_baseline_file=write_baseline,
+            github_repo=github_repo,
+            github_pr=github_pr,
+            github_token=github_token,
+            github_commit_sha=github_commit_sha,
+            github_api_url=args.github_api_url,
         )
     except (FileNotFoundError, ValueError, OSError, ConnectionError) as exc:
         print(f"Error: {exc}", file=sys.stderr)

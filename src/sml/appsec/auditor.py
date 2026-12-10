@@ -23,6 +23,14 @@ from typing import Any
 
 from ..data.contrastive_gate import _SEARCH_REPLACE_RE, _apply_search_replace_hunks, unicode_words
 from ..data.phase_segmenter import PhaseSegmenter
+from .pr_review import (
+    build_github_pr_review_payload,
+    filter_sinks_for_diff_and_baseline,
+    load_audit_baseline,
+    parse_git_diff_changed_lines,
+    post_github_pr_review,
+    write_audit_baseline,
+)
 from .scanner import (
     SKIP_DIR_NAMES,
     SinkCandidate,
@@ -30,6 +38,13 @@ from .scanner import (
     scan_repository_sinks,
 )
 from .ts_scanner import iter_ts_source_files
+from .ts_verifier import (
+    build_ts_audit_prompt,
+    inspect_ts_test_safety,
+    is_ts_js_path,
+    resolve_sandbox_node_bin,
+    verify_ts_repo_patch_candidate,
+)
 
 APPSEC_SCHEMA_VERSION = "tenet.appsec.v1"
 
@@ -208,12 +223,54 @@ def _module_import_from_rel_path(rel_path: str) -> str:
     return joined.replace("/", ".")
 
 
+_RUNNABLE_PYTHON_CACHE: dict[str, bool] = {}
+
+
+def _is_runnable_python(bin_path: str | Path) -> bool:
+    """Return True only if ``bin_path`` is executable and can start (`python -c import sys`).
+
+    Results are memoized per ``(resolved path, mtime_ns)`` so auditing many sinks against the
+    same interpreter does not re-spawn a subprocess for every candidate.
+    """
+    p = Path(bin_path)
+    try:
+        if not p.is_file() or not os.access(str(p), os.X_OK):
+            return False
+        cache_key = f"{p.resolve()!s}:{p.stat().st_mtime_ns}"
+    except OSError:
+        return False
+    cached = _RUNNABLE_PYTHON_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+    try:
+        proc = subprocess.run(
+            [str(p), "-c", "import sys"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=2.0,
+            check=False,
+        )
+        runnable = proc.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        runnable = False
+    _RUNNABLE_PYTHON_CACHE[cache_key] = runnable
+    return runnable
+
+
 def resolve_sandbox_python_bin(target_root: Path, python_bin: str | Path | None = None) -> str:
-    """Resolve sandbox Python (`--python-bin` > target `.venv/bin/python` > `sys.executable`)."""
+    """Resolve sandbox Python: `--python-bin` > repo venv > `TENET_SANDBOX_FALLBACK_PYTHON` > sys.
+
+    Every candidate is probed with ``_is_runnable_python`` so broken host symlinks or macOS
+    Mach-O binaries bind-mounted inside Linux Docker are skipped instead of crashing the sandbox.
+    """
     if python_bin is not None and str(python_bin).strip():
         explicit = Path(os.path.abspath(str(Path(python_bin).expanduser())))
         if not explicit.is_file():
             raise FileNotFoundError(f"--python-bin executable does not exist: {python_bin}")
+        if not _is_runnable_python(explicit):
+            raise ValueError(
+                f"--python-bin executable is not runnable on this platform: {python_bin}"
+            )
         return str(explicit)
     repo_dir = target_root if target_root.is_dir() else target_root.parent
     for cand in (
@@ -221,7 +278,14 @@ def resolve_sandbox_python_bin(target_root: Path, python_bin: str | Path | None 
         repo_dir / "venv" / "bin" / "python",
         repo_dir / ".venv" / "Scripts" / "python.exe",
     ):
-        if cand.is_file():
+        if _is_runnable_python(cand):
+            return os.path.abspath(str(cand))
+    fallback_env = os.environ.get("TENET_SANDBOX_FALLBACK_PYTHON", "").strip()
+    fallbacks = [Path("/opt/tenet-sandbox-venv/bin/python")]
+    if fallback_env:
+        fallbacks.insert(0, Path(fallback_env))
+    for cand in fallbacks:
+        if _is_runnable_python(cand):
             return os.path.abspath(str(cand))
     return sys.executable
 
@@ -247,6 +311,8 @@ def _slice_large_file_for_prompt(
 
 def build_audit_prompt(candidate: SinkCandidate, file_source: str) -> str:
     """Construct the closed-loop White-Box Source-to-Patch prompt for a candidate sink."""
+    if is_ts_js_path(candidate.rel_path):
+        return build_ts_audit_prompt(candidate, file_source, _slice_large_file_for_prompt)
     mod_import = _module_import_from_rel_path(candidate.rel_path)
     bounded_src = _slice_large_file_for_prompt(
         file_source, candidate.start_line, candidate.end_line
@@ -601,11 +667,16 @@ def _parse_completion_artifacts(
             return None, None, f"patch_target_mismatch:{p_path}"
         patch_raw = _strip_fence(fw.group(2))
 
-    repro_issues = inspect_test_ast_safety(
-        repro_code,
-        require_test_fn=True,
-        expected_rel_path=expected_rel_path,
-    )
+    is_ts = is_ts_js_path(expected_rel_path)
+    if is_ts:
+        ts_issues = inspect_ts_test_safety(repro_code, expected_rel_path=expected_rel_path)
+        repro_issues = list(ts_issues)
+    else:
+        repro_issues = inspect_test_ast_safety(
+            repro_code,
+            require_test_fn=True,
+            expected_rel_path=expected_rel_path,
+        )
     if repro_issues:
         return None, None, f"reproducer_unsafe:{repro_issues[0]}"
 
@@ -633,6 +704,11 @@ def _parse_completion_artifacts(
     except ValueError as exc:
         return None, None, f"hunk_error:{exc}"
 
+    if is_ts:
+        if re.search(r"(?<![\w$.])(eval|new\s+Function)\s*\(", patched_src):
+            return None, None, "patched_unsafe_call:eval"
+        return repro_code, patched_src, ""
+
     try:
         patched_tree = ast.parse(patched_src)
     except SyntaxError as exc:
@@ -648,6 +724,66 @@ def _parse_completion_artifacts(
     return repro_code, patched_src, ""
 
 
+def _verify_ts_candidate(
+    target_root: Path,
+    candidate: SinkCandidate,
+    original_source: str,
+    completion: str,
+    *,
+    attempt_idx: int = 1,
+    timeout_sec: float = 5.0,
+    node_bin: str | Path | None = None,
+) -> tuple[VerifiedFinding | None, str]:
+    """Run Node 22+ sandbox RED -> GREEN verification for one TS/JS candidate."""
+    resolved_node = resolve_sandbox_node_bin(node_bin)
+    if resolved_node is None:
+        return None, "env_missing_dependency:node"
+    repro_code, patched_src, parse_err = _parse_completion_artifacts(
+        completion, candidate.rel_path, original_source
+    )
+    if repro_code is None or patched_src is None:
+        return None, parse_err or "invalid_completion_artifacts"
+    payload, err = verify_ts_repo_patch_candidate(
+        target_root,
+        candidate,
+        original_source,
+        repro_code,
+        patched_src,
+        attempt_idx=attempt_idx,
+        timeout_sec=timeout_sec,
+        node_bin=resolved_node,
+    )
+    if payload is None:
+        return None, err or "ts_verification_failed"
+    if isinstance(payload, VerifiedFinding):
+        return payload, ""
+    if hasattr(payload, "to_dict"):
+        data = payload.to_dict()
+    elif isinstance(payload, dict):
+        data = payload
+    else:
+        return None, "ts_verification_invalid_payload"
+    return (
+        VerifiedFinding(
+            finding_id=str(
+                data.get("finding_id") or candidate.candidate_id.replace("sink_", "vuln_")
+            ),
+            candidate_id=str(data.get("candidate_id") or candidate.candidate_id),
+            rel_path=str(data.get("rel_path") or candidate.rel_path),
+            function_name=str(data.get("function_name") or candidate.function_name),
+            cwe_id=str(data.get("cwe_id") or candidate.cwe_id),
+            vuln_family=str(data.get("vuln_family") or candidate.vuln_family),
+            status=str(data.get("status") or "verified"),
+            unified_diff=str(data.get("unified_diff") or ""),
+            reproducer_test=str(data.get("reproducer_test") or ""),
+            baseline_repo_tests_checked=int(data.get("baseline_repo_tests_checked") or 0),
+            regressions_count=int(data.get("regressions_count") or 0),
+            attempt_used=int(data.get("attempt_used") or attempt_idx),
+        ),
+        "",
+    )
+
+
 def verify_repo_patch_candidate(
     target_root: Path,
     candidate: SinkCandidate,
@@ -657,8 +793,20 @@ def verify_repo_patch_candidate(
     attempt_idx: int = 1,
     timeout_sec: float = 5.0,
     python_bin: str | Path | None = None,
+    node_bin: str | Path | None = None,
 ) -> tuple[VerifiedFinding | None, str]:
     """Verify one `<reproducer_test>` + `<patch>` candidate in an isolated repo copy."""
+    if is_ts_js_path(candidate.rel_path):
+        return _verify_ts_candidate(
+            target_root,
+            candidate,
+            original_source,
+            completion,
+            attempt_idx=attempt_idx,
+            timeout_sec=timeout_sec,
+            node_bin=node_bin,
+        )
+
     py_exec = resolve_sandbox_python_bin(target_root, python_bin)
     repro_code, patched_src, err = _parse_completion_artifacts(
         completion, candidate.rel_path, original_source
@@ -781,6 +929,9 @@ def verify_repo_patch_candidate(
 
 def render_ghsa_advisory_markdown(finding: VerifiedFinding) -> str:
     """Render a ready-to-submit GitHub Security Advisory (GHSA / CVE) disclosure report."""
+    is_ts = is_ts_js_path(finding.rel_path)
+    runner = "node --test" if is_ts else "pytest"
+    fence = "typescript" if is_ts else "python"
     return (
         f"# Security Advisory Draft: {finding.cwe_id} (`{finding.vuln_family}`) "
         f"in `{finding.rel_path}` (`{finding.function_name}`)\n\n"
@@ -788,10 +939,10 @@ def render_ghsa_advisory_markdown(finding: VerifiedFinding) -> str:
         f"Static sink analysis and isolated sandbox verification confirmed a `{finding.cwe_id}` "
         f"(`{finding.vuln_family}`) vulnerability in `{finding.rel_path}` "
         f"(`{finding.function_name}`).\n\n"
-        "## Minimal Offline Reproducer (`pytest`)\n"
+        f"## Minimal Offline Reproducer (`{runner}`)\n"
         "The unit test below fails with `AssertionError` on the unpatched module and passes "
         "cleanly once the patch below is applied:\n\n"
-        f"```python\n{finding.reproducer_test.rstrip()}\n```\n\n"
+        f"```{fence}\n{finding.reproducer_test.rstrip()}\n```\n\n"
         "## Suggested Minimal Patch (`git apply`)\n"
         f"```diff\n{finding.unified_diff.rstrip()}\n```\n\n"
         "## Regression Verification\n"
@@ -879,12 +1030,15 @@ def render_github_pr_comment_markdown(report: dict[str, Any]) -> str:
 
     for vf in verified:
         rel_path = vf["rel_path"]
+        ts_vf = is_ts_js_path(rel_path)
+        runner = "node --test" if ts_vf else "pytest"
+        fence = "typescript" if ts_vf else "python"
         parts.extend(
             [
                 f"### {vf['finding_id']} — {vf['cwe_id']} in `{rel_path}` "
                 f"(`{vf['function_name']}`)",
                 "",
-                "Verified offline in sandbox: **RED** pytest reproducer -> **GREEN** minimal "
+                f"Verified offline in sandbox: **RED** {runner} reproducer -> **GREEN** minimal "
                 f"patch (`{vf['regressions_count']}` regressions across "
                 f"`{vf['baseline_repo_tests_checked']}` baseline tests).",
                 "",
@@ -918,9 +1072,9 @@ def render_github_pr_comment_markdown(report: dict[str, Any]) -> str:
         repro = str(vf.get("reproducer_test", "")).strip()
         parts.extend(
             [
-                "<details><summary>Offline pytest reproducer</summary>",
+                f"<details><summary>Offline {runner} reproducer</summary>",
                 "",
-                "```python",
+                f"```{fence}",
                 repro,
                 "```",
                 "",
@@ -1058,6 +1212,15 @@ def audit_repository(
     pr_comment_out: str | Path | None = None,
     generator_fn: Callable[[str, int], str] | None = None,
     all_sinks: bool = False,
+    node_bin: str | Path | None = None,
+    diff_base: str | None = None,
+    baseline_file: str | Path | None = None,
+    write_baseline_file: str | Path | None = None,
+    github_repo: str | None = None,
+    github_pr: int | None = None,
+    github_token: str | None = None,
+    github_commit_sha: str | None = None,
+    github_api_url: str = "https://api.github.com",
 ) -> dict[str, Any]:
     """Scan a file/repo, verify patches in sandbox, and emit training-loop telemetry."""
     target_path = Path(target).resolve()
@@ -1072,7 +1235,31 @@ def audit_repository(
             iter_ts_source_files(target_path)
         )
     sniper_mode = not bool(all_sinks)
-    sinks = scan_repository_sinks(target_path, sniper_only=sniper_mode)[: max(0, int(max_findings))]
+    all_sinks_found = scan_repository_sinks(target_path, sniper_only=sniper_mode)
+
+    if write_baseline_file is not None:
+        write_audit_baseline(write_baseline_file, all_sinks_found)
+
+    resolved_baseline = baseline_file
+    if resolved_baseline is None and target_path.is_dir():
+        default_baseline = target_path / ".tenet-baseline.json"
+        if default_baseline.is_file():
+            resolved_baseline = default_baseline
+    baseline_ids: set[str] = set()
+    if resolved_baseline is not None:
+        baseline_ids = load_audit_baseline(resolved_baseline)
+
+    changed_lines: dict[str, set[int]] | None = None
+    if diff_base:
+        repo_root = target_path if target_path.is_dir() else target_path.parent
+        changed_lines = parse_git_diff_changed_lines(repo_root, diff_base)
+
+    filtered_sinks = filter_sinks_for_diff_and_baseline(
+        all_sinks_found,
+        changed_lines=changed_lines,
+        baseline_ids=baseline_ids,
+    )
+    sinks = list(filtered_sinks)[: max(0, int(max_findings))]
 
     gen = generator_fn or (
         lambda prompt, idx: openai_chat_generator(
@@ -1110,8 +1297,8 @@ def audit_repository(
 
     if not scan_only and sinks:
         for sink in sinks:
-            if not sink.rel_path.endswith(".py"):
-                unverified_reasons[sink.candidate_id] = "ts_scan_only_candidate"
+            if not sink.rel_path.endswith(".py") and not is_ts_js_path(sink.rel_path):
+                unverified_reasons[sink.candidate_id] = "unsupported_source_extension"
                 continue
             src_file = target_path if target_path.is_file() else (target_path / sink.rel_path)
             original_source = src_file.read_text(encoding="utf-8")
@@ -1132,6 +1319,7 @@ def audit_repository(
                     attempt_idx=attempt + 1,
                     timeout_sec=timeout_sec,
                     python_bin=resolved_py,
+                    node_bin=node_bin,
                 )
                 elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
                 latencies_ms.append(elapsed_ms)
@@ -1293,7 +1481,8 @@ def audit_repository(
             adv_dir.mkdir(exist_ok=True)
         for vf in verified:
             (patches_dir / f"{vf.finding_id}.patch").write_text(vf.unified_diff, encoding="utf-8")
-            (repros_dir / f"test_repro_{vf.finding_id}.py").write_text(
+            repro_suffix = ".test.ts" if is_ts_js_path(vf.rel_path) else ".py"
+            (repros_dir / f"test_repro_{vf.finding_id}{repro_suffix}").write_text(
                 vf.reproducer_test, encoding="utf-8"
             )
             (adv_dir / f"{vf.finding_id}_ghsa.md").write_text(
@@ -1330,6 +1519,27 @@ def audit_repository(
         pr_comment_path = Path(pr_comment_out)
         pr_comment_path.parent.mkdir(parents=True, exist_ok=True)
         pr_comment_path.write_text(render_github_pr_comment_markdown(report), encoding="utf-8")
+
+    if github_repo and github_pr and github_token:
+        payload = build_github_pr_review_payload(
+            report,
+            commit_id=github_commit_sha,
+            changed_lines=changed_lines,
+            suggestion_extractor=_extract_first_hunk_suggestion,
+        )
+        try:
+            review_resp = post_github_pr_review(
+                repo_slug=github_repo,
+                pr_number=int(github_pr),
+                token=github_token,
+                payload=payload,
+                api_url=github_api_url,
+            )
+        except TypeError:
+            review_resp = post_github_pr_review(
+                github_repo, int(github_pr), github_token, payload, github_api_url
+            )
+        report["github_pr_review"] = review_resp
 
     if sarif_out is not None:
         sarif_path = Path(sarif_out)

@@ -26,7 +26,20 @@ from .flywheel import (
     submit_pending_ghsa,
     sync_flywheel_datasets,
 )
+from .pr_review import (
+    build_github_pr_review_payload,
+    filter_sinks_for_diff_and_baseline,
+    load_audit_baseline,
+    parse_git_diff_changed_lines,
+    post_github_pr_review,
+    write_audit_baseline,
+)
 from .scanner import SinkCandidate, iter_python_source_files, scan_python_sinks
+from .ts_verifier import (
+    inspect_ts_test_safety,
+    is_ts_js_path,
+    resolve_sandbox_node_bin,
+)
 
 __all__ = [
     "APPSEC_SCHEMA_VERSION",
@@ -41,17 +54,26 @@ __all__ = [
     "apply_unified_diff_to_text",
     "audit_repository",
     "build_audit_prompt",
+    "build_github_pr_review_payload",
     "classify_failure_bucket",
     "detect_spdx_license",
     "discover_verified_hunts",
     "export_sarif_report",
     "extract_patch_targets",
+    "filter_sinks_for_diff_and_baseline",
     "inspect_test_ast_safety",
+    "inspect_ts_test_safety",
+    "is_ts_js_path",
     "iter_python_source_files",
+    "load_audit_baseline",
+    "parse_git_diff_changed_lines",
+    "post_github_pr_review",
     "probe_public_disclosure",
     "render_ghsa_advisory_markdown",
+    "resolve_sandbox_node_bin",
     "scan_python_sinks",
     "submit_pending_ghsa",
     "sync_flywheel_datasets",
     "verify_repo_patch_candidate",
+    "write_audit_baseline",
 ]

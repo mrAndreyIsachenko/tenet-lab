@@ -327,8 +327,8 @@ def _block_name(m: re.Match[str], kind: str) -> str:
     return m.group(1)
 
 
-def _extract_blocks(text: str) -> list[tuple[int, int, str, str, str]]:
-    blocks: list[tuple[int, int, str, str, str]] = []
+def _extract_blocks(text: str) -> list[tuple[int, int, str, str, str, str]]:
+    blocks: list[tuple[int, int, str, str, str, str]] = []
     seen: set[tuple[int, int]] = set()
     for rx, kind in _BLOCK_PATTERNS:
         for m in rx.finditer(text):
@@ -363,8 +363,32 @@ def _extract_blocks(text: str) -> list[tuple[int, int, str, str, str]]:
             seen.add((start_line, end_line))
             entrypoint = kind in {"tool", "handler", "route"} or name in _HTTP_VERBS
             exposure = "entrypoint" if entrypoint else "service"
-            blocks.append((start_line, end_line, name, exposure, text[brace : close + 1]))
+            full_snippet = text[m.start() : close + 1][:1200]
+            blocks.append(
+                (start_line, end_line, name, exposure, text[brace : close + 1], full_snippet)
+            )
     return blocks
+
+
+def _extract_ts_repo_precedent(
+    blocks: list[tuple[int, int, str, str, str, str]], cwe_id: str
+) -> str:
+    """Return first already-guarded block snippet as precedent, or empty string."""
+    guards: dict[str, list[tuple[str, ...]]] = {
+        "CWE-22": [("path.resolve", ".startsWith(")],
+        "CWE-78": [("execFile", "["), ("spawn(", "[")],
+        "CWE-89": [("$1",), ("?",)],
+        "CWE-918": [("new URL(", "hostname"), ("new URL(", "allow")],
+    }
+    specs = guards.get(cwe_id)
+    if specs is None:
+        return ""
+    for _start, _end, _name, _exposure, _body, snippet in blocks:
+        if cwe_id == "CWE-89" and ("${" in snippet or _SQL_CALL_RE.search(snippet) is None):
+            continue
+        if any(all(token in snippet for token in spec) for spec in specs):
+            return snippet[:600]
+    return ""
 
 
 def _is_cli_file(rel_path: str, text: str) -> bool:
@@ -394,12 +418,14 @@ def scan_typescript_sinks(
         except (OSError, UnicodeDecodeError):
             continue
         cli_file = _is_cli_file(rel_path, text)
-        for start, end, name, exposure, body in _extract_blocks(text):
+        blocks = _extract_blocks(text)
+        for start, end, name, exposure, body, full_snippet in blocks:
             if exposure != "entrypoint":
                 exposure = "cli" if cli_file else "service"
             if sniper_directory and exposure == "cli":
                 continue
             for cwe_id, family, conf, summary, sink_line in _detect(body, start):
+                precedent = _extract_ts_repo_precedent(blocks, cwe_id)
                 digest = hashlib.sha256(
                     f"{rel_path}:{name}:{cwe_id}:{sink_line}".encode()
                 ).hexdigest()[:10]
@@ -415,7 +441,8 @@ def scan_typescript_sinks(
                         confidence=conf,
                         summary=summary,
                         sink_line=sink_line,
-                        entrypoint_snippet=body[:1200],
+                        entrypoint_snippet=full_snippet,
+                        repo_precedent_snippet=precedent,
                         exposure=exposure,
                     )
                 )

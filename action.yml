@@ -30,6 +30,22 @@ inputs:
     description: "Include local CLI/argparse scripts and benchmark directories in AST triage."
     required: false
     default: "false"
+  diff-base:
+    description: "Optional git base ref (branch/SHA) limiting the audit to diff-touched lines."
+    required: false
+    default: ""
+  baseline-file:
+    description: "Optional known-sinks baseline JSON file excluded from the audit."
+    required: false
+    default: ""
+  post-pr-review:
+    description: "Post a GitHub PR review with 1-click patch suggestions when 'true'."
+    required: false
+    default: "false"
+  github-token:
+    description: "GitHub token used to post the PR review (falls back to GITHUB_TOKEN env)."
+    required: false
+    default: ""
   pr-comment-file:
     description: "Optional output path for GitHub PR Markdown report with 1-click patch suggestions."
     required: false
@@ -70,6 +86,10 @@ runs:
         INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
         INPUT_ALL_SINKS: ${{ inputs.all-sinks }}
         INPUT_PR_COMMENT_FILE: ${{ inputs.pr-comment-file }}
+        INPUT_DIFF_BASE: ${{ inputs.diff-base }}
+        INPUT_BASELINE_FILE: ${{ inputs.baseline-file }}
+        INPUT_POST_PR_REVIEW: ${{ inputs.post-pr-review }}
+        INPUT_GITHUB_TOKEN: ${{ inputs.github-token }}
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
         INPUT_VERSION: ${{ inputs.version }}
       run: |
@@ -92,6 +112,18 @@ runs:
         fi
         if [ -n "$INPUT_PR_COMMENT_FILE" ]; then
           ARGS+=(--pr-comment-out "$INPUT_PR_COMMENT_FILE")
+        fi
+        if [ -n "$INPUT_DIFF_BASE" ]; then
+          ARGS+=(--diff "$INPUT_DIFF_BASE")
+        fi
+        if [ -n "$INPUT_BASELINE_FILE" ]; then
+          ARGS+=(--baseline "$INPUT_BASELINE_FILE")
+        fi
+        if [ "$INPUT_POST_PR_REVIEW" = "true" ]; then
+          ARGS+=(--post-github-review)
+          if [ -n "$INPUT_GITHUB_TOKEN" ]; then
+            export GITHUB_TOKEN="$INPUT_GITHUB_TOKEN"
+          fi
         fi
         if [ "$INPUT_SCAN_ONLY" = "true" ]; then
           ARGS+=(--scan-only)
