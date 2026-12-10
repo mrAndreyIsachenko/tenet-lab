@@ -71,7 +71,7 @@
         "offers": {
           "@type": "AggregateOffer",
           "lowPrice": "0",
-          "highPrice": "149",
+          "highPrice": "49",
           "priceCurrency": "USD"
         }
       },
@@ -297,6 +297,57 @@
       grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
       gap: 14px;
     }
+    .pricing-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+      gap: 14px;
+      align-items: stretch;
+    }
+    .pricing-grid .card {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      margin-bottom: 0;
+    }
+    .card-featured {
+      border-color: var(--accent);
+      box-shadow: 0 2px 10px rgba(26, 54, 93, 0.06);
+    }
+    .billing-switch {
+      display: inline-flex;
+      border: 1px solid #c2d1e5;
+      border-radius: 5px;
+      overflow: hidden;
+      margin: 2px 0 6px;
+      align-self: flex-start;
+    }
+    .billing-switch button {
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border: none;
+      background: var(--accent-soft);
+      color: var(--accent);
+      cursor: pointer;
+    }
+    .billing-switch button[aria-pressed="true"] {
+      background: var(--accent);
+      color: #ffffff;
+    }
+    .enterprise-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 16px;
+      margin-top: 14px;
+      padding: 13px 18px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 13.5px;
+    }
     .price-tag {
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 18px;
@@ -384,8 +435,8 @@
         native <code>llama.cpp</code> <code>.gguf</code> LoRA compilers, and CKA-guided mixed-precision quantization across 3B–125B models.
       </p>
       <div class="nav-links">
-        <a href="#early-access">Free Credits &amp; Repo Audit ($0)</a>
         <a href="#pricing">Products &amp; Pricing</a>
+        <a href="#early-access">Free Credits &amp; Repo Audit ($0)</a>
         <a href="#advisories">Verified Advisories (11 GHSAs)</a>
         <a href="https://foundry.tenet-lab.org">Tenet Foundry Studio</a>
         <a href="https://pypi.org/project/tenet-lab/">PyPI (<code>pip install tenet-lab</code>)</a>
@@ -398,9 +449,89 @@
       </div>
     </header>
 
+    <section id="pricing">
+      <h2>Products &amp; Transparent Pricing (USD)</h2>
+      <div id="checkout-banner" class="modal-status" style="margin: 0 0 14px; font-size: 13.5px;"></div>
+      <div class="pricing-grid">
+        <div class="card">
+          <div>
+            <p class="paper-title">Community CLI &amp; Open Weights</p>
+            <p class="price-tag">$0 USD &middot; Apache-2.0</p>
+            <p style="font-size: 14px; margin: 0;">
+              Open-weight <code>Compact-Terse-Unslop</code> MoE &amp; Edge GGUFs (<code>4B–16B</code>, 96.5% 35B retention on 12–16&nbsp;GB VRAM) plus
+              <code>pip install tenet-lab</code> for zero-download MoE X-ray (<code>tenet inspect</code>), dataset linting, and AST triage.
+            </p>
+          </div>
+          <div>
+            <div class="pill-row" style="margin-top: 14px;">
+              <a class="pill-cta secondary" href="https://huggingface.co/tenet-lab">Open Weights (@tenet-lab) &rarr;</a>
+            </div>
+            <div class="pill-row" style="margin-top: 8px;">
+              <a class="pill" href="https://pypi.org/project/tenet-lab/">PyPI CLI</a>
+              <a class="pill" href="https://github.com/mrAndreyIsachenko/tenet-lab">GitHub Source</a>
+            </div>
+          </div>
+        </div>
+
+        <div class="card card-featured">
+          <div>
+            <p class="paper-title">AppSec Pro Pack (All 4 Models)</p>
+            <p class="price-tag">$49 USD &middot; One-Time</p>
+            <p style="font-size: 14px; margin: 0;">
+              Complete solo developer bundle with <strong>all 4 Stage-2 SwiGLU RLVR <code>.gguf</code> &amp; PEFT adapters</strong>
+              (<strong>Qwen Edge-4B</strong>, <strong>Gemma-4-E4B</strong>, <strong>Qwen Compact-16B</strong>, <strong>Gemma-4-14B</strong>),
+              offline <code>pytest</code> sandbox patcher Docker runner, and Roo Code / Cline / Aider configs (87.5% SecGym pass@4, 100% safe abstention, 11 verified GHSAs).
+            </p>
+          </div>
+          <div>
+            <div class="pill-row" style="margin-top: 14px;">
+              <button type="button" class="pill-cta" aria-label="Buy AppSec Pro Pack with all 4 models for $49 USD" onclick="openLicenseModal('pro_pack')">Buy Pro Pack (All 4 Models) &middot; $49 &rarr;</button>
+            </div>
+            <div class="pill-row" style="margin-top: 8px;">
+              <span class="pill">1 Developer &middot; All 4 Models</span>
+              <a class="pill" href="/refunds.html">14-Day Refund</a>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div>
+            <p class="paper-title">Team Air-Gapped CI</p>
+            <div class="billing-switch" role="group" aria-label="Team CI Billing Frequency">
+              <button id="toggle-team-monthly" type="button" aria-pressed="true" aria-label="Monthly billing at $249 per month" onclick="setTeamBilling('team_ci_monthly')">Monthly</button>
+              <button id="toggle-team-annual" type="button" aria-pressed="false" aria-label="Annual billing at $2,400 per year, save 20%" onclick="setTeamBilling('team_ci_annual')">Annual (Save 20%)</button>
+            </div>
+            <p id="team-ci-price" class="price-tag">$249/mo &middot; Unlimited Devs</p>
+            <p style="font-size: 14px; margin: 0;">
+              Flat <strong>per-cluster</strong> self-hosted GitHub Actions / GitLab CI runner (<strong>0&nbsp;KB</strong> code egress, &lt;&nbsp;4–12&nbsp;GB VRAM)
+              with continuous <code>v4.x</code> CWE &amp; MCP adapter updates, PR <code>--diff</code> remediation patches, and signed
+              <strong>SOC2 / HIPAA / ISO-27001 Air-Gap Receipts</strong>.
+            </p>
+          </div>
+          <div>
+            <div class="pill-row" style="margin-top: 14px;">
+              <button id="team-ci-cta" type="button" class="pill-cta" aria-label="Start Team Air-Gapped CI subscription" onclick="openTeamCiCheckout()">Start Team CI &middot; $249/mo &rarr;</button>
+            </div>
+            <div class="pill-row" style="margin-top: 8px;">
+              <span class="pill">Zero Per-Seat Tax</span>
+              <span class="pill">Unlimited Repos</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="enterprise-bar">
+        <div>
+          <strong>Enterprise Sovereign &amp; Custom MoE Compaction:</strong>
+          Private Stage-2 LoRA calibrated on internal auth/security helpers + named SLA (<strong>$9,600/yr</strong>) or 40–55% production MoE compaction (-50% GPU bill).
+        </div>
+        <button type="button" class="pill-cta secondary" aria-label="Request Sovereign Enterprise B2B Invoice" onclick="openLicenseModal('sovereign_annual')">Request B2B Invoice &rarr;</button>
+      </div>
+    </section>
+
     <section id="early-access">
-      <h2>Early Access, Free $15 Foundry Credits &amp; Free Repo Security Audit ($0 &middot; No Card Required)</h2>
-      <div class="card" style="border: 2px solid var(--accent);">
+      <h2>Try Free First — $15 Foundry Credits or 1-Repo Security Audit ($0 &middot; No Card)</h2>
+      <div class="card">
         <div class="pill-row" id="early-offer-tabs" role="tablist" aria-label="Early Access Offers">
           <button id="early-tab-foundry_credits_15" type="button" class="pill-cta" role="tab" aria-selected="true" aria-label="Select the $15 Free Foundry Credits and vote for the next MoE model offer" onclick="selectEarlyOffer('foundry_credits_15', true, true)">🎁 $15 Free Foundry Credits + Vote Next MoE</button>
           <button id="early-tab-free_repo_audit" type="button" class="pill-cta secondary" role="tab" aria-selected="false" aria-label="Select the Free Repo Security Audit and 30-day Team CI pilot offer" onclick="selectEarlyOffer('free_repo_audit', true, true)">🛡️ Free Repo Security Audit + 30d Team CI Pilot</button>
@@ -420,86 +551,6 @@
       </div>
     </section>
 
-    <section id="pricing">
-      <h2>Software Products, Cloud Workspace &amp; Transparent Pricing (USD)</h2>
-      <div id="checkout-banner" class="modal-status" style="margin: 0 0 14px; font-size: 13.5px;"></div>
-      <div class="grid">
-        <div class="card">
-          <p class="paper-title"><code>tenet-lab</code> Community CLI &amp; Open Weights</p>
-          <p class="price-tag">$0 USD &middot; Apache-2.0</p>
-          <p style="font-size: 14px; margin: 0;">
-            Open-source Python CLI for local dataset linting (<code>tenet lint</code>), over-refusal &amp; conciseness calibration,
-            ~35&nbsp;MB native <code>llama.cpp</code> <code>.gguf</code> LoRA export, and hybrid VRAM/RAM MoE offload planning.
-          </p>
-          <div class="pill-row">
-            <a class="pill" href="https://pypi.org/project/tenet-lab/">Install via PyPI</a>
-            <a class="pill" href="https://github.com/mrAndreyIsachenko/tenet-lab">Source Code</a>
-          </div>
-        </div>
-
-        <div class="card">
-          <p class="paper-title">Tenet AppSec Pro (Offline White-Box Patcher)</p>
-          <p class="price-tag">$39 – $149 USD &middot; One-Time License</p>
-          <p style="font-size: 14px; margin: 0;">
-            Self-hosted defensive DevSecOps Docker runner + Stage-2 SwiGLU RLVR weights in a 2&times;2 matrix (<strong>Qwen Edge-4B Pro</strong> &amp; <strong>Gemma-4-E4B Pro</strong> at <strong>$39 USD</strong>;
-            <strong>Qwen Compact-16B Pro</strong> &amp; <strong>Gemma-4-14B Pro</strong> at <strong>$49 USD</strong>; <strong>5-Seat Team Pack</strong> with all 4 models at <strong>$149 USD</strong>) generating verified <code>pytest</code> reproducers and minimal
-            <code>SEARCH/REPLACE</code> remediation patches offline (87.5% SecGym overall pass@4, 83.3% vuln_pass@4, 100% safe-twin abstention on n=16 [12 vuln, 4 paired safe twins]; 11 verified upstream GHSAs: 1 Critical, 8 High, 2 Medium).
-          </p>
-          <div class="pill-row">
-            <button type="button" class="pill-cta" onclick="openLicenseModal('edge_4b')">Buy Edge-4B Pro &middot; $39</button>
-            <button type="button" class="pill-cta" onclick="openLicenseModal('gemma4_e4b')">Buy Gemma-4-E4B Pro &middot; $39</button>
-            <button type="button" class="pill-cta" onclick="openLicenseModal('compact_16b')">Buy Compact-16B Pro &middot; $49</button>
-            <button type="button" class="pill-cta" onclick="openLicenseModal('gemma4_14b')">Buy Gemma-4-14B Pro &middot; $49</button>
-            <button type="button" class="pill-cta secondary" onclick="openLicenseModal('team_5seat')">Buy 5-Seat Team (All 4) &middot; $149</button>
-          </div>
-          <div class="pill-row" style="margin-top: 8px;">
-            <span class="pill">Instant Digital Delivery</span>
-            <a class="pill" href="/refunds.html">14-Day Refund Guarantee</a>
-          </div>
-        </div>
-
-        <div class="card">
-          <p class="paper-title">Tenet AppSec Pro — Team Air-Gapped CI &amp; Sovereign Subscriptions</p>
-          <p class="price-tag">$249/mo or $2,400/yr &middot; Zero Per-Seat Tax (Unlimited Devs &amp; Repos)</p>
-          <p style="font-size: 14px; margin: 0;">
-            Flat <strong>per-cluster</strong> self-hosted GitHub Actions / GitLab CI runner license
-            (<strong>0&nbsp;KB</strong> external code egress, runs on <strong>&lt; 4–12&nbsp;GB VRAM</strong>) with continuous
-            <code>v4.x</code> Stage-2 <code>.gguf</code> LoRA updates for new CWE &amp; MCP vulnerability vectors,
-            <code>--diff</code> PR remediation suggestions, and signed <strong>SOC2 / HIPAA / ISO-27001 Air-Gap Compliance Receipts</strong>.
-            At <strong>3–10&times; cheaper</strong> than per-committer cloud SAST (<code>$30–$138/dev/mo</code>), a 10-developer team pays one flat fee instead of ten seats.
-          </p>
-          <p style="font-size: 14px; margin: 10px 0 0;">
-            <strong>Sovereign tier ($9,600/yr):</strong> custom Stage-2 orthogonal <code>.gguf</code> LoRA calibrated via
-            <a href="https://foundry.tenet-lab.org">Tenet Foundry</a> on your internal company auth decorators and security helpers,
-            private container registry delivery, and a named SLA.
-          </p>
-          <div class="pill-row">
-            <button type="button" class="pill-cta" onclick="openLicenseModal('team_ci_monthly')">Start Team CI &middot; $249/mo</button>
-            <button type="button" class="pill-cta secondary" onclick="openLicenseModal('team_ci_annual')">Team CI Annual &middot; $2,400/yr (Save 20%)</button>
-            <button type="button" class="pill-cta" onclick="openLicenseModal('sovereign_annual')">Sovereign Enterprise &middot; $9,600/yr</button>
-          </div>
-          <div class="pill-row" style="margin-top: 8px;">
-            <span class="pill">Unlimited Developers &amp; Repositories</span>
-            <span class="pill">B2B Invoice &middot; $0 Today</span>
-          </div>
-        </div>
-
-        <div class="card">
-          <p class="paper-title"><a href="https://foundry.tenet-lab.org">Tenet Foundry</a> Cloud Credits</p>
-          <p class="price-tag">$10 / $50 / $200 USD &middot; Prepaid Packs</p>
-          <p style="font-size: 14px; margin: 0;">
-            Free browser-based JSONL dataset linter &amp; receipt generator; prepaid usage credits for batch contrastive dataset synthesis
-            (<strong>$0.008–$0.015/accepted row</strong>) and on-demand Stage-2 subspace-safe <code>.gguf</code> / PEFT LoRA compilation
-            (<strong>+$15–$29 USD</strong> add-on) with automatic escrow release if quality gates are not met.
-          </p>
-          <div class="pill-row">
-            <a class="pill" href="https://foundry.tenet-lab.org">Open Tenet Foundry</a>
-            <a class="pill" href="/terms.html">Acceptable Use Policy</a>
-          </div>
-        </div>
-      </div>
-    </section>
-
     <section id="software">
       <h2>Engineering CLI &amp; Controlled Benchmarks</h2>
       <div class="grid">
@@ -516,10 +567,10 @@ tenet Qwen/Qwen3-8B --load-in-4bit --export-lora --lora-format gguf
 tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
         </div>
         <div class="card">
-          <p class="paper-title">Open Benchmarks, Datasets &amp; Companion Tools</p>
-          <p class="meta"><a href="https://foundry.tenet-lab.org">foundry.tenet-lab.org</a> &middot; Public Apache-2.0 / CC-BY-4.0 Artifacts</p>
+          <p class="paper-title">Tenet Foundry Studio &amp; Public Artifacts</p>
+          <p class="meta"><a href="https://foundry.tenet-lab.org">foundry.tenet-lab.org</a> &middot; Cloud LoRA Studio &amp; Apache-2.0 / CC-BY-4.0 Releases</p>
           <ul class="clean" style="font-size: 14px;">
-            <li><a href="https://foundry.tenet-lab.org">Tenet Foundry: Contrastive SFT/DPO Dataset Linter &amp; LoRA Studio</a></li>
+            <li><a href="https://foundry.tenet-lab.org">Tenet Foundry: Browser JSONL Linter, Contrastive Synthesis &amp; Subspace-Safe LoRA Compiler</a></li>
             <li><a href="https://huggingface.co/datasets/mr-andrey-isachenko/Tenet-Contrast-TriAnchor">Tenet-Contrast-TriAnchor Calibration Corpus</a></li>
             <li><a href="https://huggingface.co/datasets/mr-andrey-isachenko/Tenet-Incident-SQL-RLVR">Tenet-Incident-SQL-RLVR (10K DuckDB Diagnostics)</a></li>
             <li><a href="https://huggingface.co/tenet-lab/Tenet-Qwen3.6-16B-A3B-Compact-Terse-Unslop-v4-GGUF">Tenet Compact-16B-A3B-v4 (REAP/HOPE 9.74 GiB CKA-GGUF, 96.5% Retention)</a></li>
@@ -884,20 +935,16 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
       <button type="button" class="modal-close" aria-label="Close" onclick="closeLicenseModal()">&times;</button>
     </div>
     <p style="font-size: 13.5px; color: var(--muted); margin: 0 0 8px;">
-      Automated card checkout activates shortly (<strong>$0 charged today</strong>). Enter your email below to lock your launch price (<span id="license-preorder-price">$31.20 USD</span>) and receive your direct download &amp; license link first — for Team Air-Gapped CI / Sovereign tiers we reply with subscription activation and a B2B invoice.
+      Automated card checkout activates shortly (<strong>$0 charged today</strong>). Enter your email below to lock your launch price (<span id="license-preorder-price">$39.20 USD</span>) and receive your direct download &amp; license link first — for Team Air-Gapped CI / Sovereign tiers we reply with subscription activation and a B2B invoice.
     </p>
     <form id="license-form" onsubmit="submitLicenseRequest(event)">
       <div class="modal-field">
         <label for="license-tier"><strong>License Tier</strong></label>
         <select id="license-tier" name="license_tier" aria-label="License Tier" onchange="onTierSelectChange()">
-          <option value="edge_4b">Edge-4B SwiGLU AppSec Pro (v4.0) — $39 USD (Pre-order: $31.20)</option>
-          <option value="gemma4_e4b">Gemma-4-E4B SwiGLU AppSec Pro (v4.0) — $39 USD (Pre-order: $31.20)</option>
-          <option value="compact_16b">Compact-16B-A3B AppSec Pro (v4.0) — $49 USD (Pre-order: $39.20)</option>
-          <option value="gemma4_14b">Gemma-4-14B-A4B Compact AppSec Pro (v4.0) — $49 USD (Pre-order: $39.20)</option>
-          <option value="team_5seat">5-Seat Team AppSec Pro Pack (v4.0) — $149 USD (Pre-order: $119.20)</option>
+          <option value="pro_pack">AppSec Pro Pack (All 4 Models, v4.0) — $49 USD (Pre-order: $39.20)</option>
           <option value="team_ci_monthly">Team Air-Gapped CI Subscription — $249/mo (Unlimited Devs)</option>
-          <option value="team_ci_annual">Team Air-Gapped CI Subscription — $2,400/yr (Unlimited Devs)</option>
-          <option value="sovereign_annual">Sovereign Enterprise Subscription — $9,600/yr (Custom Foundry LoRA + SLA)</option>
+          <option value="team_ci_annual">Team Air-Gapped CI Subscription — $2,400/yr (Save 20%, Unlimited Devs)</option>
+          <option value="sovereign_annual">Sovereign Enterprise (B2B Invoice) — $9,600/yr (Custom Foundry LoRA + SLA)</option>
         </select>
       </div>
       <p id="license-tier-desc" style="font-size: 12.5px; color: var(--muted); margin: 8px 0 0;"></p>
@@ -920,45 +967,23 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
   <script>
     const FOUNDRY_BILLING_API = "https://foundry.tenet-lab.org/api/v1/billing";
     const CREEM_CHECKOUT_URLS = {
-      edge_4b: "",
-      gemma4_e4b: "",
-      compact_16b: "",
-      gemma4_14b: "",
-      team_5seat: "",
+      pro_pack: "",
       team_ci_monthly: "",
-      team_ci_annual: "",
-      sovereign_annual: ""
+      team_ci_annual: ""
+    };
+    const LEGACY_TIER_ALIASES = {
+      edge_4b: "pro_pack",
+      gemma4_e4b: "pro_pack",
+      compact_16b: "pro_pack",
+      gemma4_14b: "pro_pack",
+      team_5seat: "pro_pack"
     };
     const TIER_CATALOG = {
-      edge_4b: {
-        label: "Tenet Edge-4B SwiGLU AppSec Pro v4.0 ($39 USD)",
-        priceUsd: 39,
-        preorderUsd: "31.20",
-        artifact: "tenet_edge_4b_appsec_pro_v4.zip (114 MB): 128-module SwiGLU Stage-2 RLVR .gguf & PEFT adapters (Qwen3.5-4B, 87.5% pass@4, 100% safe abstention), offline DevSecOps Docker runner, Aider/Cline/Roo Code/OpenCode configs."
-      },
-      gemma4_e4b: {
-        label: "Tenet Gemma-4-E4B SwiGLU AppSec Pro v4.0 ($39 USD)",
-        priceUsd: 39,
-        preorderUsd: "31.20",
-        artifact: "tenet_gemma4_e4b_appsec_pro_v4.zip (155 MB): US/EU Apache-2.0 168-module SwiGLU Stage-2 RLVR .gguf & PEFT adapters for Gemma-4-E4B (6–8 GB laptops/Macs), offline Docker runner, IDE configs."
-      },
-      compact_16b: {
-        label: "Tenet Compact-16B-A3B AppSec Pro v4.0 ($49 USD)",
+      pro_pack: {
+        label: "Tenet AppSec Pro Pack (All 4 Models, v4.0 — $49 USD)",
         priceUsd: 49,
         preorderUsd: "39.20",
-        artifact: "tenet_compact_16b_appsec_pro_v4.zip (30 MB): Stage-2 RLVR .gguf & PEFT adapters (Qwen3.6-16B-A3B) for 12–16 GB VRAM / 16–24 GB Mac, offline Docker runner, IDE configs."
-      },
-      gemma4_14b: {
-        label: "Tenet Gemma-4-14B-A4B Compact AppSec Pro v4.0 ($49 USD)",
-        priceUsd: 49,
-        preorderUsd: "39.20",
-        artifact: "tenet_gemma4_14b_appsec_pro_v4.zip (57 MB): 120-module SwiGLU Stage-2 RLVR .gguf & PEFT adapters for REAP K=72 Gemma-4-14B-A4B (100% safe abstention), offline Docker runner, IDE configs."
-      },
-      team_5seat: {
-        label: "Tenet AppSec Pro 5-Seat Team Pack v4.0 ($149 USD)",
-        priceUsd: 149,
-        preorderUsd: "119.20",
-        artifact: "tenet_team_appsec_pro_v4_pack.zip (355 MB): Up to 5 seats including all four 2x2 Pro bundles (Qwen Edge-4B, US/EU Gemma-4-E4B, Qwen Compact-16B-A3B, and US/EU Gemma-4-14B-A4B), offline Docker runner, and commercial invoice."
+        artifact: "tenet_appsec_pro_v4_all4_pack.zip (355 MB): All four Stage-2 SwiGLU RLVR .gguf & PEFT adapters (Qwen Edge-4B, US/EU Gemma-4-E4B, Qwen Compact-16B-A3B, and US/EU Gemma-4-14B-A4B), offline pytest verification Docker runner, and Roo Code / Cline / Aider / OpenCode configs for 1 developer."
       },
       team_ci_monthly: {
         label: "Tenet AppSec Pro Team Air-Gapped CI Subscription (Monthly, $249/mo)",
@@ -977,18 +1002,51 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
         artifact: "12 months of the flat per-cluster Team Air-Gapped CI runner license (0 KB external code egress, < 4–12 GB VRAM), continuous v4.x Stage-2 .gguf LoRA updates for new CWE/MCP vectors, --diff PR remediation suggestions, signed SOC2 / HIPAA / ISO-27001 Air-Gap Compliance Receipts, unlimited developers and repositories, B2B annual invoice."
       },
       sovereign_annual: {
-        label: "Tenet AppSec Pro Sovereign Enterprise Subscription ($9,600/yr)",
+        label: "Tenet AppSec Pro Sovereign Enterprise (B2B Invoice, $9,600/yr)",
         priceUsd: 9600,
         preorderUsd: "9,600.00",
         billingSuffix: "/yr",
         isSubscription: true,
-        artifact: "Everything in Team Air-Gapped CI plus a custom Stage-2 orthogonal .gguf LoRA calibrated via Tenet Foundry on your internal company auth decorators and security helpers, private container registry delivery, and a named availability SLA."
+        isInvoiceOnly: true,
+        artifact: "Everything in Team Air-Gapped CI plus a custom Stage-2 orthogonal .gguf LoRA calibrated via Tenet Foundry on your internal company auth decorators and security helpers, private container registry delivery, and a named availability SLA (billed via direct B2B invoice)."
       }
     };
     const CREEM_TEST_URLS = {};
+    let activeTeamBillingTier = "team_ci_monthly";
     let currentIntentId = "";
     let currentIntentTier = "";
     let pendingIntentPromise = null;
+
+    function resolveTierKey(rawTier) {
+      if (rawTier in TIER_CATALOG) return rawTier;
+      if (rawTier in LEGACY_TIER_ALIASES) return LEGACY_TIER_ALIASES[rawTier];
+      return "pro_pack";
+    }
+
+    function setTeamBilling(tier) {
+      activeTeamBillingTier = tier === "team_ci_annual" ? "team_ci_annual" : "team_ci_monthly";
+      const isAnnual = activeTeamBillingTier === "team_ci_annual";
+      const monthlyBtn = document.getElementById("toggle-team-monthly");
+      const annualBtn = document.getElementById("toggle-team-annual");
+      const priceEl = document.getElementById("team-ci-price");
+      const ctaEl = document.getElementById("team-ci-cta");
+      if (monthlyBtn) monthlyBtn.setAttribute("aria-pressed", isAnnual ? "false" : "true");
+      if (annualBtn) annualBtn.setAttribute("aria-pressed", isAnnual ? "true" : "false");
+      if (priceEl) {
+        priceEl.innerHTML = isAnnual
+          ? "$2,400/yr <span style=\"font-size:13px;font-weight:500;color:var(--muted);\">($200/mo)</span> &middot; Unlimited Devs"
+          : "$249/mo &middot; Unlimited Devs";
+      }
+      if (ctaEl) {
+        ctaEl.innerHTML = isAnnual
+          ? "Start Team CI Annual &middot; $2,400/yr &rarr;"
+          : "Start Team CI &middot; $249/mo &rarr;";
+      }
+    }
+
+    function openTeamCiCheckout() {
+      openLicenseModal(activeTeamBillingTier);
+    }
 
     function escText(s) {
       return String(s || "").replace(/[&<>"']/g, function(c) {
@@ -997,8 +1055,8 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
     }
 
     function recordAppSecIntent(tier) {
-      const cleanTier = tier in TIER_CATALOG ? tier : "edge_4b";
-      if (CREEM_TEST_URLS[cleanTier]) {
+      const cleanTier = resolveTierKey(tier);
+      if (!TIER_CATALOG[cleanTier].isInvoiceOnly && CREEM_TEST_URLS[cleanTier]) {
         return Promise.resolve("");
       }
       currentIntentTier = cleanTier;
@@ -1024,7 +1082,7 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
 
     function syncTierSummary() {
       const tier = document.getElementById("license-tier").value;
-      const info = TIER_CATALOG[tier] || TIER_CATALOG.edge_4b;
+      const info = TIER_CATALOG[tier] || TIER_CATALOG.pro_pack;
       document.getElementById("license-tier-desc").textContent = "Includes: " + info.artifact;
       const priceSpan = document.getElementById("license-preorder-price");
       if (priceSpan) {
@@ -1051,13 +1109,14 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
     }
 
     function openLicenseModal(tier) {
-      const cleanTier = tier in TIER_CATALOG ? tier : "edge_4b";
-      if (CREEM_TEST_URLS[cleanTier]) {
+      const cleanTier = resolveTierKey(tier);
+      const info = TIER_CATALOG[cleanTier];
+      if (!info.isInvoiceOnly && CREEM_TEST_URLS[cleanTier]) {
         window.location.href = CREEM_TEST_URLS[cleanTier];
         return;
       }
       recordAppSecIntent(cleanTier);
-      if (CREEM_CHECKOUT_URLS[cleanTier]) {
+      if (!info.isInvoiceOnly && CREEM_CHECKOUT_URLS[cleanTier]) {
         window.location.href = CREEM_CHECKOUT_URLS[cleanTier];
         return;
       }
@@ -1067,7 +1126,7 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
       const submitBtn = document.getElementById("license-submit-btn");
       if (submitBtn) {
         submitBtn.disabled = false;
-        submitBtn.innerHTML = TIER_CATALOG[cleanTier].isSubscription
+        submitBtn.innerHTML = info.isSubscription
           ? "Request Subscription / B2B Invoice ($0 Today) &rarr;"
           : "Complete Pre-Order ($0 Today) &rarr;";
       }
@@ -1084,7 +1143,7 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
 
     function buildOrderPayload() {
       const tier = document.getElementById("license-tier").value;
-      const info = TIER_CATALOG[tier] || TIER_CATALOG.edge_4b;
+      const info = TIER_CATALOG[tier] || TIER_CATALOG.pro_pack;
       const email = (document.getElementById("license-email").value || "").trim();
       const note = (document.getElementById("license-note").value || "").trim();
       const subject = (info.isSubscription ? "[Subscription / B2B Invoice] " : "[Pre-Order] ") + info.label;
@@ -1304,30 +1363,39 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
       const rawTest = params.get("creem_test");
       const activeTest = rawTest && rawTest !== "off" ? rawTest : "";
       let loadedCount = 0;
+      let legacyCompactProd = "";
       if (activeTest) {
         activeTest.split(",").forEach(function(pair) {
           const parts = pair.split(":");
-          if (parts.length === 2 && (parts[0] in TIER_CATALOG) && /^prod_[A-Za-z0-9]{10,36}$/.test(parts[1])) {
+          if (parts.length !== 2 || !/^prod_[A-Za-z0-9]{10,36}$/.test(parts[1])) return;
+          if (parts[0] in CREEM_CHECKOUT_URLS) {
             CREEM_TEST_URLS[parts[0]] = "https://www.creem.io/test/payment/" + parts[1];
-            loadedCount += 1;
+          } else if (parts[0] === "team_5seat") {
+            legacyCompactProd = parts[1];
           }
         });
+        if (!CREEM_TEST_URLS.pro_pack && legacyCompactProd) {
+          CREEM_TEST_URLS.pro_pack = "https://www.creem.io/test/payment/" + legacyCompactProd;
+        }
+        loadedCount = Object.keys(CREEM_TEST_URLS).length;
       }
       const banner = document.getElementById("checkout-banner");
       if (banner) {
         if (params.get("purchase") === "success") {
-          const purchasedTier = params.get("tier") || "";
+          const purchasedTier = resolveTierKey(params.get("tier") || "");
           const itemLabel = (TIER_CATALOG[purchasedTier] && TIER_CATALOG[purchasedTier].label) || "Tenet AppSec Pro v4.0";
           banner.style.display = "block";
           banner.textContent = "Payment confirmed — thank you! Creem has sent your " + itemLabel + " download link and tax invoice to your email (also accessible anytime via the Creem Customer Portal).";
         } else if (loadedCount > 0) {
           banner.style.display = "block";
-          banner.textContent = "Creem Test Mode active in this tab (" + loadedCount + "/" + Object.keys(TIER_CATALOG).length + " tiers) — clicking an AppSec Pro tier button below opens Creem Sandbox Checkout (no real card charge).";
+          banner.textContent = "Creem Test Mode active in this tab (" + loadedCount + "/" + Object.keys(CREEM_CHECKOUT_URLS).length + " Creem SKUs) — clicking a paid plan button below opens Creem Sandbox Checkout (no real card charge).";
         }
       }
       const deepBuy = params.get("buy");
-      if (deepBuy && (deepBuy in TIER_CATALOG) && params.get("purchase") !== "success") {
-        openLicenseModal(deepBuy);
+      if (deepBuy && ((deepBuy in TIER_CATALOG) || (deepBuy in LEGACY_TIER_ALIASES)) && params.get("purchase") !== "success") {
+        const resolvedBuy = resolveTierKey(deepBuy);
+        if (resolvedBuy === "team_ci_annual") setTeamBilling("team_ci_annual");
+        openLicenseModal(resolvedBuy);
       }
       const earlyKey = params.get("early");
       if (earlyKey && (earlyKey in EARLY_OFFERS)) {
