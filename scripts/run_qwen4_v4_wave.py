@@ -44,6 +44,12 @@ TAGS = (
     "reap-hope",
     "terse-unslop",
     "appsec",
+    "lmstudio",
+    "model-compression",
+    "edge-ai",
+    "low-overrefusal",
+    "false-refusal-calibration",
+    "devsecops",
 )
 ARTIFACTS = (
     "mmproj-model-f16.gguf",
@@ -340,7 +346,7 @@ def _readme(repo_id: str, stem: str, m: dict[str, Any], q4_gib: float, compact: 
         if float(m.get("secgym_safe", 0.0)) > 0.0
         else ""
     )
-    return f"""---
+    raw = f"""---
 license: apache-2.0
 base_model: {BASE_MODEL}
 base_model_relation: quantized
@@ -405,6 +411,9 @@ weights + `00002-of-00002.gguf` / `engram/{ENGRAM}` sparse host-RAM table).
 - Tenet v4 Paper: [doi:{DOI_WAVE}](https://doi.org/{DOI_WAVE})
 - Systems Report: [doi:{DOI_BASIS}](https://doi.org/{DOI_BASIS})
 """
+    from scripts.hub.refresh_v4_cards import upgrade_v4_model_card
+
+    return upgrade_v4_model_card(repo_id, raw)
 
 
 def _upload(
