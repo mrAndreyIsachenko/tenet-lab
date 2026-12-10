@@ -31,9 +31,9 @@ BADGE_LINE = " ".join(
         "notebooks/tenet_1click_colab_t4.ipynb)",
         "[![PyPI](https://img.shields.io/pypi/v/tenet-lab.svg)]"
         "(https://pypi.org/project/tenet-lab/)",
-        "[![v4 Paper DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24945467.svg)]"
+        "[![v4 Paper DOI](https://img.shields.io/badge/v4_Paper_DOI-10.5281%2Fzenodo.24945467-007ec6.svg)]"
         "(https://doi.org/10.5281/zenodo.24945467)",
-        "[![Systems Report DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24845085.svg)]"
+        "[![Systems Report DOI](https://img.shields.io/badge/Systems_Report_DOI-10.5281%2Fzenodo.24845085-475569.svg)]"
         "(https://doi.org/10.5281/zenodo.24845085)",
         "[![Website](https://img.shields.io/badge/Website-tenet--lab.org-0F172A.svg)]"
         "(https://tenet-lab.org)",
@@ -43,17 +43,28 @@ BADGE_LINE = " ".join(
     )
 )
 CTA_MARKER = "<!-- tenet-github-cta -->"
+EARLY_ACCESS_LINE = (
+    "> 🎁 **Early Access ($0, No Card):** "
+    "[**Claim $15 Free Foundry GPU Credits & Vote Next 16–24GB MoE**]"
+    "(https://tenet-lab.org/?early=foundry_credits_15&utm_source=hf_card#early-access) · "
+    "[**Free Sandbox-Verified Repo Security Audit (11 GHSAs)**]"
+    "(https://tenet-lab.org/?early=free_repo_audit&utm_source=hf_card#early-access) · "
+    "[**B2B Custom MoE Compaction (-50% GPU Cost)**]"
+    "(https://tenet-lab.org/?early=custom_moe_b2b&utm_source=hf_card#early-access)"
+)
 CTA_QWEN4 = (
     "> ⚡ **Auto-tune GPU/CPU PLE split & inspect MoE quant health "
     "(`pip install -U tenet-lab`):** run `tenet llama-args` & `tenet inspect` — "
     f"[**⭐ Star `mrAndreyIsachenko/tenet-lab` on GitHub**]({GITHUB_URL}) for "
-    "reproducible `REAP` compaction recipes and air-gapped `tenet audit`."
+    "reproducible `REAP` compaction recipes and air-gapped `tenet audit`.\n"
+    f"{EARLY_ACCESS_LINE}"
 )
 CTA_EDGE = (
     "> ⚡ **Size VRAM, inspect MoE quant health, or prune checkpoints locally "
     "(`pip install -U tenet-lab`):** run `tenet fit`, `tenet inspect`, & `tenet compact` — "
     f"[**⭐ Star `mrAndreyIsachenko/tenet-lab` on GitHub**]({GITHUB_URL}) for "
-    "reproducible `REAP` recipes and air-gapped `tenet audit`."
+    "reproducible `REAP` recipes and air-gapped `tenet audit`.\n"
+    f"{EARLY_ACCESS_LINE}"
 )
 FOOTER_PREFIX = "- **CLI & Source Repository"
 FOOTER_LINE = f"{FOOTER_PREFIX} (`tenet-lab v{PYPI_VERSION}+`):** <{GITHUB_URL}>"
@@ -148,7 +159,27 @@ def _insert_cta(repo_id: str, body: str) -> str:
 
 
 def _upgrade_versions(body: str) -> str:
+    body = body.replace(
+        "https://zenodo.org/badge/DOI/10.5281/zenodo.24945467.svg",
+        "https://img.shields.io/badge/v4_Paper_DOI-10.5281%2Fzenodo.24945467-007ec6.svg",
+    ).replace(
+        "https://zenodo.org/badge/DOI/10.5281/zenodo.24845085.svg",
+        "https://img.shields.io/badge/Systems_Report_DOI-10.5281%2Fzenodo.24845085-475569.svg",
+    )
+    body = re.sub(
+        r"https://zenodo\.org/badge/DOI/10\.5281/zenodo\.(\d+)\.svg",
+        r"https://img.shields.io/badge/DOI-10.5281%2Fzenodo.\1-007ec6.svg",
+        body,
+    )
     body = re.sub(r"tenet-lab v0\.3\.\d+\+", f"tenet-lab v{PYPI_VERSION}+", body)
+    body = body.replace(
+        "Coordinated Open-Source Security Disclosures (`7` Official GHSAs):",
+        "Coordinated Open-Source Security Disclosures "
+        "(`11` Official GHSAs — 1 Critical, 8 High, 2 Medium):",
+    ).replace(
+        "and `6` privately reported advisories under maintainer triage",
+        "and `10` privately reported advisories under 90-day PVR maintainer triage",
+    )
     return re.sub(r"tenet-lab>=\d+\.\d+\.\d+", f"tenet-lab>={PYPI_VERSION}", body)
 
 
@@ -199,9 +230,7 @@ def main(argv: list[str] | None = None) -> int:
 
     api = HfApi(token=_load_token(args.env_file))
     repos = tuple(args.repos) if args.repos else V4_REPOS
-    commit = (
-        "docs(card): add GitHub star badge, CLI sizer CTA, finetune tree relation & grant-safe tags"
-    )
+    commit = "docs(card): replace blocked zenodo.org DOI badges with shields.io & sync v4 metadata"
     for repo_id in repos:
         path = hf_hub_download(repo_id=repo_id, filename="README.md")
         raw = Path(path).read_text(encoding="utf-8")
