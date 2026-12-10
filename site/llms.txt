@@ -38,7 +38,7 @@ tenet llama-args 35b-a3b --vram 24 --ctx-size 8192
 
 ## Products, Legal & Ecosystem Links
 
-- [Tenet Lab Website & Pricing](https://tenet-lab.org/#pricing): Community CLI (`$0`), AppSec Pro offline bundles (`$39–$149 USD` one-time Indie/Researcher), Team Air-Gapped CI (`$249/mo` or `$2,400/yr`, unlimited devs), Sovereign (`$9,600/yr` custom Foundry LoRA), and Foundry credits (`$10–$200 USD`)
+- [Tenet Lab Website & Pricing](https://tenet-lab.org/#pricing): Community CLI & Open Weights (`$0`), AppSec Pro Pack (`$49 USD` one-time, all 4 models for 1 developer), Team Air-Gapped CI (`$249/mo` or `$2,400/yr`, unlimited devs & repos), and Enterprise Sovereign / Custom MoE Compaction (`$9,600/yr` via B2B invoice)
 - [Tenet Foundry](https://foundry.tenet-lab.org/): Online zero-LLM Contrastive SFT/DPO Dataset Linter & Stage-2 subspace-safe LoRA foundry
 - [Terms of Service & Acceptable Use](https://tenet-lab.org/terms.html) | [Privacy Policy](https://tenet-lab.org/privacy.html) | [Refund Policy](https://tenet-lab.org/refunds.html)
 - [PyPI: tenet-lab (v0.3.11)](https://pypi.org/project/tenet-lab/) | [GitHub: mrAndreyIsachenko/tenet-lab](https://github.com/mrAndreyIsachenko/tenet-lab) | [Hugging Face: @tenet-lab](https://huggingface.co/tenet-lab)
