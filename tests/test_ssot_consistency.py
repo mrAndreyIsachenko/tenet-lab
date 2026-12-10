@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import tomllib
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -168,6 +169,36 @@ def test_deploy_pages_bundles_all_paper_pdfs() -> None:
         site_pdf = citations[key]
         assert site_pdf in deploy, f"deploy-pages.yml does not bundle {site_pdf}"
         assert Path(site_pdf).name in sitemap, f"sitemap.xml misses {site_pdf}"
+
+
+def test_sitemap_excludes_noindex_and_cross_host_urls() -> None:
+    website_url = _load_facts()["identity"]["website_url"].rstrip("/")
+    root = ET.fromstring(_read("site/sitemap.xml"))
+    ns = {"sm": "http://www.sitemaps.org/schemas/sitemap/0.9"}
+    locs = {el.text.strip() for el in root.findall("sm:url/sm:loc", ns) if el.text}
+    assert locs, "site/sitemap.xml contains no <loc> entries"
+    for loc in locs:
+        assert loc.startswith(f"{website_url}/"), (
+            f"site/sitemap.xml has cross-host URL {loc} (must stay under {website_url}/)"
+        )
+
+    noindex_re = re.compile(
+        r'<meta\b[^>]*\bname=["\']robots["\'][^>]*\bcontent=["\'][^"\']*\bnoindex\b',
+        re.IGNORECASE,
+    )
+    site_dir = REPO_ROOT / "site"
+    for html_path in sorted(site_dir.rglob("*.html")):
+        rel = html_path.relative_to(site_dir).as_posix()
+        canonical_url = f"{website_url}/" if rel == "index.html" else f"{website_url}/{rel}"
+        html = html_path.read_text(encoding="utf-8")
+        if noindex_re.search(html):
+            assert canonical_url not in locs, (
+                f"noindex page site/{rel} must never be submitted in site/sitemap.xml"
+            )
+        else:
+            assert canonical_url in locs, (
+                f"indexable page site/{rel} is missing from site/sitemap.xml"
+            )
 
 
 def test_verified_advisories_trophy_wall_lists_all_ghsas() -> None:
