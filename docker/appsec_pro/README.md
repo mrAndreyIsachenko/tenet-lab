@@ -20,9 +20,11 @@ tenet audit /path/to/repo --scan-only --sarif-out audit.sarif.json
 ```
 
 ### 2. Full Offline Auto-Patching with `Tenet-AppSec-Pro` (Docker Compose)
-Place `Tenet-Edge-4B-AppSec-Pro-Q4_K_M.gguf` (or `Tenet-Compact-16B-AppSec-Pro-Q4_K_M.gguf`) in `./models/` and run:
+Place the Stage-1 community base GGUF (e.g. `Tenet-Qwen3.5-4B-Terse-Unslop-v4-Q4_K_M.gguf` from `huggingface.co/tenet-lab`) and the extracted `adapters/` folder (`adapters/Tenet-Edge-4B-AppSec-Pro-v4-f16.gguf`) in `./models/` and run:
 
 ```bash
+TENET_BASE_GGUF_FILE=Tenet-Qwen3.5-4B-Terse-Unslop-v4-Q4_K_M.gguf \
+TENET_LORA_GGUF_FILE=adapters/Tenet-Edge-4B-AppSec-Pro-v4-f16.gguf \
 TARGET_REPO_PATH=/path/to/private-repo \
 AUDIT_OUT_DIR=/path/to/private-repo/.tenet-audit \
 docker compose -f docker/appsec_pro/docker-compose.yml up --build --abort-on-container-exit tenet-auditor

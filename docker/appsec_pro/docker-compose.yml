@@ -9,17 +9,23 @@ services:
       - ${TENET_MODELS_DIR:-./models}:/models:ro
     command:
       - "-m"
-      - "/models/${TENET_GGUF_FILE:-Tenet-Edge-4B-AppSec-Pro-Q4_K_M.gguf}"
+      - "/models/${TENET_BASE_GGUF_FILE:-${TENET_GGUF_FILE:-Tenet-Qwen3.5-4B-Terse-Unslop-v4-Q4_K_M.gguf}}"
+      - "--lora"
+      - "/models/${TENET_LORA_GGUF_FILE:-adapters/Tenet-Edge-4B-AppSec-Pro-v4-f16.gguf}"
       - "--host"
       - "0.0.0.0"
       - "--port"
       - "8080"
       - "-c"
       - "${TENET_CTX_SIZE:-12288}"
+      - "--reasoning"
+      - "off"
       - "--reasoning-format"
       - "none"
       - "--reasoning-budget"
       - "${TENET_REASONING_BUDGET:-768}"
+      - "--chat-template-kwargs"
+      - "${TENET_CHAT_TEMPLATE_KWARGS:-{\"enable_thinking\":false}}"
     networks:
       - appsec_airgap
 

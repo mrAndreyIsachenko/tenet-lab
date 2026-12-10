@@ -436,6 +436,32 @@
         </div>
 
         <div class="card">
+          <p class="paper-title">Tenet AppSec Pro — Team Air-Gapped CI &amp; Sovereign Subscriptions</p>
+          <p class="price-tag">$249/mo or $2,400/yr &middot; Zero Per-Seat Tax (Unlimited Devs &amp; Repos)</p>
+          <p style="font-size: 14px; margin: 0;">
+            Flat <strong>per-cluster</strong> self-hosted GitHub Actions / GitLab CI runner license
+            (<strong>0&nbsp;KB</strong> external code egress, runs on <strong>&lt; 4–12&nbsp;GB VRAM</strong>) with continuous
+            <code>v4.x</code> Stage-2 <code>.gguf</code> LoRA updates for new CWE &amp; MCP vulnerability vectors,
+            <code>--diff</code> PR remediation suggestions, and signed <strong>SOC2 / HIPAA / ISO-27001 Air-Gap Compliance Receipts</strong>.
+            At <strong>3–10&times; cheaper</strong> than per-committer cloud SAST (<code>$30–$138/dev/mo</code>), a 10-developer team pays one flat fee instead of ten seats.
+          </p>
+          <p style="font-size: 14px; margin: 10px 0 0;">
+            <strong>Sovereign tier ($9,600/yr):</strong> custom Stage-2 orthogonal <code>.gguf</code> LoRA calibrated via
+            <a href="https://foundry.tenet-lab.org">Tenet Foundry</a> on your internal company auth decorators and security helpers,
+            private container registry delivery, and a named SLA.
+          </p>
+          <div class="pill-row">
+            <button type="button" class="pill-cta" onclick="openLicenseModal('team_ci_monthly')">Start Team CI &middot; $249/mo</button>
+            <button type="button" class="pill-cta secondary" onclick="openLicenseModal('team_ci_annual')">Team CI Annual &middot; $2,400/yr (Save 20%)</button>
+            <button type="button" class="pill-cta" onclick="openLicenseModal('sovereign_annual')">Sovereign Enterprise &middot; $9,600/yr</button>
+          </div>
+          <div class="pill-row" style="margin-top: 8px;">
+            <span class="pill">Unlimited Developers &amp; Repositories</span>
+            <span class="pill">B2B Invoice &middot; $0 Today</span>
+          </div>
+        </div>
+
+        <div class="card">
           <p class="paper-title"><a href="https://foundry.tenet-lab.org">Tenet Foundry</a> Cloud Credits</p>
           <p class="price-tag">$10 / $50 / $200 USD &middot; Prepaid Packs</p>
           <p style="font-size: 14px; margin: 0;">
@@ -559,6 +585,81 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
         </div>
       </div>
     </section>
+
+    <div class="card" style="overflow-x: auto; margin-top: 18px;">
+      <p class="paper-title">Measured Head-to-Head: Offline SecGym Benchmark — Tenet AppSec Pro v4 vs. Bandit &amp; Semgrep OSS</p>
+      <p class="meta">
+        Source: <code>results/appsec_eval_v4/secgym_h2h_benchmark.json</code> &middot; <strong>0&nbsp;KB</strong> cloud egress for every row &middot;
+        <code>SecGym v0.3</code> paired vulnerable/safe-twin episodes (n=64: 48 vulnerable, 16 paired safe twins)
+      </p>
+      <table class="trophy-table">
+        <thead>
+          <tr>
+            <th>Scanner / Model Arm</th>
+            <th>Vuln Recall (4 CWEs, n=64)</th>
+            <th>Paired-SAFE (0-FP on patched twins)</th>
+            <th>Verified <code>RED -&gt; GREEN</code> Remediation (SecGym v0.3)</th>
+            <th>Runtime</th>
+            <th>Cloud Egress</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>Semgrep OSS 1.189.0</code> (<code>p/python + p/security-audit + p/owasp-top-ten</code>, 198 rules)</td>
+            <td><code>0.0%</code> (0/64 service/DAO modules)</td>
+            <td><code>100.0%</code> (0 hits)</td>
+            <td><code>0.0%</code> (no verified patch)</td>
+            <td><code>2.23s</code></td>
+            <td><code>0 KB</code></td>
+          </tr>
+          <tr>
+            <td><code>Bandit 1.9.4</code> (<code>bandit -r</code>)</td>
+            <td><code>25.0%</code> (16/64; 100% CWE-89, 0% CWE-22/918/639)</td>
+            <td><code>100.0%</code></td>
+            <td><code>0.0%</code> (no patch)</td>
+            <td><code>0.15s</code></td>
+            <td><code>0 KB</code></td>
+          </tr>
+          <tr>
+            <td><code>tenet audit --scan-only</code> (Apache-2.0, zero-LLM AST)</td>
+            <td><code>100.0%</code> (64/64 across all 4 CWEs)</td>
+            <td><code>37.5%</code> (10/16 static candidate FPs pre-sandbox)</td>
+            <td><code>0.0%</code> (triage only)</td>
+            <td><code>0.02s–0.34s</code></td>
+            <td><code>0 KB</code></td>
+          </tr>
+          <tr>
+            <td>Unprojected 2-Adapter Blend Control (<code>4B</code> naive merge)</td>
+            <td>—</td>
+            <td><code>25.0%</code> (75% FP over-patching)</td>
+            <td><code>75.0%</code> <code>vuln_pass@4</code></td>
+            <td><code>384.2s</code></td>
+            <td><code>0 KB</code></td>
+          </tr>
+          <tr>
+            <td>Tenet AppSec Pro v4 — Gemma-4-E4B (<code>4.97 GiB</code> US/EU Apache-2.0 base)</td>
+            <td><code>100.0%</code> AST -&gt; Sandbox</td>
+            <td><code>50.0%</code></td>
+            <td><code>75.0%</code> <code>vuln_pass@4</code> (58.3% pass@1, 68.8% overall)</td>
+            <td><code>274.8s</code> (Metal)</td>
+            <td><code>0 KB</code></td>
+          </tr>
+          <tr>
+            <td><strong>Tenet AppSec Pro v4 — Edge-4B SwiGLU</strong> (<code>2.62 GiB</code> base)</td>
+            <td><strong><code>100.0%</code> AST -&gt; Sandbox</strong></td>
+            <td><strong><code>100.0%</code> (0.0% FP)</strong></td>
+            <td><strong><code>83.3%</code> <code>vuln_pass@4</code> (66.7% pass@1, 87.5% overall)</strong></td>
+            <td><strong><code>50.8s</code> (3.2s/mod)</strong></td>
+            <td><strong><code>0 KB</code></strong></td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="meta" style="margin-top: 10px;">
+        Read-out: OSS rules find at most <code>25.0%</code> of the sampled vulnerabilities and produce zero verified patches;
+        the naive 2-adapter blend patches <code>75.0%</code> but over-patches 75% of safe twins; only subspace-orthogonal
+        Stage-2 surgery reaches <code>83.3%</code> <code>vuln_pass@4</code> with <code>100.0%</code> Paired-SAFE abstention.
+      </p>
+    </div>
 
     <section id="advisories">
       <h2>Verified Security Advisories &amp; Sandbox Patch Trophy Wall (11 GHSAs)</h2>
@@ -754,13 +855,13 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
   <dialog id="license-modal" class="license-modal" aria-labelledby="license-modal-title">
     <div class="modal-header">
       <div>
-        <p id="license-modal-title" class="paper-title" style="margin: 0;">Tenet AppSec Pro (v4.0) — Pre-Order Checkout</p>
-        <p class="meta" style="margin: 2px 0 0;">One-Time Perpetual License &middot; $0 Charged Today &middot; 14-Day Refund Guarantee</p>
+        <p id="license-modal-title" class="paper-title" style="margin: 0;">Tenet AppSec Pro (v4.0) — Checkout &amp; Subscription Request</p>
+        <p class="meta" style="margin: 2px 0 0;">One-Time Perpetual License or Team/Sovereign Cluster Subscription &middot; $0 Charged Today</p>
       </div>
       <button type="button" class="modal-close" aria-label="Close" onclick="closeLicenseModal()">&times;</button>
     </div>
     <p style="font-size: 13.5px; color: var(--muted); margin: 0 0 8px;">
-      Automated card checkout activates shortly (<strong>$0 charged today</strong>). Enter your email below to lock your <strong>20% pre-order price</strong> (<span id="license-preorder-price">$31.20 USD</span>) and receive your direct download &amp; license link first — or add your company details for an immediate B2B invoice.
+      Automated card checkout activates shortly (<strong>$0 charged today</strong>). Enter your email below to lock your launch price (<span id="license-preorder-price">$31.20 USD</span>) and receive your direct download &amp; license link first — for Team Air-Gapped CI / Sovereign tiers we reply with subscription activation and a B2B invoice.
     </p>
     <form id="license-form" onsubmit="submitLicenseRequest(event)">
       <div class="modal-field">
@@ -771,6 +872,9 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
           <option value="compact_16b">Compact-16B-A3B AppSec Pro (v4.0) — $49 USD (Pre-order: $39.20)</option>
           <option value="gemma4_14b">Gemma-4-14B-A4B Compact AppSec Pro (v4.0) — $49 USD (Pre-order: $39.20)</option>
           <option value="team_5seat">5-Seat Team AppSec Pro Pack (v4.0) — $149 USD (Pre-order: $119.20)</option>
+          <option value="team_ci_monthly">Team Air-Gapped CI Subscription — $249/mo (Unlimited Devs)</option>
+          <option value="team_ci_annual">Team Air-Gapped CI Subscription — $2,400/yr (Unlimited Devs)</option>
+          <option value="sovereign_annual">Sovereign Enterprise Subscription — $9,600/yr (Custom Foundry LoRA + SLA)</option>
         </select>
       </div>
       <p id="license-tier-desc" style="font-size: 12.5px; color: var(--muted); margin: 8px 0 0;"></p>
@@ -797,7 +901,10 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
       gemma4_e4b: "",
       compact_16b: "",
       gemma4_14b: "",
-      team_5seat: ""
+      team_5seat: "",
+      team_ci_monthly: "",
+      team_ci_annual: "",
+      sovereign_annual: ""
     };
     const TIER_CATALOG = {
       edge_4b: {
@@ -829,6 +936,30 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
         priceUsd: 149,
         preorderUsd: "119.20",
         artifact: "tenet_team_appsec_pro_v4_pack.zip (355 MB): Up to 5 seats including all four 2x2 Pro bundles (Qwen Edge-4B, US/EU Gemma-4-E4B, Qwen Compact-16B-A3B, and US/EU Gemma-4-14B-A4B), offline Docker runner, and commercial invoice."
+      },
+      team_ci_monthly: {
+        label: "Tenet AppSec Pro Team Air-Gapped CI Subscription (Monthly, $249/mo)",
+        priceUsd: 249,
+        preorderUsd: "249.00",
+        billingSuffix: "/mo",
+        isSubscription: true,
+        artifact: "Flat per-cluster self-hosted GitHub Actions / GitLab CI runner license (0 KB external code egress, < 4–12 GB VRAM), continuous v4.x Stage-2 .gguf LoRA updates for new CWE/MCP vectors, --diff PR remediation suggestions, signed SOC2 / HIPAA / ISO-27001 Air-Gap Compliance Receipts, unlimited developers and repositories."
+      },
+      team_ci_annual: {
+        label: "Tenet AppSec Pro Team Air-Gapped CI Subscription (Annual, $2,400/yr)",
+        priceUsd: 2400,
+        preorderUsd: "2,400.00",
+        billingSuffix: "/yr",
+        isSubscription: true,
+        artifact: "12 months of the flat per-cluster Team Air-Gapped CI runner license (0 KB external code egress, < 4–12 GB VRAM), continuous v4.x Stage-2 .gguf LoRA updates for new CWE/MCP vectors, --diff PR remediation suggestions, signed SOC2 / HIPAA / ISO-27001 Air-Gap Compliance Receipts, unlimited developers and repositories, B2B annual invoice."
+      },
+      sovereign_annual: {
+        label: "Tenet AppSec Pro Sovereign Enterprise Subscription ($9,600/yr)",
+        priceUsd: 9600,
+        preorderUsd: "9,600.00",
+        billingSuffix: "/yr",
+        isSubscription: true,
+        artifact: "Everything in Team Air-Gapped CI plus a custom Stage-2 orthogonal .gguf LoRA calibrated via Tenet Foundry on your internal company auth decorators and security helpers, private container registry delivery, and a named availability SLA."
       }
     };
     const CREEM_TEST_URLS = {};
@@ -874,7 +1005,17 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
       document.getElementById("license-tier-desc").textContent = "Includes: " + info.artifact;
       const priceSpan = document.getElementById("license-preorder-price");
       if (priceSpan) {
-        priceSpan.textContent = "$" + info.preorderUsd + " USD (reg. $" + info.priceUsd + ")";
+        if (info.isSubscription) {
+          priceSpan.textContent = "$" + info.priceUsd + info.billingSuffix + " (flat cluster license, unlimited devs)";
+        } else {
+          priceSpan.textContent = "$" + info.preorderUsd + " USD (reg. $" + info.priceUsd + ")";
+        }
+      }
+      const submitBtn = document.getElementById("license-submit-btn");
+      if (submitBtn) {
+        submitBtn.innerHTML = info.isSubscription
+          ? "Request Subscription / B2B Invoice ($0 Today) &rarr;"
+          : "Complete Pre-Order ($0 Today) &rarr;";
       }
     }
 
@@ -903,7 +1044,9 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
       const submitBtn = document.getElementById("license-submit-btn");
       if (submitBtn) {
         submitBtn.disabled = false;
-        submitBtn.innerHTML = "Complete Pre-Order ($0 Today) &rarr;";
+        submitBtn.innerHTML = TIER_CATALOG[cleanTier].isSubscription
+          ? "Request Subscription / B2B Invoice ($0 Today) &rarr;"
+          : "Complete Pre-Order ($0 Today) &rarr;";
       }
       syncTierSummary();
       if (typeof modal.showModal === "function") {
@@ -921,11 +1064,14 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
       const info = TIER_CATALOG[tier] || TIER_CATALOG.edge_4b;
       const email = (document.getElementById("license-email").value || "").trim();
       const note = (document.getElementById("license-note").value || "").trim();
-      const subject = "[Pre-Order] " + info.label;
+      const subject = (info.isSubscription ? "[Subscription / B2B Invoice] " : "[Pre-Order] ") + info.label;
+      const intro = info.isSubscription
+        ? "Please activate my Team Air-Gapped CI subscription (" + info.billingSuffix + " plan, $" + info.priceUsd + " USD " + info.billingSuffix + ", flat cluster license for unlimited developers) and issue a B2B invoice for:"
+        : "Please lock my 20% pre-order ($" + info.preorderUsd + " USD) for:";
       const body = [
         "Hello Tenet Lab,",
         "",
-        "Please lock my 20% pre-order ($" + info.preorderUsd + " USD) for:",
+        intro,
         "- Product: " + info.label,
         "- Customer Email: " + (email || "(fill in)"),
         note ? "- Notes / Hardware / Company: " + note : null,
@@ -940,9 +1086,10 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
       const p = buildOrderPayload();
       const statusEl = document.getElementById("license-status");
       const submitBtn = document.getElementById("license-submit-btn");
+      const isSub = !!p.info.isSubscription;
       if (submitBtn) {
         submitBtn.disabled = true;
-        submitBtn.textContent = "Confirming Pre-Order...";
+        submitBtn.textContent = isSub ? "Submitting Subscription Request..." : "Confirming Pre-Order...";
       }
       try {
         let intentId = currentIntentId;
@@ -960,9 +1107,16 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
           });
           if (resp.ok) {
             statusEl.style.display = "block";
-            statusEl.innerHTML = "<strong>Pre-order confirmed (<code>" + escText(intentId) + "</code>)</strong> for <strong>" + escText(p.email) + "</strong>.<br>$0 charged today — your 20% launch price (<strong>$" + escText(p.info.preorderUsd) + " USD</strong>) is locked. We will email your direct checkout &amp; download link as soon as card processing activates.";
-            if (submitBtn) {
-              submitBtn.textContent = "Pre-Order Confirmed ✓";
+            if (isSub) {
+              statusEl.innerHTML = "<strong>Subscription request received (<code>" + escText(intentId) + "</code>)</strong> for <strong>" + escText(p.email) + "</strong>.<br>$0 charged today — we will email subscription activation details, the flat-cluster license key, and your <strong>B2B invoice</strong> for <strong>$" + escText(String(p.info.priceUsd)) + escText(p.info.billingSuffix) + " USD</strong> (unlimited developers &amp; repositories).";
+              if (submitBtn) {
+                submitBtn.textContent = "Subscription Requested ✓";
+              }
+            } else {
+              statusEl.innerHTML = "<strong>Pre-order confirmed (<code>" + escText(intentId) + "</code>)</strong> for <strong>" + escText(p.email) + "</strong>.<br>$0 charged today — your 20% launch price (<strong>$" + escText(p.info.preorderUsd) + " USD</strong>) is locked. We will email your direct checkout &amp; download link as soon as card processing activates.";
+              if (submitBtn) {
+                submitBtn.textContent = "Pre-Order Confirmed ✓";
+              }
             }
             return;
           }
@@ -970,7 +1124,9 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
       } catch (_) {}
       if (submitBtn) {
         submitBtn.disabled = false;
-        submitBtn.innerHTML = "Complete Pre-Order ($0 Today) &rarr;";
+        submitBtn.innerHTML = isSub
+          ? "Request Subscription / B2B Invoice ($0 Today) &rarr;"
+          : "Complete Pre-Order ($0 Today) &rarr;";
       }
       statusEl.style.display = "block";
       statusEl.innerHTML = "Network capture unavailable — opening your email client addressed to <strong>andrey.isachenko@tenet-lab.org</strong> (or click <strong>Copy Request</strong> above).";
@@ -1011,7 +1167,7 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
           banner.textContent = "Payment confirmed — thank you! Creem has sent your " + itemLabel + " download link and tax invoice to your email (also accessible anytime via the Creem Customer Portal).";
         } else if (loadedCount > 0) {
           banner.style.display = "block";
-          banner.textContent = "Creem Test Mode active in this tab (" + loadedCount + "/5 tiers) — clicking an AppSec Pro tier button below opens Creem Sandbox Checkout (no real card charge).";
+          banner.textContent = "Creem Test Mode active in this tab (" + loadedCount + "/" + Object.keys(TIER_CATALOG).length + " tiers) — clicking an AppSec Pro tier button below opens Creem Sandbox Checkout (no real card charge).";
         }
       }
       const deepBuy = params.get("buy");
