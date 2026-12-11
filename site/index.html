@@ -542,11 +542,9 @@
         <p id="early-offer-desc" style="font-size: 14px; margin: 14px 0 0;"></p>
         <form id="early-access-form" onsubmit="submitEarlyAccess(event)">
           <div class="pill-row" style="margin-top: 14px; align-items: stretch;">
-            <input id="early-email" name="early_email" aria-label="Work or Developer Email" type="email" required placeholder="you@company.com" style="flex: 1 1 220px; padding: 9px 11px; border: 1px solid var(--border); border-radius: 8px; font-size: 14px;">
-            <input id="early-note" name="early_note" aria-label="Target Model, VRAM, or GitHub Repository" type="text" required maxlength="280" placeholder="e.g. Qwen4-125B -&gt; 24GB RTX 4090, or custom SQL/coding LoRA" style="flex: 2 1 320px; padding: 9px 11px; border: 1px solid var(--border); border-radius: 8px; font-size: 14px;">
-          </div>
-          <div class="pill-row" style="margin-top: 12px;">
-            <button id="early-submit-btn" type="submit" class="pill-cta" aria-label="Submit Early Access Request">Claim $15 Free Credits &rarr;</button>
+            <input id="early-email" name="early_email" aria-label="Work or Developer Email" type="email" required placeholder="you@company.com" style="flex: 1 1 210px; padding: 9px 11px; border: 1px solid var(--border); border-radius: 8px; font-size: 14px;">
+            <input id="early-note" name="early_note" aria-label="Optional Target Model, VRAM, or GitHub Repository" type="text" maxlength="280" placeholder="Optional: e.g. Qwen4-125B -&gt; 24GB RTX 4090, or custom LoRA" style="flex: 2 1 280px; padding: 9px 11px; border: 1px solid var(--border); border-radius: 8px; font-size: 14px;">
+            <button id="early-submit-btn" type="submit" class="pill-cta" aria-label="Submit Early Access Request" style="flex: 0 0 auto; padding: 9px 16px; font-size: 14px;">Claim $15 Free Credits &rarr;</button>
           </div>
           <div id="early-status" class="modal-status"></div>
         </form>
@@ -1232,19 +1230,19 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
       foundry_credits_15: {
         label: "\ud83c\udf81 $15 Free Foundry Credits + Vote Next MoE",
         desc: "Tell us which 70B\u2013125B MoE you want compacted next for 12 / 16 / 24 GB VRAM (or your custom LoRA domain) and lock $15 free Tenet Foundry GPU credits at launch.",
-        placeholder: "e.g. Qwen4-125B -> 24GB RTX 4090, or custom SQL/coding LoRA",
+        placeholder: "Optional: e.g. Qwen4-125B -> 24GB RTX 4090, or custom LoRA",
         submit: "Claim $15 Free Credits \u2192"
       },
       free_repo_audit: {
         label: "\ud83d\udee1\ufe0f Free Repo Security Audit + 30d Team CI Pilot",
         desc: "Share a Python / TypeScript / MCP repository URL (or private stack). We run offline AppSec-Pro v4 (RED pytest -> GREEN patch, 11 GHSAs discovered) and send your verified report + 30-day Team Air-Gapped CI pilot key.",
-        placeholder: "e.g. https://github.com/org/mcp-server or private FastAPI monorepo (30 devs)",
+        placeholder: "Optional: e.g. https://github.com/org/mcp-server or FastAPI monorepo",
         submit: "Request Free Audit & 30d Pilot \u2192"
       },
       custom_moe_b2b: {
         label: "\u26a1 B2B Custom MoE Compaction (-50% GPU Bill)",
         desc: "Serving Qwen, Gemma, or GLM on expensive 80GB A100/H100s? We compact your production checkpoint by 40\u201355% via REAP + Teacher KL onto a single 16\u201324GB GPU with >96% accuracy retention on your eval prompts.",
-        placeholder: "e.g. Qwen3.6-35B fine-tune on 2x A100 -> target 1x L4 24GB",
+        placeholder: "Optional: e.g. Qwen3.6-35B fine-tune on 2x A100 -> 1x L4 24GB",
         submit: "Request B2B GPU Cost Assessment \u2192"
       }
     };
