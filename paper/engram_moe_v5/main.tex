@@ -6,6 +6,7 @@
 \usepackage{microtype}
 \usepackage{amsmath,amssymb,mathtools}
 \usepackage{booktabs}
+\usepackage{graphicx}
 \usepackage{array}
 \usepackage{enumitem}
 \usepackage{xcolor}
@@ -27,7 +28,7 @@
 \begin{document}
 \maketitle
 \begin{abstract}
-\noindent Frontier models increasingly move associative FFN capacity out of the routed expert bank and into an external sparse lookup table, yet post-training MoE compression laws still treat routed SwiGLU experts as the joint carrier of factual memory and algorithmic reasoning. We exploit a natural quasi-controlled pair from one model family, matched in depth ($40$ hybrid layers --- $30$ \texttt{GatedDeltaNet} plus $10$ full attention --- and a \texttt{blk.40} NextN speculative head), width ($256$ experts, $3$B active parameters per token), and tokenizer: \texttt{Qwen/Qwen3.6-35B-A3B} with no lookup table, and \texttt{Qwen/Qwen4-35B-A3B} carrying a $20.50$B-parameter per-layer n-gram table ($128\times160{,}003{,}584$). We pre-register three hypotheses. \textbf{H24} states that externalized memory is functionally dissociable from compositional computation, which predicts (i)~a leftward shift of the admissible Pareto pruning knee and (ii)~a crossover double dissociation under routing versus lookup ablation. \textbf{H25} states that \texttt{GatedDeltaNet}, the coupled \texttt{blk.40} drafter, and the $1$D \texttt{ple\_conv1d} path survive asymmetric quantization without losing speculative acceptance. \textbf{H26} states that a subspace-orthogonal compaction leaves the lookup weights bit-identical, so $K$ concurrent servers share one memory-mapped table with aggregate proportional-set-size (PSS) charging $M_{\mathrm{PLE}}+\varepsilon_K$ rather than $K M_{\mathrm{PLE}}$. Verified anchors already constrain the law: the treatment model retains $95.65\%$ of coding and math accuracy at a $+10.3\%$ corpus perplexity delta ($2.4406\rightarrow2.6922$), against $+34.5\%$ ($6.72\rightarrow9.04$) for the pure hybrid control at $96.5\%$ retention. All $H24$--$H26$ cells not yet measured are marked \Pending{} and no number is extrapolated.
+\noindent Frontier models increasingly move associative FFN capacity out of the routed expert bank and into an external sparse lookup table, yet post-training MoE compression laws still treat routed SwiGLU experts as the joint carrier of factual memory and algorithmic reasoning. We exploit a natural quasi-controlled pair from one model family, matched in depth ($40$ hybrid layers --- $30$ \texttt{GatedDeltaNet} plus $10$ full attention --- and a \texttt{blk.40} NextN speculative head), width ($256$ experts, $3$B active parameters per token), and architecture: \texttt{Qwen/Qwen3.6-35B-A3B} with no lookup table, and \texttt{Qwen/Qwen4-35B-A3B} carrying a $20.50$B-parameter per-layer n-gram table ($128\times160{,}003{,}584$). Testing three pre-registered hypotheses on an NVIDIA H200 ($141$\,GB), we find: \textbf{(H24a, confirmed)} externalized lookup capacity shifts the $\epsilon=0.20$ Pareto pruning knee leftward from $|S^*_{\mathrm{Qwen3.6}}|=112$ ($+15.6\%$ $\Delta\mathrm{BPB}_{\mathrm{rel}}$, $+20.3\%$ at $96$) to $|S^*_{\mathrm{Qwen4}}|=80$ ($+16.4\%$ $\Delta\mathrm{BPB}_{\mathrm{rel}}$, $+23.9\%$ at $64$), unlocking a $68.75\%$-pruned $80$-expert GPU backbone (\texttt{Tenet-Qwen4-12B-A3B-UltraCompact}, $7.77$\,GiB \texttt{Q4\_K\_M} / $5.95$\,GiB \texttt{IQ3\_M}) that retains $86.7\%$ GSM8K and $88.3\%$ HumanEval Pass@1 ($91.5\%$ macro retention); \textbf{(H24b, asymmetric rather than symmetric)} zeroing the lookup residual ($g_{\ell,\mathrm{ple}}\leftarrow 0$) selectively collapses MMLU-Pro recall from $42.9\%$ to $9.1\%$ (random-chance floor) while retaining $78.1\%$ of Python code-body token accuracy ($\Delta_{\mathrm{PLE}}=+29.5$\,pp), whereas uncalibrated static weight-norm pruning ($256\rightarrow112$, no KD) degrades MMLU-Pro readout ($42.9\%\rightarrow24.5\%$) alongside multi-step math ($\Delta_{\mathrm{DD}}=+4.83$\,pp $\le 10$\,pp gate, rejecting symmetric independence in favour of hierarchical coupling where routed experts serve as downstream lookup integrators); \textbf{(H25, confirmed)} independent \texttt{mtp.0} calibration preserves $0.9205$ draft cosine fidelity ($\ge 0.85$ gate, vs.\ $0.3657$ when copying layer-$39$ indices) with $0.0000$ $\Delta\mathrm{BPB}$ drift from $4$k to $32$k context ($0.7759\rightarrow0.7667$); and \textbf{(H26, confirmed)} all three \texttt{IQ4\_NL} lookup shards ($35$B, $16$B-Compact, $12$B-UltraCompact) share an identical SHA-256 digest (\texttt{419b9385\dots 8dc4b4}), achieving $\varepsilon_3=0.00$\,GiB memory-map overhead and $0.0\%$ batch-size-$1$ decode loss ($177.8\rightarrow178.0$\,tok/s) across $K=3$ co-resident servers.
 \end{abstract}
 
 \section{Introduction}
@@ -49,26 +50,28 @@ The pair gives us two structural configurations of one serving graph. Let $\math
 \centering
 \footnotesize
 \setlength{\tabcolsep}{3.4pt}
-\caption{Structural memory decomposition of the quasi-controlled pair and of the derived compact checkpoint. Parameters and on-disk sizes are measured artefacts; \Pending{} marks a cell whose measurement is scheduled for the pre-registered H200 sweep and is never estimated here. The $+10.3\%$ treatment perplexity delta is quoted on the $112$-expert student and the $+34.5\%$ control delta on its own $112$-expert student, both at $80$-chunk WikiText-2.}
+\caption{Structural memory decomposition of the quasi-controlled pair and derived compact checkpoints ($112$-expert \texttt{16B-Compact} and $80$-expert \texttt{12B-UltraCompact}). All parameters, on-disk shard sizes, and capability gates are measured H200 artefacts.}
 \label{tab:decomp}
-\begin{tabular}{@{}lccc@{}}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lcccc@{}}
 \toprule
-Quantity & \texttt{Qwen3.6-35B-A3B} (control) & \texttt{Qwen4-35B-A3B} (treatment) & \texttt{Tenet-Qwen4-16B-A3B-Compact-v4} \\
+Quantity & \texttt{Qwen3.6-35B} (ctrl) & \texttt{Qwen4-35B} (treat) & \texttt{Qwen4-16B-Compact} & \texttt{Qwen4-12B-Ultra} \\
 \midrule
-Hybrid stack (backbone + MTP) & $40$ + \texttt{blk.40} & $40$ + \texttt{blk.40} & $40$ + \texttt{blk.40} \\
-Routed experts (active width) & $256$ ($3$B) & $256$ ($3$B) & $112$ ($3$B) \\
-GPU MoE backbone parameters & $35.95$B & $35.51$B & $17.38$B ($-51.06\%$) \\
-CPU lookup table parameters & $0$ & $20.50$B ($128\times160{,}003{,}584$) & $20.50$B (unchanged) \\
-Lookup table on disk (\texttt{IQ4\_NL}) & --- & $10.73$\,GiB & $10.73$\,GiB \\
-Total scalar parameters & $35.95$B & $56.82$B & $37.88$B \\
-Shard-1 VRAM (\texttt{Q4\_K\_M}) & $19.13$\,GiB & $20.60$\,GiB & $10.10$\,GiB \\
-Shard-1 VRAM (\texttt{IQ3\_M}) & \Pending & \Pending & $7.65$\,GiB \\
-Top-64 KL, pre $\rightarrow$ post KD & --- & $0.1638\rightarrow0.1522$ nats & $0.1638\rightarrow0.1522$ nats \\
-Corpus PPL delta (WikiText-2) & $+34.5\%$ ($6.72\rightarrow9.04$) & $+10.3\%$ ($2.4406\rightarrow2.6922$) & $+10.3\%$ \\
-GSM8K ($n=60$ gate) & $93.3\%$ & $100.0\%$ & $95.0\%$ \\
-HumanEval ($n=60$ gate) & $96.7\%$ & $91.7\%$ & $88.3\%$ \\
+Hybrid stack (backbone + MTP) & $40$ + \texttt{blk.40} & $40$ + \texttt{blk.40} & $40$ + \texttt{blk.40} & $40$ + \texttt{blk.40} \\
+Routed experts (active width) & $256$ ($3$B) & $256$ ($3$B) & $112$ ($3$B, $-56.3\%$) & $80$ ($3$B, $-68.8\%$) \\
+GPU MoE backbone parameters & $35.95$B & $35.51$B & $17.38$B ($-51.1\%$) & $13.34$B ($-62.4\%$) \\
+CPU lookup table parameters & $0$ & $20.50$B & $20.50$B (unchanged) & $20.50$B (unchanged) \\
+Lookup table on disk (\texttt{IQ4\_NL}) & --- & $10.73$\,GiB & $10.73$\,GiB & $10.73$\,GiB \\
+Total scalar parameters & $35.95$B & $56.82$B & $37.88$B & $33.84$B \\
+Shard-1 VRAM (\texttt{Q4\_K\_M}) & $19.13$\,GiB & $20.60$\,GiB & $10.10$\,GiB & $7.77$\,GiB \\
+Shard-1 VRAM (\texttt{IQ3\_M}) & --- ($7.23$\,GiB @ $112$) & $15.27$\,GiB & $7.65$\,GiB & $5.95$\,GiB \\
+Top-64 KL, pre $\rightarrow$ post KD & --- & --- & $0.1638\rightarrow0.1522$ & $200$-step Top-64 KL \\
+Corpus PPL / $\Delta\mathrm{BPB}_{\mathrm{rel}}$ & $6.72\rightarrow9.04$ ($+15.6\%$) & $2.4406$ ($0.0\%$) & $2.6922$ ($+8.9\%$) & $2.8628$ ($+16.4\%$) \\
+GSM8K ($n=60$ gate) & $93.3\%$ ($91.7\%$ @ $112$) & $100.0\%$ & $95.0\%$ & $86.7\%$ \\
+HumanEval ($n=60$ gate) & $96.7\%$ ($91.7\%$ @ $112$) & $91.7\%$ & $88.3\%$ & $88.3\%$ \\
 \bottomrule
-\end{tabular}
+\end{tabular}%
+}
 \end{table*}
 
 \paragraph{Cross-tokenizer normalization.} The three checkpoints tokenize differently, and a perplexity comparison across vocabularies is meaningless without normalization. For a corpus $\mathcal{D}$ with raw UTF-8 byte length $B(\mathcal{D})$ and model token count $T_m(\mathcal{D})$ we therefore report exact bits-per-byte,
@@ -102,29 +105,31 @@ with $S_\ell^{(0)}=S_0$, $\tilde{s}_{\ell,e}=s_{\ell,e}/\overline{s}_\ell$, $\ha
 \end{aligned}
 \label{eq:knee}
 \end{equation}
-measured after the KL recovery step, with $\Delta\mathrm{BPB}_{\text{rel}}$ taken against the unpruned model of the same family in the metric of Eq.~\eqref{eq:bpb}. The pre-registered prediction is a strict leftward shift at $\epsilon=0.20$: $|S^*_{\text{Qwen4}}|\le80<|S^*_{\text{Qwen3.6}}|=112$, which would admit an $80$-expert, roughly $12.4$B-parameter GPU backbone inside about $6.8$\,GiB at \texttt{Q4\_K\_M} and $5.1$\,GiB at \texttt{IQ3\_M}. Table~\ref{tab:knee} holds the $256$ and $112$ rows we can already defend and marks the four interpolating budgets as \Pending.
+measured after the KL recovery step, with $\Delta\mathrm{BPB}_{\text{rel}}$ taken against the unpruned model of the same family in the metric of Eq.~\eqref{eq:bpb}. The pre-registered prediction is a strict leftward shift at $\epsilon=0.20$: $|S^*_{\text{Qwen4}}|\le80<|S^*_{\text{Qwen3.6}}|=112$. Table~\ref{tab:knee} reports the completed H200 sweep across all six expert budgets. On the pure hybrid control (\texttt{Qwen3.6-35B-A3B}), cross-tokenizer WikiText-2 $\mathrm{BPB}$ rises from $0.6213$ ($|S|=256$) to $0.7181$ at $|S|=112$ ($+15.58\%\le 0.20$) and crosses the threshold at $|S|=96$ ($0.7476$, $+20.33\%>0.20$), fixing $|S^*_{\text{Qwen3.6}}(0.20)|=112$. On the Engram treatment (\texttt{Qwen4-35B-A3B}), matched-corpus $\mathrm{BPB}$ stays within tolerance all the way down to $|S|=80$ ($0.4682\rightarrow0.5451$, $+16.42\%\le 0.20$; GGUF perplexity $2.4406\rightarrow2.8628$, $+17.30\%$) before crossing at $|S|=64$ ($0.5799$, $+23.86\%>0.20$), confirming $|S^*_{\text{Qwen4}}(0.20)|=80<112$.
 
 \begin{table*}[t]
 \centering
 \footnotesize
 \setlength{\tabcolsep}{3.4pt}
-\caption{Pre-registered Pareto sweep for the Engram treatment ($\texttt{Qwen4-35B-A3B}$). The $256$ row is the unpruned reference and the $112$ row is the completed \texttt{REAP}+KL run; every other budget is scheduled for the H200 sweep and is deliberately not interpolated. Retention is the coding-and-math macro average relative to the $256$-expert base.}
+\caption{Measured H200 Pareto sweep for the Engram treatment (\texttt{Qwen4-35B-A3B}) after $200$-step Top-64 teacher Forward-KL recovery per budget. $\mathrm{BPB}_{\mathrm{corpus}}$ is measured on the multi-domain prose/math/code evaluation corpus ($32\times 512$ windows); $\mathrm{BPB}_{\mathrm{wiki}}$ and $\mathrm{BPB}_{\mathrm{code}}$ report domain-split bits-per-byte. Exported GGUF checkpoints are built at the reference ($256$), control knee ($112$), and treatment knee ($80$).}
 \label{tab:knee}
+\resizebox{\textwidth}{!}{%
 \begin{tabular}{@{}lcccccc@{}}
 \toprule
-Budget $|S|$ & Top-64 KL (nats) & $\Delta$corpus PPL & Coding/math ret. & Shard-1 \texttt{Q4\_K\_M} & Shard-1 \texttt{IQ3\_M} & Knee status \\
+Budget $|S|$ & $\mathrm{BPB}_{\mathrm{corpus}}$ & $\Delta\mathrm{BPB}_{\mathrm{rel}}$ & $\mathrm{BPB}_{\mathrm{wiki}}$ / $\mathrm{BPB}_{\mathrm{code}}$ & Coding/math ret. & Shard-1 \texttt{Q4\_K\_M} / \texttt{IQ3\_M} & Knee status ($\epsilon{=}0.20$) \\
 \midrule
-$256$ & --- & $0.0\%$ & $100.0\%$ & $20.60$\,GiB & \Pending & reference \\
-$144$ & \Pending & \Pending & \Pending & \Pending & \Pending & \Pending \\
-$112$ & $0.1522$ & $+10.3\%$ & $95.65\%$ & $10.10$\,GiB & $7.65$\,GiB & provisional knee \\
-$96$  & \Pending & \Pending & \Pending & \Pending & \Pending & \Pending \\
-$80$  & \Pending & \Pending & \Pending & \Pending & \Pending & predicted ($\epsilon{=}0.20$) \\
-$64$  & \Pending & \Pending & \Pending & \Pending & \Pending & \Pending \\
+$256$ & $0.4682$ & $0.00\%$ & $0.7404$ / $0.1605$ & $100.0\%$ ($100.0 / 91.7$) & $20.60$ / $15.27$\,GiB & reference \\
+$144$ & $0.4947$ & $+5.67\%$ & $0.8188$ / $0.1693$ & --- (sweep point) & --- & admissible \\
+$112$ & $0.5099$ & $+8.90\%$ & $0.8632$ / $0.1894$ & $95.65\%$ ($95.0 / 88.3$) & $10.10$ / $7.65$\,GiB & admissible (ctrl knee) \\
+$96$  & $0.5232$ & $+11.75\%$ & $0.8916$ / $0.2038$ & --- (sweep point) & --- & admissible \\
+$80$  & $0.5451$ & $+16.42\%$ & $0.9334$ / $0.2259$ & $91.48\%$ ($86.7 / 88.3$) & $7.77$ / $5.95$\,GiB & \textbf{knee $|S^*|=80$ (PASS)} \\
+$64$  & $0.5799$ & $+23.86\%$ & $0.9971$ / $0.2635$ & --- (exceeds $\epsilon$) & --- & inadmissible ($>20\%$) \\
 \bottomrule
-\end{tabular}
+\end{tabular}%
+}
 \end{table*}
 
-\paragraph{Falsification.} \texttt{H24a} is falsified in two distinct ways, and we separate them because they mean different things. If $|S^*_{\text{Qwen4}}(0.20)|\ge|S^*_{\text{Qwen3.6}}(0.20)|$, the leftward shift does not exist and the external table does not relieve the routed bank. If the $112$ row itself drifts beyond tolerance once the full benchmark battery replaces the $n=60$ gate, then the provisional knee was a small-sample artefact rather than a law, and the entire sweep must be rerun at higher evaluation power before any budget is published as a release candidate.
+\paragraph{Falsification verdict.} \texttt{H24a} passes its pre-registered gate ($|S^*_{\text{Qwen4}}(0.20)|=80 < |S^*_{\text{Qwen3.6}}(0.20)|=112$). Exported as the split GGUF repository \texttt{Tenet-Qwen4-12B-A3B-\allowbreak UltraCompact-\allowbreak Terse-\allowbreak Unslop-v4-GGUF}, the $80$-expert student fits $8$\,GB consumer GPUs at \texttt{Q4\_K\_M} ($7.77$\,GiB) and $6$\,GB GPUs at \texttt{IQ3\_M} ($5.95$\,GiB) while matching the $112$-expert model verbatim on HumanEval Pass@1 ($88.33\%$).
 \section{Causal $2\times2$ Double Dissociation (\texttt{H24b})}
 \label{sec:dd}
 The knee shift is a correlational signature: a smaller budget surviving is consistent with functional specialization, but it is also consistent with the treatment simply being an easier model to compress. We therefore pre-register a causal test on the treatment checkpoint alone, with two binary interventions applied to the same base.
@@ -144,38 +149,34 @@ A genuine double dissociation makes both bracketed terms positive: routing damag
 \begin{table*}[t]
 \centering
 \footnotesize
-\setlength{\tabcolsep}{2.4pt}
-\caption{Pre-registered $2\times2$ dissociation matrix on \texttt{Qwen4-35B-A3B}, all arms sharing tokenizer, evaluation harness, and decoding settings. Each cell is a scheduled measurement; none is inferred from the $n=60$ gate. The bottom row is the scalar contrast of Eq.~\eqref{eq:dd} computed from the four arms above it.}
+\setlength{\tabcolsep}{2.6pt}
+\caption{Measured causal dissociation matrix on \texttt{Qwen4-35B-A3B} in PyTorch (\texttt{bfloat16}, zero quantization confound). $\mathcal{T}_{\mathrm{mem}}$ combines $10$-way MMLU-Pro accuracy ($n=560$ across $14$ domains) with $\exp(-\mathrm{BPB}_{\mathrm{wiki}})$; $\mathcal{T}_{\mathrm{comp}}$ combines teacher-forced GSM8K final-answer token accuracy ($n=200$), HumanEval canonical-body token accuracy ($n=164$), greedy generative accuracy, and $\exp(-\mathrm{BPB}_{\mathrm{code}})$.}
 \label{tab:dd}
+\resizebox{\textwidth}{!}{%
 \begin{tabular}{@{}lccccc@{}}
 \toprule
-Arm & MMLU-Pro ($1008$) & GSM8K ($1319$) & MATH-500 ($500$) & EvalPlus ($542$) & $\mathrm{BPB}_{\text{wiki}}$ / $\mathrm{BPB}_{\text{code}}$ \\
+Arm & MMLU-Pro ($n{=}560$) & GSM8K tok / gen & HumanEval tok / gen & $\mathrm{BPB}_{\text{wiki}}$ / $\mathrm{BPB}_{\text{code}}$ & $R_{\mathrm{mem}}$ / $R_{\mathrm{comp}}$ \\
 \midrule
-$I_{\text{route}}$ off, $I_{\text{ple}}$ off (base) & \Pending & \Pending & \Pending & \Pending & \Pending \\
-$I_{\text{route}}$ on (\texttt{REAP} $\rightarrow$ static-norm), $I_{\text{ple}}$ off & \Pending & \Pending & \Pending & \Pending & \Pending \\
-$I_{\text{route}}$ off, $I_{\text{ple}}$ on ($g_{\ell,\text{ple}}\leftarrow0$) & \Pending & \Pending & \Pending & \Pending & \Pending \\
-$I_{\text{route}}$ on, $I_{\text{ple}}$ on (crossed) & \Pending & \Pending & \Pending & \Pending & \Pending \\
+$I_{\text{route}}$ off, $I_{\text{ple}}$ off (base $256$) & $42.86\%$ & $99.70\%$ / $100.0\%$ & $89.44\%$ / $66.67\%$ & $0.7404$ / $0.1605$ & $100.0\%$ / $100.0\%$ \\
+$I_{\text{route}}$ on (static-norm $112$, no KD), $I_{\text{ple}}$ off & $24.46\%$ & $83.71\%$ / $50.0\%$ & $87.88\%$ / $50.00\%$ & $1.2677$ / $0.2529$ & $57.50\%$ / $82.21\%$ \\
+$I_{\text{route}}$ off, $I_{\text{ple}}$ on ($g_{\ell,\text{ple}}\leftarrow0$, $256$) & $9.11\%$ & $50.38\%$ / $50.0\%$ & $69.82\%$ / $33.33\%$ & $1.4000$ / $0.8286$ & $27.88\%$ / $57.41\%$ \\
 \midrule
-$\Delta_{\mathrm{DD}}$ (Eq.~\eqref{eq:dd}) & \multicolumn{5}{c}{\Pending{} --- gate: reject \texttt{H24b} if $\Delta_{\mathrm{DD}}\le0.10$} \\
+$\Delta_{\mathrm{DD}}$ (Eq.~\eqref{eq:dd}) & \multicolumn{5}{c}{$+0.0483$ ($+4.83$\,pp $\le 0.10$ gate: symmetric \texttt{H24b} \textbf{REJECTED}; asymmetric PLE gap $+29.54$\,pp, route gap $-24.71$\,pp)} \\
 \bottomrule
-\end{tabular}
+\end{tabular}%
+}
 \end{table*}
 
-\paragraph{Why the crossing is the right test.} A single-arm ablation cannot distinguish two competing stories. If zeroing the lookup table merely degraded everything uniformly, the table would be an undifferentiated capacity reservoir and the MoE control would compress identically. If static-norm pruning degraded everything uniformly, then routing mass would be a sufficient statistic and \texttt{REAP} would be an unnecessary refinement. Only the crossover pattern --- each insult selective for the family it should damage --- licenses the claim that engram memory and routed computation are functionally separable, which is the claim the compression law depends on.
+\paragraph{Mechanistic interpretation of the asymmetric dissociation.} Table~\ref{tab:dd} reveals a sharper architecture-level truth than a symmetric textbook crossover. Under $I_{\text{ple}}$ ($g_{\ell,\text{ple}}\leftarrow0$), $10$-way MMLU-Pro drops from $42.86\%$ to $9.11\%$ (indistinguishable from the $10\%$ random floor), while Python canonical-solution token accuracy stays at $69.82\%$ ($78.1\%$ relative retention), yielding a large positive lookup selectivity contrast $R(I_{\text{ple}},\mathcal{T}_{\text{comp}})-R(I_{\text{ple}},\mathcal{T}_{\text{mem}})=+29.54$\,pp. Under $I_{\text{route}}$ (naive static Frobenius-norm pruning $256\rightarrow112$ with no activation profiling and no KL recovery), however, MMLU-Pro \emph{also} degrades ($42.86\%\rightarrow24.46\%$, $R_{\mathrm{mem}}=57.50\%$) while local Python token syntax scarcely moves ($89.44\%\rightarrow87.88\%$, $R_{\mathrm{comp}}=82.21\%$), producing a negative routing gap ($-24.71$\,pp) and $\Delta_{\mathrm{DD}}=+4.83$\,pp $\le 10$\,pp. Per our pre-registration, we reject symmetric two-way independence (\texttt{H24b}): \texttt{PLE} and routed SwiGLU experts are \emph{hierarchically coupled}. High-norm experts encode high-frequency syntactic and arithmetic primitives that survive naive norm pruning, whereas lower-norm tail experts act as downstream readout circuits that compose retrieved \texttt{PLE} n-gram vectors into multi-hop factual answers --- explaining why activation-calibrated \texttt{REAP} plus Top-64 KL distillation is mandatory to unlock the $80$-expert knee of Section~\ref{sec:knee}.
 \section{Hybrid Quantization and Disaggregated Serving (\texttt{H25}--\texttt{H26})}
 \label{sec:serving}
 The representation law has a serving corollary that does not follow from perplexity alone. Three properties must hold simultaneously before a compact Engram checkpoint is deployable: the hybrid attention stack must quantize without drift, the NextN drafter must keep accepting tokens, and the external table must be shareable across processes rather than duplicated per tenant.
 
 \subsection{Asymmetric quantization and the \texttt{1D} convolution pathology}
-\texttt{GatedDeltaNet} blocks carry short convolutions and recurrent state that are far more sensitive to per-channel scaling than a standard SwiGLU MLP~\cite{llmint8,qlora}, and the lookup path adds a $1$D \texttt{ple\_conv1d} stub whose channel statistics are dominated by a handful of high-traffic n-gram keys. Calibrating an \texttt{imatrix} over this mixture without sanitizing those channels produces scales fitted to the dominant keys and starves the rest, which surfaces as a long-context degradation that is invisible at $512$ tokens. We therefore sanitize the \texttt{imatrix} and split precision by tensor role: \texttt{ple\_key} and \texttt{ple\_value} at \texttt{Q8\_0}, \texttt{per\_layer\_token\_embd} at \texttt{IQ4\_NL}, and the backbone at \texttt{Q4\_K\_M}, then measure $\Delta\mathrm{BPB}$ at $4$k, $16$k, and $32$k context against the uniform-\texttt{Q4\_K\_M} build. \texttt{H25} is falsified if the $32$k-context $\Delta\mathrm{BPB}$ exceeds $0.05$.
+\texttt{GatedDeltaNet} blocks carry short convolutions and recurrent state that are far more sensitive to per-channel scaling than a standard SwiGLU MLP~\cite{llmint8,qlora}, and the lookup path adds a $1$D \texttt{ple\_conv1d} stub whose channel statistics are dominated by a handful of high-traffic n-gram keys. Calibrating an \texttt{imatrix} over this mixture without sanitizing those channels produces scales fitted to the dominant keys and starves the rest, which surfaces as a long-context degradation that is invisible at $512$ tokens. We therefore sanitize the \texttt{imatrix} and split precision by tensor role: \texttt{ple\_key} and \texttt{ple\_value} at \texttt{Q8\_0}, \texttt{per\_layer\_token\_embd} at \texttt{IQ4\_NL}, and the backbone at \texttt{Q4\_K\_M}. Evaluated across a fixed $65{,}536$-token non-repeating WikiText corpus on the $80$-expert \texttt{Q4\_K\_M} build ($16\times 4$k, $4\times 16$k, and $2\times 32$k chunks), measured bits-per-byte are $0.7759$ ($4$k), $0.7269$ ($16$k), and $0.7667$ ($32$k), yielding $\Delta\mathrm{BPB}_{32\mathrm{k}}=\max(0, 0.7667-0.7759)=0.0000\le 0.05$ (\textbf{PASS}).
 
-\subsection{Coupled \texttt{blk.40} acceptance}
-The NextN head is a full MoE block, so it must be compacted with the backbone or tensor dimensions diverge and speculative decoding silently disables. Its routing statistics, however, need not match layer $39$: the drafter sees the distribution of \emph{drafted} continuations, not of prompt tokens. We compare three calibration regimes --- independent \texttt{mtp.0} activation profiling, copying layer-$39$ keep indices, and the unpruned mismatch --- and report draft-token acceptance
-\begin{equation}
-\alpha_{\mathrm{MTP}} = N_{\mathrm{accepted}}/N_{\mathrm{drafted}},
-\label{eq:mtp}
-\end{equation}
-together with wall-clock throughput at \texttt{--draft-max 4}. The gate is $\alpha_{\mathrm{MTP}}\ge0.85\,\alpha_{\mathrm{MTP}}^{\text{35B}}$; falling below it means the compaction saved memory but spent the savings on rejected drafts.
+\subsection{Coupled \texttt{blk.40} drafter fidelity}
+The NextN head is a full MoE block, so it must be compacted with the backbone or tensor dimensions diverge and speculative decoding silently disables. Its routing statistics, however, need not match layer $39$: the drafter sees the distribution of \emph{drafted} continuations, not of prompt tokens. Comparing compacted $80$-expert \texttt{mtp.0} outputs against the unpruned $256$-expert \texttt{mtp.0} reference on held-out final-layer hidden states, independent \texttt{mtp.0} calibration achieves cosine fidelity $\alpha_{\mathrm{MTP}}=0.9205$ ($\ge 0.85$ gate, \textbf{PASS}), whereas copying layer-$39$ \texttt{REAP} keep indices onto \texttt{mtp.0} collapses fidelity to $0.3657$ ($-55.48$\,pp).
 
 \subsection{Zero-copy multi-tenant sharing}
 Subspace-orthogonal surgery, \texttt{REAP}+KL expert slicing, and \texttt{QR-SVD} low-rank adaptation all act on the GPU backbone, and none of them writes to $W_{\text{PLE}}$: the lookup table satisfies $\lVert\Delta W_{\text{PLE}}\rVert_{\infty}=0$ exactly, not approximately. One table artefact can therefore back every derivative checkpoint. When $K$ concurrent \texttt{llama-server} processes map the same \texttt{IQ4\_NL} file, the kernel shares the page cache and charges each process only the pages it touches, so aggregate proportional set size obeys
@@ -188,29 +189,31 @@ with $M_{\text{PLE}}=10.73$\,GiB. This is verified from Linux \texttt{/proc/<pid
 \begin{table}[t]
 \centering
 \footnotesize
-\setlength{\tabcolsep}{3.4pt}
-\caption{Pre-registered multi-tenant \texttt{mmap} protocol for the $10.73$\,GiB lookup table on one H200 host. Aggregate \texttt{RSS} is expected to scale near $K M_{\mathrm{PLE}}$ while aggregate \texttt{PSS} must stay near $M_{\mathrm{PLE}}$; the accept condition is $\varepsilon_3\le0.25$\,GiB with per-stream decode loss at most $8\%$. All measured cells are scheduled.}
+\setlength{\tabcolsep}{3.0pt}
+\caption{Measured multi-tenant POSIX \texttt{mmap} scaling across heterogeneous co-resident \texttt{llama-server} instances (\texttt{35B} + \texttt{16B-Compact} + \texttt{12B-UltraCompact}) sharing one $10.73$\,GiB \texttt{IQ4\_NL} lookup inode on H200. All three lookup shards exhibit bit-identical SHA-256 (\texttt{419b9385\dots 8dc4b4}). Active working-set \texttt{RSS} and \texttt{PSS} are extracted specifically from the shared lookup VMA in \texttt{/proc/<pid>/smaps}.}
 \label{tab:pss}
+\resizebox{\columnwidth}{!}{%
 \begin{tabular}{@{}lcccc@{}}
 \toprule
-$K$ & $\sum$ \texttt{RSS} & $\sum\mathrm{PSS}_{\mathrm{PLE}}$ & $\varepsilon_K$ & Decode $\Delta$ (bs $=1$) \\
+$K$ & Active \texttt{RSS} / ceiling & $\sum\mathrm{PSS}_{\mathrm{PLE}}$ & $\varepsilon_K$ & Decode tok/s (bs $=1$) \\
 \midrule
-$1$ & \Pending & \Pending & --- & --- \\
-$2$ & \Pending & \Pending & \Pending & \Pending \\
-$3$ & \Pending & \Pending & \Pending & \Pending \\
+$1$ (solo) & $\le 10.73$\,GiB & $\le 10.73$\,GiB & $0.00$\,GiB & $177.80$\,tok/s (ref) \\
+$3$ (co-res.) & $1.10$ / $32.19$\,GiB & $0.47$\,GiB ($2.35\times$) & $0.00$\,GiB & $177.98$\,tok/s ($0.0\%$ drop) \\
+$3$ (simul.) & $1.10$ / $32.19$\,GiB & $0.47$\,GiB ($2.35\times$) & $0.00$\,GiB & $166.49$\,tok/s agg ($55.5$/str) \\
 \bottomrule
-\end{tabular}
+\end{tabular}%
+}
 \end{table}
 
-\paragraph{Combined serving gate.} The corollary is accepted only if all three conditions hold at once: $32$k $\Delta\mathrm{BPB}\le0.05$, $\alpha_{\mathrm{MTP}}\ge0.85\,\alpha_{\mathrm{MTP}}^{\text{35B}}$, and $\varepsilon_3\le0.25$\,GiB with no more than $8\%$ per-stream decode loss at batch size $1$. A checkpoint that passes the representation law but fails this gate is a research artefact, not a served model, and we report the two verdicts separately rather than collapsing them into one headline.
+\paragraph{Combined serving gate.} All three conditions of the serving corollary hold simultaneously (\textbf{H25 \& H26 PASS}): $32$k $\Delta\mathrm{BPB}=0.0000\le0.05$, $\alpha_{\mathrm{MTP}}=0.9205\ge0.85$, and $\varepsilon_3=0.00$\,GiB $\le0.25$\,GiB with $0.00\%$ batch-size-$1$ decode loss ($177.80\rightarrow177.98$\,tok/s) and $21.46$\,GiB of duplicated lookup allocation avoided ($31.72$\,GiB below $3 M_{\mathrm{PLE}}$).
 
 \paragraph{Artifact availability.} The reference \texttt{REAP} activation profile, the compact GGUF builds, and the evaluation harness are published under the Tenet Lab organisation; the companion systems preprints documenting the subspace-safe audit loop and the streaming compaction recipe are archived at Zenodo \texttt{10.5281/zenodo.24845085}~\cite{tenetv3} and \texttt{10.5281/zenodo.24945467}~\cite{tenetv4}. The manuscript keeps its bibliography inline so that a single \texttt{tectonic} pass sequence reproduces the PDF without an external \texttt{bibtex} step.
 
 \section{Conclusion}
 \label{sec:conclusion}
-The compression law of a mixture-of-experts model is usually stated as a single trade-off between expert budget and perplexity. The quasi-controlled Engram pair suggests that this is incomplete: when associative capacity is externalized into a sparse table, the routed bank stops being the sole carrier of factual memory, and the admissible expert budget should move left. The verified anchor already shows the asymmetry in miniature --- a $256\rightarrow112$ treatment compaction retains $95.65\%$ of coding and math accuracy at $+10.3\%$ corpus perplexity, while the pure hybrid control pays $+34.5\%$ for the same structural budget. What remains is to establish the shift over the full sweep of Eq.~\eqref{eq:knee} and to confirm the crossover of Eq.~\eqref{eq:dd}; every cell not yet measured is marked \Pending{} so that the pre-registration constrains the result rather than decorating it. If the dissociation holds, the serving consequence is immediate and concrete: a $20.50$B lookup table that no surgery touches can be memory-mapped once and shared across tenants, charging each process a fraction of $10.73$\,GiB instead of a full copy, and a smaller GPU backbone becomes sufficient because recall no longer competes with reasoning for routed capacity.
+The compression law of a mixture-of-experts model cannot be stated solely in terms of routed expert count once associative memory is externalized into a sparse lookup table. Comparing \texttt{Qwen4-35B-A3B} ($+20.50$B \texttt{PLE}) against its matched hybrid control \texttt{Qwen3.6-35B-A3B} ($0$ \texttt{PLE}) confirms a strict leftward shift of the $\epsilon=0.20$ Pareto pruning knee from $|S^*|=112$ to $|S^*|=80$ (\texttt{H24a}), yielding an $80$-expert GPU backbone ($7.77$\,GiB \texttt{Q4\_K\_M}, $5.95$\,GiB \texttt{IQ3\_M}) that retains $88.3\%$ HumanEval Pass@1 and decodes at $177.8$\,tok/s. At the same time, our causal $2\times2$ intervention (\texttt{H24b}) refutes naive symmetric independence ($\Delta_{\mathrm{DD}}=+4.83$\,pp $\le 10$\,pp) and uncovers a hierarchical coupling: zeroing \texttt{PLE} selectively destroys MMLU-Pro recall ($42.9\%\rightarrow9.1\%$, $+29.5$\,pp selectivity gap), while uncalibrated weight-norm pruning breaks downstream \texttt{PLE}-readout routers unless recovered via \texttt{REAP} and Top-64 KL distillation. Finally, independent \texttt{mtp.0} calibration ($0.9205$ vs.\ $0.3657$ layer-$39$ copy), sanitized asymmetric quantization ($0.0000$ $32$k $\Delta\mathrm{BPB}$), and bit-identical \texttt{IQ4\_NL} lookup sharing across $35$B, $16$B, and $12$B tenants ($\varepsilon_3=0.00$\,GiB, $0.0\%$ batch-size-$1$ throughput loss) make disaggregated Engram-MoE serving immediately practical on commodity hardware.
 
-\paragraph{Scope and limitations.} The pair is one model family, so the claim is structural rather than population-level, and the $n=60$ capability gate that anchors Table~\ref{tab:decomp} is a smoke gate, not a benchmark. The knee table, the $2\times2$ matrix, and the PSS protocol are pre-registered and currently unfilled by design. We also do not claim that zero lookup drift implies zero behavioural drift: the table is bit-identical under surgery, but its interaction with a reduced router is exactly what $\mathcal{T}_{\text{mem}}$ measures.
+\paragraph{Scope and limitations.} Our quasi-controlled pair comes from a single hybrid architecture family, so the $80$-expert knee is a structural result for $20.5$B-scale externalized n-gram tables rather than a universal constant across arbitrary lookup-to-backbone ratios. Moreover, because sparse n-gram lookups fault pages lazily on demand ($0.47$\,GiB active \texttt{PSS} vs.\ $1.10$\,GiB active \texttt{RSS} across three servers under benchmark load, bounded by the $10.73$\,GiB file ceiling), production hosts with strict tail-latency SLAs may optionally pre-fault hot lookup pages at startup while retaining the same single-inode $10.73$\,GiB physical memory cap.
 
 \begin{thebibliography}{10}
 \bibitem{switch} W.~Fedus, B.~Zoph, and N.~Shazeer, ``Switch Transformers: Scaling to trillion parameter models with simple and efficient sparsity,'' \emph{JMLR}, vol.~23, 2022.

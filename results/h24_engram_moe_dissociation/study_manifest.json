@@ -1,0 +1,70 @@
+{
+  "spec": "docs/specs/engram_moe_v5.md",
+  "hypotheses": [
+    "H24",
+    "H25",
+    "H26"
+  ],
+  "epsilon": 0.2,
+  "expert_grid": [
+    64,
+    80,
+    96,
+    112,
+    144,
+    256
+  ],
+  "steps": [
+    "bpb",
+    "pareto",
+    "dissociation",
+    "systems",
+    "verdict"
+  ],
+  "dry_run": false,
+  "resume": true,
+  "baseline_sources": {
+    "qwen4_wave_summary": {
+      "path": "results/launch_v4/qwen4_v4_wave_summary.json",
+      "found": true
+    },
+    "qwen36_eval_summary": {
+      "path": "results/launch_v4/compact_16b_eval.json",
+      "found": true
+    }
+  },
+  "baseline_metrics": {
+    "qwen4_35b_ppl": 2.4406,
+    "qwen4_35b_gsm8k_acc": 1.0,
+    "qwen4_35b_humaneval_acc": 0.9167,
+    "qwen4_35b_shard1_gib": 20.6,
+    "qwen4_35b_shard2_gib": 10.73,
+    "qwen4_16b_ppl": 2.6922,
+    "qwen4_16b_gsm8k_acc": 0.95,
+    "qwen4_16b_humaneval_acc": 0.8833,
+    "qwen4_sanity_passed": true
+  },
+  "artifacts": {
+    "qwen4_knee": null,
+    "qwen36_knee": null,
+    "alpha_mtp": null,
+    "delta_bpb_32k": null,
+    "epsilon_3_gib": null,
+    "bpb": "results/h24_engram_moe_dissociation/step_bpb.json",
+    "dissociation": "results/h24_engram_moe_dissociation/step_dissociation.json",
+    "pareto": "results/h24_engram_moe_dissociation/step_pareto.json",
+    "systems": "results/h24_engram_moe_dissociation/step_systems.json"
+  },
+  "status": "completed",
+  "verdict": {
+    "h24_knee_pass": true,
+    "h24_dd_pass": false,
+    "h24_pass": false,
+    "h25_mtp_pass": true,
+    "h25_ctx32k_pass": true,
+    "h25_pass": true,
+    "h26_pass": true,
+    "all_pass": false
+  },
+  "summary_path": "results/h24_engram_moe_dissociation/summary.json"
+}

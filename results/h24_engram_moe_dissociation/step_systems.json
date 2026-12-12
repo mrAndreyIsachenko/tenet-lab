@@ -1,0 +1,32 @@
+{
+  "alpha_mtp_copied39_ratio": 0.3656967878341675,
+  "alpha_mtp_ratio": 0.9204784631729126,
+  "delta_bpb_32k": 0.0,
+  "epsilon_3_gib": 0.0,
+  "long_ctx_bpb": {
+    "16384": 0.7269348094337312,
+    "32768": 0.7666592578598623,
+    "4096": 0.775851789444395
+  },
+  "ple_sha256": [
+    "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+    "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+    "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"
+  ],
+  "ple_sha256_equal": true,
+  "pss": {
+    "epsilon_gib": 0.0,
+    "h26_pss_pass": true,
+    "k": 3,
+    "ram_saved_gib": 31.71854168176651,
+    "total_pss_file_gib": 0.4686880111694336,
+    "total_rss_gib": 1.1014442443847656
+  },
+  "throughput_drop_pct": 0.0,
+  "tok_per_s": {
+    "1": 177.79840655196486,
+    "3": 177.97827915612066
+  },
+  "tok_per_s_concurrent_aggregate": 166.49360008744884,
+  "tok_per_s_concurrent_per_stream": 55.49786669581628
+}
