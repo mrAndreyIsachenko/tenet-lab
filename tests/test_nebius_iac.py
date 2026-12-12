@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -713,3 +714,368 @@ def test_make_pod_launch_never_splits_semicolons_on_local_host(tmp_path: Path) -
     assert not canary.exists(), "POD_CMD executed locally on Mac instead of remote pod!"
     argv = json.loads(out_log.read_text(encoding="utf-8"))
     assert argv[-3:] == ["bash", "-c", pod_cmd]
+
+
+def test_terraform_gpu_presets_include_h100_l40s_rtx6000() -> None:
+    """variables.tf validates and main.tf wires every supported GPU preset tier."""
+    variables_text = (TF_DIR / "variables.tf").read_text(encoding="utf-8")
+    main_text = (TF_DIR / "main.tf").read_text(encoding="utf-8")
+
+    expected = {
+        "wave1": ("gpu-h200-sxm", "1gpu-16vcpu-200gb"),
+        "wave2": ("gpu-h200-sxm", "8gpu-128vcpu-1600gb"),
+        "h100": ("gpu-h100-sxm", "1gpu-16vcpu-200gb"),
+        "l40s": ("gpu-l40s-d", "1gpu-16vcpu-96gb"),
+        "rtx6000": ("gpu-rtx6000-a", "1gpu-24vcpu-218gb"),
+    }
+    for preset_name in expected:
+        assert f'"{preset_name}"' in variables_text, f"variables.tf missing {preset_name}"
+
+    for preset_name, (platform, tf_preset) in expected.items():
+        block = re.search(
+            r"\b" + re.escape(preset_name) + r"\s*=\s*\{(.*?)\}", main_text, re.DOTALL
+        )
+        assert block, f"main.tf missing preset block {preset_name}"
+        body = block.group(1)
+        assert re.search(rf'platform\s*=\s*"{re.escape(platform)}"', body)
+        assert re.search(rf'preset\s*=\s*"{re.escape(tf_preset)}"', body)
+
+
+def test_reconfigure_presets_and_rtx6000_region_guard(tmp_path: Path) -> None:
+    """Dry-run reconfigure supports h100/l40s/rtx6000 and enforces the region lock."""
+    base_env = {
+        "PATH": subprocess.os.environ["PATH"],
+        "HOME": str(tmp_path),
+        "DRY_RUN": "1",
+        "NEBIUS_INSTANCE_ID": "inst-preset-1",
+        "NEBIUS_SSH_HOST": "",
+    }
+
+    def run_reconfigure(preset: str, *extra: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["bash", str(NEBIUS_CTL), "reconfigure", "--preset", preset, *extra],
+            cwd=REPO_ROOT,
+            env=base_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    cases = {
+        "h100": ("gpu-h100-sxm", "1gpu-16vcpu-200gb", None),
+        "l40s": ("gpu-l40s-d", "1gpu-16vcpu-96gb", None),
+        "rtx6000": ("gpu-rtx6000-a", "1gpu-24vcpu-218gb", "eu-south1"),
+    }
+    for preset, (platform, tf_preset, region) in cases.items():
+        if region:
+            base_env["NEBIUS_REGION"] = region
+        else:
+            base_env.pop("NEBIUS_REGION", None)
+        res = run_reconfigure(preset)
+        assert res.returncode == 0, f"reconfigure --preset {preset} failed:\n{res.stderr}"
+        assert platform in res.stdout
+        assert tf_preset in res.stdout
+
+    base_env["NEBIUS_REGION"] = "eu-north1"
+    guard = run_reconfigure("rtx6000")
+    assert guard.returncode != 0, "rtx6000 outside its regions must be rejected"
+    assert "region" in guard.stderr.lower()
+
+    allowed = run_reconfigure("rtx6000", "--allow-cross-region")
+    assert allowed.returncode == 0, f"--allow-cross-region was rejected:\n{allowed.stderr}"
+    assert "gpu-rtx6000-a" in allowed.stdout
+    assert "1gpu-24vcpu-218gb" in allowed.stdout
+
+
+def test_spot_advice_ranks_cheapest_high_availability_and_reports_serverless_quotas(
+    tmp_path: Path,
+) -> None:
+    """spot-advice ranks by quota/availability/price and summarises serverless quotas."""
+    fixtures = tmp_path / "fixtures"
+    fixtures.mkdir()
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+
+    prices = {
+        "items": [
+            {
+                "compute_instance": {"platform": "gpu-rtx6000-a", "region": "eu-north1"},
+                "price": {"value": "1.70"},
+            },
+            {
+                "compute_instance": {"platform": "gpu-h100-sxm", "region": "eu-north1"},
+                "price": {"value": "1.878"},
+            },
+            {
+                "compute_instance": {"platform": "gpu-h200-sxm", "region": "eu-north1"},
+                "price": {"value": "2.50"},
+            },
+        ]
+    }
+
+    def advice_item(platform: str, vram: int) -> dict:
+        return {
+            "spec": {
+                "region": "eu-north1",
+                "compute_instance": {
+                    "platform": platform,
+                    "gpu_memory_gigabytes": vram,
+                    "preset": {
+                        "name": f"1gpu-{vram}gb",
+                        "resources": {"gpu_count": 1},
+                    },
+                },
+            },
+            "status": {
+                "available": 4,
+                "preemptible": {"availability_level": "AVAILABILITY_LEVEL_HIGH"},
+            },
+        }
+
+    advice = {
+        "items": [
+            advice_item("gpu-rtx6000-a", 96),
+            advice_item("gpu-h100-sxm", 80),
+            advice_item("gpu-h200-sxm", 141),
+        ]
+    }
+
+    def quota_item(name: str, limit: int, state: str) -> dict:
+        return {
+            "metadata": {"name": name},
+            "spec": {"region": "eu-north1", "limit": limit},
+            "status": {"state": state},
+        }
+
+    quotas = {
+        "items": [
+            quota_item("compute.instance.gpu.rtx6000", 32, "ACTIVE"),
+            quota_item("compute.instance.gpu.h100", 32, "ACTIVE"),
+            quota_item("compute.instance.gpu.h200", 32, "ACTIVE"),
+            quota_item("msp.cloudapps.gpu.h100", 16, "ACTIVE"),
+            quota_item("msp.cloudapps.gpu.h200", 0, "PENDING"),
+            quota_item("msp.cloudapps.gpu.l40s", 0, "PENDING"),
+        ]
+    }
+
+    (fixtures / "prices.json").write_text(json.dumps(prices), encoding="utf-8")
+    (fixtures / "advice.json").write_text(json.dumps(advice), encoding="utf-8")
+    (fixtures / "quotas.json").write_text(json.dumps(quotas), encoding="utf-8")
+
+    shim = bin_dir / "nebius"
+    shim.write_text(
+        "#!/usr/bin/env bash\n"
+        'case "$*" in\n'
+        '  *"spot-price list"*) cat "$NEBIUS_SPOT_FIXTURES/prices.json" ;;\n'
+        '  *"resource-advice list"*) cat "$NEBIUS_SPOT_FIXTURES/advice.json" ;;\n'
+        '  *"quota-allowance list"*) cat "$NEBIUS_SPOT_FIXTURES/quotas.json" ;;\n'
+        "  *) exit 0 ;;\n"
+        "esac\n",
+        encoding="utf-8",
+    )
+    shim.chmod(0o755)
+
+    env = {
+        "PATH": f"{bin_dir}:{subprocess.os.environ['PATH']}",
+        "HOME": str(tmp_path / "home"),
+        "NEBIUS_SPOT_FIXTURES": str(fixtures),
+    }
+
+    def run_spot_advice(min_vram: int) -> dict:
+        res = subprocess.run(
+            ["bash", str(NEBIUS_CTL), "spot-advice", "--min-vram-gb", str(min_vram), "--json"],
+            cwd=REPO_ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert res.returncode == 0, f"spot-advice failed:\n{res.stdout}\n{res.stderr}"
+        return json.loads(res.stdout)
+
+    wide = run_spot_advice(80)
+    assert wide["recommended"]["platform"] == "gpu-rtx6000-a"
+    assert wide["candidates"][0]["spot_usd_per_hr"] == 1.70
+    assert [c["platform"] for c in wide["candidates"]] == [
+        "gpu-rtx6000-a",
+        "gpu-h100-sxm",
+        "gpu-h200-sxm",
+    ]
+
+    large = run_spot_advice(120)
+    assert large["recommended"]["platform"] == "gpu-h200-sxm"
+    assert [c["platform"] for c in large["candidates"]] == ["gpu-h200-sxm"]
+
+    serverless = {q["name"]: q for q in wide["serverless_quotas"]}
+    assert serverless["msp.cloudapps.gpu.h100"]["limit"] == 16
+    assert serverless["msp.cloudapps.gpu.h100"]["active"] is True
+    for pending in ("msp.cloudapps.gpu.h200", "msp.cloudapps.gpu.l40s"):
+        assert serverless[pending]["limit"] == 0
+        assert serverless[pending]["active"] is False
+    assert serverless["msp.cloudapps.gpu.h200"]["state"] == "PENDING"
+
+
+def test_scratch_offload_manifest_sync_and_verification(tmp_path: Path) -> None:
+    """scratch-offload writes a manifest, syncs via s5cmd, and verifies object sizes."""
+    source_dir = tmp_path / "materialized"
+    ckpt_dir = source_dir / "ckpt-a"
+    (ckpt_dir / "nested").mkdir(parents=True)
+    weights = ckpt_dir / "model.safetensors"
+    weights.write_bytes(b"weights")
+    config = ckpt_dir / "nested" / "config.json"
+    config.write_text('{"arch": "x"}', encoding="utf-8")
+    expected_sizes = {
+        "model.safetensors": weights.stat().st_size,
+        "nested/config.json": config.stat().st_size,
+    }
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    state_path = tmp_path / "s5cmd-state.json"
+    shim = bin_dir / "s5cmd"
+    shim.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, os, sys\n"
+        "args = sys.argv[1:]\n"
+        "if '--endpoint-url' in args:\n"
+        "    idx = args.index('--endpoint-url')\n"
+        "    del args[idx:idx + 2]\n"
+        "state_path = os.environ['OFFLOAD_STATE']\n"
+        "state = json.load(open(state_path)) if os.path.exists(state_path) else {}\n"
+        "if args and args[0] == 'sync':\n"
+        "    src = args[1]\n"
+        "    dest = args[2].rstrip('/')\n"
+        "    src_dir = src[:-2] if src.endswith('/*') else src\n"
+        "    for root, _dirs, names in os.walk(src_dir):\n"
+        "        for name in names:\n"
+        "            path = os.path.join(root, name)\n"
+        "            rel = os.path.relpath(path, src_dir)\n"
+        "            state[dest + '/' + rel] = os.path.getsize(path)\n"
+        "    open(state_path, 'w').write(json.dumps(state))\n"
+        "    sys.exit(0)\n"
+        "if args and args[0] == 'ls':\n"
+        "    target = args[1]\n"
+        "    if target.endswith('/**'):\n"
+        "        target = target[:-3]\n"
+        "    prefix = target.rstrip('/') + '/'\n"
+        "    for uri in sorted(state):\n"
+        "        if uri.startswith(prefix):\n"
+        "            print(f'{state[uri]} {uri}')\n"
+        "    sys.exit(0)\n"
+        "sys.exit(1)\n",
+        encoding="utf-8",
+    )
+    shim.chmod(0o755)
+
+    env = {
+        "PATH": f"{bin_dir}:{subprocess.os.environ['PATH']}",
+        "HOME": str(tmp_path),
+        "AWS_ACCESS_KEY_ID": "test-key",
+        "AWS_SECRET_ACCESS_KEY": "test-secret",
+        "OFFLOAD_STATE": str(state_path),
+    }
+    args = [
+        "bash",
+        str(NEBIUS_CTL),
+        "scratch-offload",
+        "--source-dir",
+        str(source_dir),
+        "--s3-prefix",
+        "s3://tenet-v3-artifacts/materialized",
+        "--checkpoint",
+        "ckpt-a",
+    ]
+
+    def run_offload(offload_env: dict, *extra: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [*args, *extra],
+            cwd=REPO_ROOT,
+            env=offload_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    res = run_offload(env)
+    assert res.returncode == 0, f"scratch-offload failed:\n{res.stdout}\n{res.stderr}"
+    manifest_path = ckpt_dir / "offload_manifest.json"
+    assert manifest_path.is_file(), "offload_manifest.json was not written"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["checkpoint"] == "ckpt-a"
+    assert manifest["file_count"] == 2
+    sizes = {entry["relpath"]: entry["size_bytes"] for entry in manifest["files"]}
+    assert sizes == expected_sizes
+    assert manifest["total_bytes"] == sum(expected_sizes.values())
+
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    remote_key = "s3://tenet-v3-artifacts/materialized/ckpt-a/model.safetensors"
+    assert remote_key in state
+    state[remote_key] += 1
+    state_path.write_text(json.dumps(state), encoding="utf-8")
+
+    verify = run_offload(env, "--verify-only")
+    assert verify.returncode != 0, "tampered remote size must fail verification"
+    assert "SIZE MISMATCH" in verify.stderr
+
+    no_creds = dict(env)
+    no_creds.pop("AWS_ACCESS_KEY_ID")
+    missing = run_offload(no_creds)
+    assert missing.returncode != 0
+    assert "AWS_ACCESS_KEY_ID" in missing.stderr
+
+
+def test_ai_job_wrapper_dry_run_and_shim(tmp_path: Path) -> None:
+    """ai-job dry-run plans without calls; live run forwards GPU/spot flags to create."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log_path = tmp_path / "nebius.log"
+    shim = bin_dir / "nebius"
+    shim.write_text(
+        '#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "$NEBIUS_AI_LOG"\nexit 0\n',
+        encoding="utf-8",
+    )
+    shim.chmod(0o755)
+
+    env = {
+        "PATH": f"{bin_dir}:{subprocess.os.environ['PATH']}",
+        "HOME": str(tmp_path / "home"),
+        "NEBIUS_AI_LOG": str(log_path),
+    }
+    args = [
+        "bash",
+        str(NEBIUS_CTL),
+        "ai-job",
+        "--name",
+        "secgym-ts",
+        "--image",
+        "cr.eu-north1.nebius.cloud/e00/appsec:v1",
+        "--gpu",
+        "h100:1",
+        "--spot",
+        "--",
+        "pytest",
+        "-q",
+    ]
+
+    dry_env = dict(env)
+    dry_env["DRY_RUN"] = "1"
+    dry = subprocess.run(
+        args, cwd=REPO_ROOT, env=dry_env, capture_output=True, text=True, check=False
+    )
+    assert dry.returncode == 0, dry.stderr
+    assert "DRY-RUN ai-job" in dry.stdout
+    dry_lines = log_path.read_text(encoding="utf-8") if log_path.exists() else ""
+    assert "ai job create" not in dry_lines
+
+    log_path.unlink(missing_ok=True)
+    live = subprocess.run(args, cwd=REPO_ROOT, env=env, capture_output=True, text=True, check=False)
+    assert live.returncode == 0, live.stderr
+    lines = log_path.read_text(encoding="utf-8").splitlines()
+    create_calls = [line for line in lines if "ai job create" in line]
+    assert create_calls, f"nebius ai job create was not invoked: {lines}"
+    create = create_calls[0]
+    assert "--name secgym-ts" in create
+    assert "--gpu h100:1" in create
+    assert "--preemptible" in create
+    assert "--follows-spot-price" in create
+    assert "--container-command /bin/bash" in create

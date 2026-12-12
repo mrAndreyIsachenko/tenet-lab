@@ -12,11 +12,11 @@ variable "region" {
 variable "gpu_preset" {
   type        = string
   default     = "wave1"
-  description = "GPU preset tier: 'wave1' (1x H200 141GB) or 'wave2' (8x H200 1128GB)."
+  description = "GPU preset tier: 'wave1' (1x H200 141GB), 'wave2' (8x H200 1128GB), 'h100' (1x H100 80GB), 'l40s' (1x L40S 48GB), or 'rtx6000' (1x RTX 6000 48GB)."
 
   validation {
-    condition     = contains(["wave1", "wave2"], var.gpu_preset)
-    error_message = "gpu_preset must be either 'wave1' or 'wave2'."
+    condition     = contains(["wave1", "wave2", "h100", "l40s", "rtx6000"], var.gpu_preset)
+    error_message = "gpu_preset must be one of 'wave1', 'wave2', 'h100', 'l40s', or 'rtx6000'."
   }
 }
 
