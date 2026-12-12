@@ -5211,6 +5211,59 @@ def run_inspector_v1_ui(
         return err_md, f"<!-- error: {html.escape(str(exc))} -->"
 
 
+def render_inspector_funnel_banner() -> str:
+    """Render visible top-of-Space funnel links into GitHub, Tenet v4, and Early Access."""
+    pill = (
+        "display:inline-block;padding:5px 10px;border-radius:999px;font-size:12px;"
+        "font-weight:600;text-decoration:none;border:1px solid #334155;"
+        "background:#0f172a;color:#e2e8f0;"
+    )
+    cta = (
+        "display:inline-block;padding:6px 11px;border-radius:8px;font-size:12px;"
+        "font-weight:600;text-decoration:none;border:1px solid #1d4d63;"
+        "background:#0e2a3d;color:#5eead4;"
+    )
+    buy = (
+        "display:inline-block;padding:6px 11px;border-radius:8px;font-size:12px;"
+        "font-weight:600;text-decoration:none;border:1px solid #784820;"
+        "background:#2a1a0e;color:#fbbf24;"
+    )
+    return (
+        '<div style="border:1px solid #334155;border-radius:12px;padding:12px 14px;'
+        'background:#0b1120;margin:6px 0 12px 0;">'
+        '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px;">'
+        f'<a style="{pill}" href="https://github.com/mrAndreyIsachenko/tenet-lab" '
+        'target="_blank" rel="noopener">★ Star <b>mrAndreyIsachenko/tenet-lab</b> on GitHub</a>'
+        f'<a style="{pill}" href="https://pypi.org/project/tenet-lab/" '
+        'target="_blank" rel="noopener">PyPI <b>tenet-lab v0.3.11+</b></a>'
+        f'<a style="{pill}" href="https://huggingface.co/spaces/tenet-lab/tenet-fit-and-secgym" '
+        'target="_blank" rel="noopener">🚀 New <b>Tenet v4 PLE Sizer &amp; SecGym Space</b></a>'
+        f'<a style="{pill}" href="https://huggingface.co/tenet-lab/'
+        'Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF" '
+        'target="_blank" rel="noopener">🗜️ <b>Qwen4-16B-A3B Compact v4 (10.1 GiB GPU)</b></a>'
+        f'<a style="{pill}" href="https://doi.org/10.5281/zenodo.24945467" '
+        'target="_blank" rel="noopener">v4 Paper DOI <b>10.5281/zenodo.24945467</b></a>'
+        "</div>"
+        '<div style="display:flex;flex-wrap:wrap;gap:8px;">'
+        f'<a style="{cta}" href="https://tenet-lab.org/'
+        '?early=foundry_credits_15&amp;utm_source=hf_inspector_space#early-access" '
+        'target="_blank" rel="noopener">🎁 $15 Free Foundry GPU Credits</a>'
+        f'<a style="{cta}" href="https://tenet-lab.org/'
+        '?early=free_repo_audit&amp;utm_source=hf_inspector_space#early-access" '
+        'target="_blank" rel="noopener">🛡️ Free Sandbox Repo Security Audit (11 GHSAs)</a>'
+        f'<a style="{cta}" href="https://tenet-lab.org/'
+        '?early=custom_moe_b2b&amp;utm_source=hf_inspector_space#early-access" '
+        'target="_blank" rel="noopener">⚡ B2B Custom MoE Compaction (-50% GPU)</a>'
+        f'<a style="{buy}" href="https://tenet-lab.org/'
+        '?buy=pro_pack&amp;utm_source=hf_inspector_space#pricing" '
+        'target="_blank" rel="noopener">AppSec Pro Pack ($49, All 4 Models)</a>'
+        f'<a style="{buy}" href="https://tenet-lab.org/'
+        '?buy=team_ci_monthly&amp;utm_source=hf_inspector_space#pricing" '
+        'target="_blank" rel="noopener">Team Air-Gapped CI ($249/mo)</a>'
+        "</div></div>"
+    )
+
+
 def build_demo():
     """Build the 4-tab Gradio app; returns None when gradio is unavailable."""
     if not HAS_GRADIO:
@@ -5230,6 +5283,7 @@ def build_demo():
             "`mmproj` VLM)** across `3B–125B` Dense & Hybrid MoE models, size your local VRAM, "
             "or HTTP-Range audit any Hugging Face repo in `< 2` seconds."
         )
+        gr.HTML(render_inspector_funnel_banner())
         with gr.Tabs():
             with gr.Tab("1 · 🏆 Leaderboard"):
                 gr.Markdown(

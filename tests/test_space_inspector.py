@@ -363,3 +363,32 @@ def test_tab3_hub_repo_range_stream_and_uploaded_files_v3_arch(tmp_path: Path, m
     assert hub_res["mode"] == "hub_range_stream"
     assert hub_res["fp8_verdict"] == "PASS"
     assert hub_res["ready"] is True
+
+
+def test_inspector_funnel_banner_and_top_gguf_frontmatter() -> None:
+    """Visible top banner routes v1-v3 traffic into GitHub/v4/funnel (no v4 backlinks)."""
+    banner = app.render_inspector_funnel_banner()
+    for required in (
+        "https://github.com/mrAndreyIsachenko/tenet-lab",
+        "https://huggingface.co/spaces/tenet-lab/tenet-fit-and-secgym",
+        "https://huggingface.co/tenet-lab/Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF",
+        "early=foundry_credits_15",
+        "early=free_repo_audit",
+        "early=custom_moe_b2b",
+        "buy=pro_pack",
+        "buy=team_ci_monthly",
+        "utm_source=hf_inspector_space",
+        'target="_blank"',
+    ):
+        assert required in banner, f"missing {required!r} in render_inspector_funnel_banner()"
+    assert "github.com/mr-andrey-isachenko/tenet-lab" not in banner
+
+    frontmatter = README_PATH.read_text(encoding="utf-8").split("---", 2)[1]
+    for top_gguf in (
+        "mr-andrey-isachenko/Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3-GGUF",
+        "mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-GGUF",
+        "mr-andrey-isachenko/Tenet-Inkling-2-Mini-26B-A3B-Abliterated-Unslop-v3-GGUF",
+    ):
+        assert f"- {top_gguf}" in frontmatter
+    # One-way grant-safe diode: never attach an abliteration-named Space to tenet-lab/* cards.
+    assert "tenet-lab/" not in frontmatter
