@@ -1,0 +1,421 @@
+"""Deterministic offline tests for the Engram-MoE v5 (H24-H26) study orchestrator."""
+
+from __future__ import annotations
+
+import ast
+import importlib.util
+import json
+import math
+import sys
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+import torch
+import torch.nn as nn
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SRC_DIR = REPO_ROOT / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+STUDY_PATH = REPO_ROOT / "scripts" / "eval" / "run_engram_moe_v5_study.py"
+
+
+def _load_study_module() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("run_engram_moe_v5_study", STUDY_PATH)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+STUDY = _load_study_module()
+
+
+# ---------------------------------------------------------------------------
+# 1. Bits-per-byte
+# ---------------------------------------------------------------------------
+
+
+def test_bits_per_byte_closed_form() -> None:
+    assert STUDY.compute_bits_per_byte(2.0, 4000, 1000) == pytest.approx(4.0)
+    expected = (4000 / (1000 * math.log(2.0))) * math.log(8.0)
+    assert STUDY.compute_bits_per_byte(8.0, 4000, 1000) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    ("ppl", "num_tokens", "num_utf8_bytes"),
+    [(0.0, 10, 10), (-1.0, 10, 10), (2.0, 0, 10), (2.0, 10, 0)],
+)
+def test_bits_per_byte_rejects_non_positive(
+    ppl: float, num_tokens: int, num_utf8_bytes: int
+) -> None:
+    with pytest.raises(ValueError):
+        STUDY.compute_bits_per_byte(ppl, num_tokens, num_utf8_bytes)
+
+
+# ---------------------------------------------------------------------------
+# 2. Pareto knee shift
+# ---------------------------------------------------------------------------
+
+
+def test_select_pareto_knee_leftward_shift() -> None:
+    qwen4 = {64: 1.30, 80: 1.15, 96: 1.10, 112: 1.05, 144: 1.01, 256: 1.00}
+    qwen36 = {64: 1.40, 80: 1.30, 96: 1.25, 112: 1.18, 144: 1.10, 256: 1.00}
+    assert STUDY.select_pareto_knee(qwen4, 1.00, epsilon=0.20) == 80
+    assert STUDY.select_pareto_knee(qwen36, 1.00, epsilon=0.20) == 112
+
+
+def test_select_pareto_knee_returns_none_when_all_exceed() -> None:
+    bpb = {64: 1.50, 80: 1.40, 112: 1.30}
+    assert STUDY.select_pareto_knee(bpb, 1.00, epsilon=0.20) is None
+
+
+@pytest.mark.parametrize(
+    ("baseline", "epsilon"),
+    [(0.0, 0.20), (-0.5, 0.20), (1.0, -0.01)],
+)
+def test_select_pareto_knee_rejects_invalid(baseline: float, epsilon: float) -> None:
+    with pytest.raises(ValueError):
+        STUDY.select_pareto_knee({64: 1.1}, baseline, epsilon=epsilon)
+
+
+# ---------------------------------------------------------------------------
+# 3. Double dissociation
+# ---------------------------------------------------------------------------
+
+
+def test_double_dissociation_crossover() -> None:
+    result = STUDY.compute_double_dissociation(
+        base_mem=1.0,
+        base_comp=1.0,
+        route_ablation_mem=0.95,
+        route_ablation_comp=0.60,
+        ple_ablation_mem=0.60,
+        ple_ablation_comp=0.95,
+    )
+    assert result["route_gap"] == pytest.approx(0.35)
+    assert result["ple_gap"] == pytest.approx(0.35)
+    assert result["delta_dd"] == pytest.approx(0.70)
+    assert result["delta_dd"] > 0.10
+
+
+def test_double_dissociation_symmetric_degradation() -> None:
+    result = STUDY.compute_double_dissociation(
+        base_mem=2.0,
+        base_comp=2.0,
+        route_ablation_mem=1.8,
+        route_ablation_comp=1.8,
+        ple_ablation_mem=1.8,
+        ple_ablation_comp=1.8,
+    )
+    assert result["delta_dd"] == pytest.approx(0.0)
+    assert result["delta_dd"] <= 0.0
+
+
+@pytest.mark.parametrize("base_mem,base_comp", [(0.0, 1.0), (-1.0, 1.0), (1.0, 0.0)])
+def test_double_dissociation_rejects_zero_baseline(base_mem: float, base_comp: float) -> None:
+    with pytest.raises(ValueError):
+        STUDY.compute_double_dissociation(
+            base_mem=base_mem,
+            base_comp=base_comp,
+            route_ablation_mem=1.0,
+            route_ablation_comp=1.0,
+            ple_ablation_mem=1.0,
+            ple_ablation_comp=1.0,
+        )
+
+
+# ---------------------------------------------------------------------------
+# 4. PLE gate zeroing hook
+# ---------------------------------------------------------------------------
+
+
+class _DummyLayer(nn.Module):
+    def __init__(self) -> None:
+        super().__init__()
+        self.ple_gate = nn.Linear(4, 4)
+
+
+class _DummyModel(nn.Module):
+    def __init__(self, num_layers: int = 2) -> None:
+        super().__init__()
+        self.layers = nn.ModuleList([_DummyLayer() for _ in range(num_layers)])
+
+
+def _dummy_model() -> _DummyModel:
+    torch.manual_seed(0)
+    model = _DummyModel()
+    for layer in model.layers:
+        with torch.no_grad():
+            layer.ple_gate.weight.add_(1.0)
+            layer.ple_gate.bias.add_(1.0)
+    return model
+
+
+def test_zero_qwen4_ple_gates_zeroes_then_restores() -> None:
+    model = _dummy_model()
+    x = torch.ones(2, 4)
+    baseline = model.layers[0].ple_gate(x).detach().clone()
+    assert baseline.abs().sum() > 0
+
+    with STUDY.zero_qwen4_ple_gates(model) as hooked:
+        assert hooked == 2
+        for layer in model.layers:
+            assert torch.count_nonzero(layer.ple_gate(x)) == 0
+
+    restored = model.layers[0].ple_gate(x)
+    assert torch.allclose(restored, baseline)
+
+
+def test_zero_qwen4_ple_gates_restores_after_exception() -> None:
+    model = _dummy_model()
+    x = torch.ones(2, 4)
+    baseline = model.layers[1].ple_gate(x).detach().clone()
+
+    with pytest.raises(RuntimeError, match="boom"), STUDY.zero_qwen4_ple_gates(model) as hooked:
+        assert hooked == 2
+        assert torch.count_nonzero(model.layers[1].ple_gate(x)) == 0
+        raise RuntimeError("boom")
+
+    assert torch.allclose(model.layers[1].ple_gate(x), baseline)
+
+
+# ---------------------------------------------------------------------------
+# 5. smaps_rollup PSS sharing
+# ---------------------------------------------------------------------------
+
+
+def _smaps(pss_file_kib: int, rss_kib: int) -> str:
+    return (
+        "00400000-7ffffffff000 ---p 00000000 00:00 0\n"
+        f"Rss:                {rss_kib} kB\n"
+        f"Pss:                {pss_file_kib} kB\n"
+        f"Pss_File:           {pss_file_kib} kB\n"
+    )
+
+
+def test_parse_smaps_rollup_kib() -> None:
+    parsed = STUDY.parse_smaps_rollup_kib(_smaps(3753902, 4000000))
+    assert parsed["pss_file"] == 3753902
+    assert parsed["rss"] == 4000000
+    assert "00400000-7ffffffff000" not in parsed
+
+
+def test_evaluate_engram_pss_sharing_shared_mmap() -> None:
+    shared_kib = 3753902
+    snapshots = [_smaps(shared_kib, 4000000) for _ in range(3)]
+    result = STUDY.evaluate_engram_pss_sharing(snapshots, engram_gib=10.73)
+    assert result["k"] == 3
+    assert result["total_pss_file_gib"] == pytest.approx(10.74, abs=0.01)
+    assert result["epsilon_gib"] <= 0.25
+    assert result["h26_pss_pass"] is True
+    assert result["ram_saved_gib"] > 21.0
+
+
+def test_evaluate_engram_pss_sharing_unshared_duplicates() -> None:
+    per_process_kib = int(10.73 * 1024 * 1024)
+    snapshots = [_smaps(per_process_kib, 12000000) for _ in range(3)]
+    result = STUDY.evaluate_engram_pss_sharing(snapshots, engram_gib=10.73)
+    assert result["epsilon_gib"] > 0.25
+    assert result["h26_pss_pass"] is False
+
+
+def _multi_vma_smaps(ple_pss_kib: int, ple_rss_kib: int) -> str:
+    """Realistic multi-VMA ``/proc/<pid>/smaps`` with a shared PLE shard."""
+    return (
+        "00400000-0048a000 r--p 00000000 08:01 1234567 /usr/lib/x86_64-linux-gnu/libc.so.6\n"
+        "Rss:               420000 kB\n"
+        "Pss:               210000 kB\n"
+        "\n"
+        "7f0000000000-7f1400000000 r--s 00000000 08:01 7654321 "
+        "/mnt/nvme/gguf_work/qwen4_35b_v4/Q4_K_M/"
+        "Tenet-Qwen4-35B-A3B-Terse-Unslop-v4-Q4_K_M-00001-of-00002.gguf\n"
+        "Rss:             21600666 kB\n"
+        "Pss:             21600666 kB\n"
+        "\n"
+        "7f2000000000-7f5000000000 r--s 00000000 08:01 7654322 "
+        "/mnt/nvme/gguf_work/qwen4_35b_v4/Q4_K_M/"
+        "Tenet-Qwen4-35B-A3B-Terse-Unslop-v4-Q4_K_M-00002-of-00002.gguf\n"
+        f"Rss:             {ple_rss_kib} kB\n"
+        f"Pss:             {ple_pss_kib} kB\n"
+    )
+
+
+def test_extract_file_smaps_rollup_isolates_ple_shard_from_backbone() -> None:
+    from sml.evals.engram_v5_gpu import extract_file_smaps_rollup_text
+
+    ple_name = "Tenet-Qwen4-35B-A3B-Terse-Unslop-v4-Q4_K_M-00002-of-00002.gguf"
+    snapshots = [
+        extract_file_smaps_rollup_text(_multi_vma_smaps(3751253, 11253760), ple_name)
+        for _ in range(3)
+    ]
+    result = STUDY.evaluate_engram_pss_sharing(snapshots, engram_gib=10.73)
+    assert result["k"] == 3
+    assert result["total_pss_file_gib"] == pytest.approx(10.73, abs=0.02)
+    assert result["epsilon_gib"] <= 0.25
+    assert result["h26_pss_pass"] is True
+
+
+# ---------------------------------------------------------------------------
+# 6. MTP parsing and hypothesis verdicts
+# ---------------------------------------------------------------------------
+
+
+def test_parse_llama_mtp_metrics_drafted_accepted() -> None:
+    metrics = STUDY.parse_llama_mtp_metrics(
+        "prompt done; n_drafted=40, n_accept=34; decode 120.5 tok/s"
+    )
+    assert metrics["drafted"] == 40.0
+    assert metrics["accepted"] == 34.0
+    assert metrics["alpha_mtp"] == pytest.approx(0.85)
+    assert metrics["tok_per_s"] == pytest.approx(120.5)
+
+
+def test_parse_llama_mtp_metrics_accept_slash_and_rate() -> None:
+    slash = STUDY.parse_llama_mtp_metrics("accepted=30/40, 99 tokens per second")
+    assert slash["alpha_mtp"] == pytest.approx(0.75)
+    assert slash["tok_per_s"] == pytest.approx(99.0)
+
+    rate = STUDY.parse_llama_mtp_metrics("acceptance rate: 0.91 | 77 tok/s")
+    assert rate["alpha_mtp"] == pytest.approx(0.91)
+    assert rate["tok_per_s"] == pytest.approx(77.0)
+
+
+def test_evaluate_v5_hypotheses_all_pass() -> None:
+    verdict = STUDY.evaluate_v5_hypotheses(
+        {
+            "qwen4_knee": 80,
+            "qwen36_knee": 112,
+            "delta_dd": 0.20,
+            "alpha_mtp_ratio": 0.90,
+            "delta_bpb_32k": 0.01,
+            "epsilon_3_gib": 0.10,
+            "throughput_drop_pct": 2.0,
+        }
+    )
+    assert verdict["h24_knee_pass"] is True
+    assert verdict["h24_dd_pass"] is True
+    assert verdict["h25_mtp_pass"] is True
+    assert verdict["h25_ctx32k_pass"] is True
+    assert verdict["h26_pass"] is True
+    assert verdict["all_pass"] is True
+
+
+def test_evaluate_v5_hypotheses_all_falsified() -> None:
+    verdict = STUDY.evaluate_v5_hypotheses(
+        {
+            "qwen4_knee": 96,
+            "qwen36_knee": 112,
+            "delta_dd": 0.05,
+            "alpha_mtp_ratio": 0.50,
+            "delta_bpb_32k": 0.20,
+            "epsilon_3_gib": 0.50,
+            "throughput_drop_pct": 10.0,
+        }
+    )
+    assert verdict["h24_knee_pass"] is False
+    assert verdict["h24_dd_pass"] is False
+    assert verdict["h25_mtp_pass"] is False
+    assert verdict["h25_ctx32k_pass"] is False
+    assert verdict["h26_pass"] is False
+    assert verdict["all_pass"] is False
+
+
+# ---------------------------------------------------------------------------
+# 7. CLI dry run
+# ---------------------------------------------------------------------------
+
+
+def test_main_dry_run_writes_manifest(tmp_path: Path) -> None:
+    exit_code = STUDY.main(["--output-dir", str(tmp_path), "--dry-run"])
+    assert exit_code == 0
+    manifest_path = tmp_path / "study_manifest.json"
+    assert manifest_path.is_file()
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["status"] == "dry_run_ready"
+    assert manifest["dry_run"] is True
+    assert manifest["hypotheses"] == ["H24", "H25", "H26"]
+
+
+def test_main_live_invokes_gpu_pipeline_and_writes_completed_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sml.evals.engram_v5_gpu as gpu_module
+
+    synthetic_summary = {
+        "qwen4_knee": 80,
+        "qwen36_knee": 112,
+        "delta_dd": 0.24,
+        "alpha_mtp_ratio": 0.92,
+        "delta_bpb_32k": 0.012,
+        "epsilon_3_gib": 0.04,
+        "throughput_drop_pct": 3.1,
+        "verdict": {"all_pass": True},
+    }
+    captured: dict[str, object] = {}
+
+    def _fake_pipeline(**kwargs: object) -> dict[str, object]:
+        captured.update(kwargs)
+        return synthetic_summary
+
+    monkeypatch.setattr(gpu_module, "run_engram_v5_gpu_pipeline", _fake_pipeline)
+
+    exit_code = STUDY.main(["--output-dir", str(tmp_path), "--smoke", "--limit", "2"])
+    assert exit_code == 0
+    assert captured["smoke"] is True
+    assert captured["limit"] == 2
+
+    summary_path = tmp_path / "summary.json"
+    assert summary_path.is_file()
+    assert json.loads(summary_path.read_text(encoding="utf-8")) == synthetic_summary
+
+    manifest = json.loads((tmp_path / "study_manifest.json").read_text(encoding="utf-8"))
+    assert manifest["status"] == "completed"
+    assert manifest["verdict"] == {"all_pass": True}
+
+
+def test_qwen36_bpb_parses_compact_16b_eval_schema_and_finds_knee_112() -> None:
+    import sml.evals.engram_v5_gpu as gpu_module
+
+    class _FakeTokenizer:
+        def __call__(self, text: str, add_special_tokens: bool = False) -> object:
+            return type("Enc", (), {"input_ids": text.split()})()
+
+    payload = {
+        "arms": {
+            "parent_35b_q4_k_m": {"wikitext2_ppl": {"ppl": 6.7195}},
+            "compact_q4_k_m": {"wikitext2_ppl": {"ppl": 9.0415}},
+        },
+        "compaction_recipe": {
+            "pareto_sweep": [
+                {"k": 96, "val_ppl_pre_kd": 7.7438, "penalty": 0.03},
+                {"k": 112, "val_ppl_pre_kd": 7.0735, "penalty": 0.03},
+            ]
+        },
+    }
+    bpb_map = gpu_module._qwen36_bpb(payload, "engram token stream " * 200, _FakeTokenizer())
+    assert set(bpb_map) == {96, 112, 256}
+    assert bpb_map[96] > bpb_map[112] > bpb_map[256]
+    assert STUDY.select_pareto_knee(bpb_map, bpb_map[256], 0.20) == 112
+
+
+def test_engram_v5_gpu_module_has_no_top_level_torch_import() -> None:
+    source = (SRC_DIR / "sml" / "evals" / "engram_v5_gpu.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+
+    torch_imports: list[str] = []
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            torch_imports.extend(
+                alias.name for alias in node.names if alias.name.split(".")[0] == "torch"
+            )
+        elif (
+            isinstance(node, ast.ImportFrom)
+            and node.module
+            and node.module.split(".")[0] == "torch"
+        ):
+            torch_imports.append(node.module)
+
+    assert torch_imports == []

@@ -8,6 +8,18 @@ locals {
       platform = "gpu-h200-sxm"
       preset   = "8gpu-128vcpu-1600gb"
     }
+    h100 = {
+      platform = "gpu-h100-sxm"
+      preset   = "1gpu-16vcpu-200gb"
+    }
+    l40s = {
+      platform = "gpu-l40s-d"
+      preset   = "1gpu-16vcpu-96gb"
+    }
+    rtx6000 = {
+      platform = "gpu-rtx6000-a"
+      preset   = "1gpu-24vcpu-218gb"
+    }
   }
 
   selected_gpu    = local.gpu_presets[var.gpu_preset]

@@ -25,11 +25,24 @@ Subcommands:
   s3-sync-up         Sync results/ from VM to s3://<NEBIUS_S3_BUCKET>/results
   s3-sync-down       Sync results/ from s3://<NEBIUS_S3_BUCKET>/results to VM
   reconfigure        Reconfigure the VM shell without terraform.tfstate:
-                     reconfigure --preset <wave1|wave2> [--platform <platform>]
+                     reconfigure --preset <wave1|wave2|h100|l40s|rtx6000>
+                       [--platform <platform>] [--allow-cross-region]
                        [--preemptible|--on-demand] [--nvme-gib <gib>]
                        [--running|--stopped]
-                     Switches 1xH200 <-> 8xH200, billing mode, and grows the
-                     NVMe scratch disk; persistent disks are always preserved.
+                     Switches 1xH200 <-> 8xH200 <-> H100 <-> L40S <-> RTX 6000,
+                     billing mode, and grows the NVMe scratch disk; persistent
+                     disks are always preserved. rtx6000 is region-locked
+                     (eu-south1|uk-south2|us-central1) unless --allow-cross-region.
+  spot-advice [--min-vram-gb <N>] [--tenant-id <id>] [--region <region>] [--json]
+                     Rank single-GPU spot candidates by quota headroom,
+                     availability and price; summarise serverless GPU quotas
+  scratch-offload [--source-dir <dir>] [--s3-prefix <s3://...>]
+                  [--checkpoint <name>]... [--verify-only]
+                     Write per-checkpoint manifests, sync materialized
+                     checkpoints to S3, and verify every object byte-for-byte
+  ai-job --name <name> --image <image> [--gpu <gpu_spec>] [--parent-id <id>]
+         [--disk-gib <gib>] [--spot|--on-demand] -- <cmd...>
+                     Submit a one-shot containerised Nebius AI Job instead of a VM
   telemetry-snapshot [--run-id <id>] [--output <path>]
                      Write an infrastructure telemetry passport JSON
   wait-and-stop [--max-wait-sec <s>] [--local-dir <dir>] [--workdir <dir>]
@@ -339,12 +352,14 @@ cmd_reconfigure() {
   # Reconfigure an existing VM shell (and optionally grow its NVMe disk)
   # WITHOUT terraform.tfstate: stop -> resize disk -> delete shell -> create
   # shell re-attaching the same persistent disks -> update env/hosts files.
-  local preset="" platform="gpu-h200-sxm" want_preempt=1 want_stopped=true nvme_gib=""
+  local preset="" platform="gpu-h200-sxm" platform_override="" allow_cross_region=0
+  local want_preempt=1 want_stopped=true nvme_gib=""
   local aligned_gib="" target_preset="" preset_name=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --preset) preset="$2"; shift 2 ;;
-      --platform) platform="$2"; shift 2 ;;
+      --platform) platform="$2"; platform_override="$2"; shift 2 ;;
+      --allow-cross-region) allow_cross_region=1; shift ;;
       --preemptible) want_preempt=1; shift ;;
       --on-demand) want_preempt=0; shift ;;
       --nvme-gib) nvme_gib="$2"; shift 2 ;;
@@ -354,10 +369,35 @@ cmd_reconfigure() {
     esac
   done
   case "$preset" in
-    wave1) target_preset="1gpu-16vcpu-200gb"; preset_name="wave1" ;;
-    wave2) target_preset="8gpu-128vcpu-1600gb"; preset_name="wave2" ;;
-    *) fail "reconfigure: --preset must be wave1 or wave2 (got '${preset:-}')" ;;
+    wave1)
+      target_preset="1gpu-16vcpu-200gb"; preset_name="wave1"; platform="gpu-h200-sxm" ;;
+    wave2)
+      target_preset="8gpu-128vcpu-1600gb"; preset_name="wave2"; platform="gpu-h200-sxm" ;;
+    h100)
+      target_preset="1gpu-16vcpu-200gb"; preset_name="h100"; platform="gpu-h100-sxm" ;;
+    l40s)
+      target_preset="1gpu-16vcpu-96gb"; preset_name="l40s"; platform="gpu-l40s-d" ;;
+    rtx6000)
+      if [[ "${NEBIUS_REGION:-}" == "us-central1" ]]; then
+        platform="gpu-rtx6000"
+      else
+        platform="gpu-rtx6000-a"
+      fi
+      target_preset="1gpu-24vcpu-218gb"; preset_name="rtx6000" ;;
+    *)
+      fail "reconfigure: --preset must be wave1 or wave2 (or h100, l40s, rtx6000; got '${preset:-}')" ;;
   esac
+  if [[ -n "$platform_override" ]]; then
+    platform="$platform_override"
+  fi
+  if [[ "$preset_name" == "rtx6000" && "$allow_cross_region" != "1" ]] \
+    && [[ -n "${NEBIUS_REGION:-}" ]]; then
+    case "$NEBIUS_REGION" in
+      eu-south1|uk-south2|us-central1) ;;
+      *)
+        fail "reconfigure: preset rtx6000 is not available in region '$NEBIUS_REGION' (regional persistent disks cannot move across regions; use --allow-cross-region, provision in eu-south1, or use ai-job)" ;;
+    esac
+  fi
   if [[ -n "$nvme_gib" ]]; then
     [[ "$nvme_gib" =~ ^[0-9]+$ ]] || fail "reconfigure: --nvme-gib must be an integer (GiB)"
     aligned_gib=$(( (nvme_gib / 93) * 93 ))
@@ -527,6 +567,235 @@ PYEOF
   log "reconfigure: OK"
 }
 
+cmd_spot_advice() {
+  # Rank single-GPU spot candidates by quota headroom, availability and price.
+  local min_vram_gb=0 tenant_id="${NEBIUS_TENANT_ID:-tenant-e00wgs4qq52wj6c94w}"
+  local region_filter="" json_out=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --min-vram-gb) min_vram_gb="$2"; shift 2 ;;
+      --tenant-id) tenant_id="$2"; shift 2 ;;
+      --region) region_filter="$2"; shift 2 ;;
+      --json) json_out=1; shift ;;
+      *) fail "unknown spot-advice option: $1" ;;
+    esac
+  done
+  [[ "$min_vram_gb" =~ ^[0-9]+$ ]] || fail "spot-advice: --min-vram-gb must be an integer (GiB)"
+  if [[ "$DRY_RUN" == "1" ]]; then
+    log "DRY-RUN spot-advice: tenant=$tenant_id min_vram_gb=$min_vram_gb region=${region_filter:-all} json=$json_out"
+    return 0
+  fi
+  ensure_nebius_auth
+  local tmpdir
+  tmpdir="$(mktemp -d "${TMPDIR:-/tmp}/spot-advice.XXXXXX")"
+  trap "rm -rf '$tmpdir'" EXIT
+
+  nebius ${NEBIUS_PROFILE_ARGS[@]+"${NEBIUS_PROFILE_ARGS[@]}"} \
+    billing v1alpha1 spot-price list --format json > "$tmpdir/prices.json" 2>/dev/null \
+    || fail "spot-advice: failed to list spot prices"
+  nebius ${NEBIUS_PROFILE_ARGS[@]+"${NEBIUS_PROFILE_ARGS[@]}"} \
+    capacity resource-advice list --parent-id "$tenant_id" --format json > "$tmpdir/advice.json" 2>/dev/null \
+    || fail "spot-advice: failed to list resource advice for tenant '$tenant_id'"
+  nebius ${NEBIUS_PROFILE_ARGS[@]+"${NEBIUS_PROFILE_ARGS[@]}"} \
+    quotas quota-allowance list --parent-id "$tenant_id" --format json > "$tmpdir/quotas.json" 2>/dev/null \
+    || fail "spot-advice: failed to list quota allowances for tenant '$tenant_id'"
+
+  python3 - "$tmpdir/prices.json" "$tmpdir/advice.json" "$tmpdir/quotas.json" \
+    "$min_vram_gb" "$region_filter" "$json_out" <<'PYEOF'
+import json
+import sys
+
+prices_path, advice_path, quotas_path, min_vram_raw, region_filter, json_out = sys.argv[1:7]
+min_vram = int(min_vram_raw)
+want_json = json_out == "1"
+
+
+def load(path):
+    try:
+        with open(path) as fh:
+            return json.load(fh)
+    except Exception:
+        return {}
+
+
+def items(doc):
+    if isinstance(doc, dict) and isinstance(doc.get("items"), list):
+        return doc["items"]
+    if isinstance(doc, list):
+        return doc
+    return []
+
+
+prices = {}
+for item in items(load(prices_path)):
+    ci = item.get("compute_instance") or {}
+    platform = ci.get("platform")
+    region = ci.get("region") or item.get("region") or ""
+    value = (item.get("price") or {}).get("value")
+    if not platform or value is None:
+        continue
+    try:
+        prices[(region, platform)] = float(value)
+    except (TypeError, ValueError):
+        continue
+
+quota_limits = {}
+serverless_quotas = []
+for item in items(load(quotas_path)):
+    spec = item.get("spec") or {}
+    meta = item.get("metadata") or {}
+    name = meta.get("name") or ""
+    region = spec.get("region") or ""
+    try:
+        limit = int(spec.get("limit") or 0)
+    except (TypeError, ValueError):
+        limit = 0
+    quota_limits[(region, name)] = limit
+    if name.startswith("msp.cloudapps.gpu."):
+        serverless_quotas.append(
+            {
+                "name": name,
+                "region": region,
+                "limit": limit,
+                "state": (item.get("status") or {}).get("state"),
+                "active": limit > 0,
+            }
+        )
+
+FAMILIES = (
+    ("gpu-h200", "h200"),
+    ("gpu-h100", "h100"),
+    ("gpu-l40s", "l40s"),
+    ("gpu-rtx6000", "rtx6000"),
+    ("gpu-b200", "b200"),
+    ("gpu-b300", "b300"),
+    ("gpu-gb300", "gb300"),
+)
+AVAIL_RANK = {
+    "AVAILABILITY_LEVEL_HIGH": 0,
+    "AVAILABILITY_LEVEL_MEDIUM": 1,
+    "AVAILABILITY_LEVEL_LOW": 2,
+}
+def family_of(platform):
+    for prefix, family in FAMILIES:
+        if platform.startswith(prefix):
+            return family
+    return None
+
+
+best = {}
+for item in items(load(advice_path)):
+    spec = item.get("spec") or {}
+    ci = spec.get("compute_instance") or {}
+    platform = ci.get("platform") or ""
+    preset = ci.get("preset") or {}
+    resources = preset.get("resources") or {}
+    if resources.get("gpu_count") != 1:
+        continue
+    vram = ci.get("gpu_memory_gigabytes")
+    if vram is None:
+        vram = resources.get("gpu_memory_gigabytes")
+    if vram is None or int(vram) < min_vram:
+        continue
+    region = spec.get("region") or ci.get("region") or ""
+    if region_filter and region != region_filter:
+        continue
+    status = item.get("status") or {}
+    preemptible = status.get("preemptible") or {}
+    avail = preemptible.get("availability_level") or ""
+    try:
+        available = int(status.get("available") or preemptible.get("available") or 0)
+    except (TypeError, ValueError):
+        available = 0
+    family = family_of(platform)
+    quota_name = "compute.instance.gpu.%s" % family
+    quota_limit = quota_limits.get((region, quota_name), 0) if family else 0
+    candidate = {
+        "region": region,
+        "platform": platform,
+        "preset": preset.get("name") or ci.get("preset_name") or "",
+        "vram_gb": int(vram),
+        "spot_usd_per_hr": prices.get((region, platform)),
+        "availability_level": avail,
+        "available_slots": available,
+        "quota_limit": quota_limit,
+        "_rank": AVAIL_RANK.get(avail, 3),
+    }
+    key = (region, platform, candidate["preset"])
+    prev = best.get(key)
+    if prev is None or (candidate["_rank"], -available) < (
+        prev["_rank"],
+        -prev["available_slots"],
+    ):
+        best[key] = candidate
+
+candidates = sorted(
+    best.values(),
+    key=lambda c: (
+        0 if c["quota_limit"] > 0 else 1,
+        c["_rank"],
+        c["spot_usd_per_hr"] if c["spot_usd_per_hr"] is not None else 1e9,
+        -c["vram_gb"],
+        c["region"],
+        c["platform"],
+    ),
+)
+for cand in candidates:
+    cand.pop("_rank", None)
+
+if want_json:
+    print(
+        json.dumps(
+            {
+                "recommended": candidates[0] if candidates else None,
+                "candidates": candidates,
+                "serverless_quotas": serverless_quotas,
+            },
+            indent=2,
+        )
+    )
+else:
+    if candidates:
+        print(
+            "%-15s %-17s %-27s %5s %11s %-28s %6s %6s"
+            % ("REGION", "PLATFORM", "PRESET", "VRAM", "SPOT_USD_HR", "AVAILABILITY", "SLOTS", "QUOTA")
+        )
+        for cand in candidates:
+            price = "n/a" if cand["spot_usd_per_hr"] is None else "%.3f" % cand["spot_usd_per_hr"]
+            print(
+                "%-15s %-17s %-27s %5d %11s %-28s %6d %6d"
+                % (
+                    cand["region"],
+                    cand["platform"],
+                    cand["preset"],
+                    cand["vram_gb"],
+                    price,
+                    cand["availability_level"] or "-",
+                    cand["available_slots"],
+                    cand["quota_limit"],
+                )
+            )
+    else:
+        print("spot-advice: no single-GPU candidates matched the filters")
+    print("")
+    print("serverless msp.cloudapps.gpu.* quotas:")
+    if serverless_quotas:
+        for quota in serverless_quotas:
+            print(
+                "  %s region=%s limit=%s state=%s active=%s"
+                % (
+                    quota["name"],
+                    quota["region"],
+                    quota["limit"],
+                    quota["state"],
+                    quota["active"],
+                )
+            )
+    else:
+        print("  (none)")
+PYEOF
+}
+
 s3_sync() {
   local direction="$1"
   if [[ "$DRY_RUN" == "1" ]]; then
@@ -575,6 +844,177 @@ s3_sync() {
       s5cmd --endpoint-url "$S3_ENDPOINT" sync "s3://$S3_BUCKET/results/*" "${LOCAL_RESULTS_DIR%/}/"
     fi
   fi
+}
+
+cmd_scratch_offload() {
+  # Snapshot materialized checkpoints to S3 with a manifest + byte-exact verify.
+  local source_dir="${NEBIUS_MATERIALIZED_DIR:-/mnt/nvme/tenet-lab/tenet_materialized}"
+  local s3_prefix="s3://${S3_BUCKET}/materialized"
+  local verify_only=0
+  local -a checkpoints=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --source-dir) source_dir="$2"; shift 2 ;;
+      --s3-prefix) s3_prefix="$2"; shift 2 ;;
+      --checkpoint) checkpoints+=("$2"); shift 2 ;;
+      --verify-only) verify_only=1; shift ;;
+      *) fail "unknown scratch-offload option: $1" ;;
+    esac
+  done
+  local ckpt
+  if (( ${#checkpoints[@]} > 0 )); then
+    for ckpt in "${checkpoints[@]}"; do
+      case "$ckpt" in
+        */*|*..*) fail "scratch-offload: invalid checkpoint name '$ckpt' (no '/' or '..')" ;;
+      esac
+    done
+  fi
+  if [[ "$DRY_RUN" == "1" ]]; then
+    log "DRY-RUN scratch-offload: source=$source_dir s3_prefix=$s3_prefix checkpoints=${checkpoints[*]:-all} verify_only=$verify_only"
+    return 0
+  fi
+  [[ -d "$source_dir" ]] || fail "scratch-offload: source directory not found: $source_dir"
+  [[ -n "${AWS_ACCESS_KEY_ID:-}" ]] \
+    || fail "scratch-offload: AWS_ACCESS_KEY_ID is not set (S3 credentials required)"
+  if (( ${#checkpoints[@]} == 0 )); then
+    local found
+    while IFS= read -r found; do
+      [[ -n "$found" ]] && checkpoints+=("$found")
+    done < <(find "$source_dir" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -exec basename {} \; | sort)
+    (( ${#checkpoints[@]} > 0 )) \
+      || fail "scratch-offload: no checkpoint directories found in $source_dir"
+  fi
+
+  local tmpdir
+  tmpdir="$(mktemp -d "${TMPDIR:-/tmp}/scratch-offload.XXXXXX")"
+  trap "rm -rf '$tmpdir'" EXIT
+
+  for ckpt in "${checkpoints[@]}"; do
+    local ckpt_dir="${source_dir%/}/$ckpt"
+    local dest_uri="${s3_prefix%/}/$ckpt"
+    local manifest_tmp="$tmpdir/$ckpt.manifest.json"
+    local listing_tmp="$tmpdir/$ckpt.listing.txt"
+    [[ -d "$ckpt_dir" ]] || fail "scratch-offload: checkpoint directory not found: $ckpt_dir"
+
+    python3 - "$ckpt_dir" "$manifest_tmp" "$ckpt" <<'PYEOF' \
+      || fail "scratch-offload: failed to build manifest for $ckpt"
+import json
+import os
+import sys
+
+ckpt_dir, manifest_path, ckpt = sys.argv[1:4]
+files = []
+for root, dirs, names in os.walk(ckpt_dir):
+    dirs.sort()
+    for name in sorted(names):
+        if name == "offload_manifest.json" or name.endswith(".tmp"):
+            continue
+        path = os.path.join(root, name)
+        if not os.path.isfile(path):
+            continue
+        files.append(
+            {
+                "relpath": os.path.relpath(path, ckpt_dir),
+                "size_bytes": os.path.getsize(path),
+            }
+        )
+files.sort(key=lambda entry: entry["relpath"])
+if not files:
+    sys.exit("scratch-offload: no files found under %s" % ckpt_dir)
+payload = {
+    "checkpoint": ckpt,
+    "file_count": len(files),
+    "total_bytes": sum(entry["size_bytes"] for entry in files),
+    "files": files,
+}
+with open(manifest_path, "w") as fh:
+    json.dump(payload, fh, indent=2)
+    fh.write("\n")
+print(
+    "scratch-offload: manifest %s -> %d files, %d bytes"
+    % (ckpt, payload["file_count"], payload["total_bytes"])
+)
+PYEOF
+    if [[ "$verify_only" != "1" ]]; then
+      cp -f "$manifest_tmp" "$ckpt_dir/offload_manifest.json"
+      if command -v s5cmd >/dev/null 2>&1; then
+        s5cmd --endpoint-url "$S3_ENDPOINT" sync "${ckpt_dir%/}/*" "${dest_uri%/}/" \
+          || fail "scratch-offload: s5cmd sync failed for $ckpt_dir -> $dest_uri"
+      elif command -v aws >/dev/null 2>&1; then
+        aws s3 sync --endpoint-url "$S3_ENDPOINT" "$ckpt_dir" "${dest_uri%/}" \
+          || fail "scratch-offload: aws s3 sync failed for $ckpt_dir -> $dest_uri"
+      else
+        fail "scratch-offload: neither s5cmd nor aws CLI is installed"
+      fi
+    fi
+
+    if command -v s5cmd >/dev/null 2>&1; then
+      s5cmd --endpoint-url "$S3_ENDPOINT" ls "${dest_uri%/}/**" > "$listing_tmp" 2>/dev/null \
+        || s5cmd --endpoint-url "$S3_ENDPOINT" ls "${dest_uri%/}/" > "$listing_tmp"
+    elif command -v aws >/dev/null 2>&1; then
+      aws s3 ls --recursive --endpoint-url "$S3_ENDPOINT" "${dest_uri%/}/" > "$listing_tmp"
+    else
+      fail "scratch-offload: neither s5cmd nor aws CLI is installed"
+    fi
+
+    python3 - "$manifest_tmp" "$listing_tmp" "$dest_uri" "$ckpt" <<'PYEOF' \
+      || fail "scratch-offload: verification failed for $ckpt"
+import json
+import sys
+
+manifest_path, listing_path, dest_uri, ckpt = sys.argv[1:5]
+with open(manifest_path) as fh:
+    manifest = json.load(fh)
+prefix = dest_uri.rstrip("/") + "/"
+key_prefix = prefix.split("://", 1)[1].split("/", 1)[1] if "://" in prefix and "/" in prefix.split("://", 1)[1] else ""
+
+remote = {}
+with open(listing_path) as fh:
+    for line in fh:
+        tokens = line.split()
+        if not tokens:
+            continue
+        if tokens[0] in ("PRE", "ETag"):
+            continue
+        key = tokens[-1]
+        size = None
+        for tok in reversed(tokens[:-1]):
+            if tok.isdigit():
+                size = int(tok)
+                break
+        if key.startswith(prefix):
+            key = key[len(prefix):]
+        elif key_prefix and key.startswith(key_prefix):
+            key = key[len(key_prefix):]
+        remote[key] = size
+
+missing = []
+mismatched = []
+for entry in manifest.get("files", []):
+    rel = entry["relpath"]
+    if rel not in remote or remote[rel] is None:
+        missing.append(rel)
+    elif int(remote[rel]) != int(entry["size_bytes"]):
+        mismatched.append(rel)
+
+if missing or mismatched:
+    for rel in missing:
+        print("scratch-offload: MISSING remote object %s%s" % (prefix, rel), file=sys.stderr)
+    for rel in mismatched:
+        print("scratch-offload: SIZE MISMATCH remote object %s%s" % (prefix, rel), file=sys.stderr)
+    sys.exit(1)
+print(
+    "scratch-offload: VERIFIED %s (%d files, %d bytes) at %s"
+    % (
+        ckpt,
+        len(manifest.get("files", [])),
+        int(manifest.get("total_bytes") or 0),
+        dest_uri,
+    )
+)
+PYEOF
+  done
+  log "scratch-offload: OK ($source_dir -> ${s3_prefix%/}, ${#checkpoints[@]} checkpoint(s))"
 }
 
 cmd_telemetry_snapshot() {
@@ -648,6 +1088,54 @@ with open(output, "w") as fh:
 PYEOF
   fi
   log "telemetry-snapshot: wrote $output"
+}
+
+cmd_ai_job() {
+  # Submit a one-shot Nebius AI Job (container + GPUs) instead of a VM shell.
+  local name="" image="" gpu="h100:1" disk_gib="100" want_spot=1
+  local parent_id="${NEBIUS_PROJECT_ID:-}"
+  local -a cmd_tokens=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --name) name="$2"; shift 2 ;;
+      --image) image="$2"; shift 2 ;;
+      --gpu) gpu="$2"; shift 2 ;;
+      --parent-id) parent_id="$2"; shift 2 ;;
+      --disk-gib) disk_gib="$2"; shift 2 ;;
+      --spot) want_spot=1; shift ;;
+      --on-demand) want_spot=0; shift ;;
+      --) shift; cmd_tokens=("$@"); break ;;
+      *) fail "unknown ai-job option: $1 (use -- before the container command)" ;;
+    esac
+  done
+  [[ -n "$name" ]] || fail "ai-job: --name is required"
+  [[ -n "$image" ]] || fail "ai-job: --image is required"
+  (( ${#cmd_tokens[@]} > 0 )) || fail "ai-job: container command is required after --"
+  [[ "$disk_gib" =~ ^[0-9]+$ ]] || fail "ai-job: --disk-gib must be an integer (GiB)"
+  local joined_cmd
+  joined_cmd="$(printf '%q ' "${cmd_tokens[@]}")"
+  joined_cmd="${joined_cmd% }"
+
+  ensure_nebius_auth
+  if [[ "$DRY_RUN" == "1" ]]; then
+    log "DRY-RUN ai-job: name=$name image=$image gpu=$gpu spot=$want_spot cmd=$joined_cmd"
+    return 0
+  fi
+
+  local -a args=(ai job create --async --format json --name "$name" --image "$image")
+  args+=(--gpu "$gpu" --disk-size "${disk_gib}Gi")
+  if [[ -n "$parent_id" ]]; then
+    args+=(--parent-id "$parent_id")
+  fi
+  if [[ "$want_spot" == "1" ]]; then
+    args+=(--preemptible --follows-spot-price)
+  else
+    args+=(--on-demand)
+  fi
+  args+=(--container-command /bin/bash --args "-lc $joined_cmd")
+  log "ai-job: creating '$name' image=$image gpu=$gpu spot=$want_spot"
+  nebius ${NEBIUS_PROFILE_ARGS[@]+"${NEBIUS_PROFILE_ARGS[@]}"} "${args[@]}" \
+    || fail "ai-job: failed to create job '$name'"
 }
 
 stop_reason_file() {
@@ -876,6 +1364,9 @@ case "$SUBCOMMAND" in
   s3-sync-up)         s3_sync up ;;
   s3-sync-down)       s3_sync down ;;
   reconfigure)        cmd_reconfigure "$@" ;;
+  spot-advice)        cmd_spot_advice "$@" ;;
+  scratch-offload)    cmd_scratch_offload "$@" ;;
+  ai-job)             cmd_ai_job "$@" ;;
   telemetry-snapshot) cmd_telemetry_snapshot "$@" ;;
   wait-and-stop)      cmd_wait_and_stop "$@" ;;
   *)                  fail "unknown subcommand: $SUBCOMMAND (use --help)" ;;
