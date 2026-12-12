@@ -404,12 +404,22 @@ V4_ITEMS: list[tuple[str, str, str]] = [
         "83.33%-88.33% Macro Avg, 83.3% SecGym v0.3 vuln_pass@4 with AppSec-Pro v4).",
     ),
     (
-        "mr-andrey-isachenko/fp8-abliteration-inspector",
+        "tenet-lab/tenet-fit-and-secgym",
         "space",
-        "Interactive Space to audit checkpoints for FP8 E4M3 re-leakage, Row Crest-Factor "
-        "< 25.0, and CKA-guided GGUF quantization survival.",
+        "Interactive GPU/CPU PLE VRAM Sizer (tenet fit / llama-args), SecGym H2H AppSec "
+        "benchmark explorer, and 11-GHSA tracker.",
+    ),
+    (
+        "tenet-lab/SecGym-Eval",
+        "dataset",
+        "Executable 64-episode pytest-oracle AppSec benchmark (CWE-89/22/918/639 + Paired-SAFE "
+        "twins) and live coordinated GHSA disclosure tracker for tenet audit.",
     ),
 ]
+
+V4_REMOVE_IDS: set[tuple[str, str]] = {
+    ("mr-andrey-isachenko/fp8-abliteration-inspector", "space"),
+}
 
 
 def _upsert_collection(
@@ -442,6 +452,7 @@ def _upsert_collection(
         col = api.get_collection(col.slug)
 
     existing_ids = {(it.item_id, it.item_type) for it in col.items}
+    added_any = False
     for item_id, item_type, note in items:
         if (item_id, item_type) not in existing_ids:
             api.add_collection_item(
@@ -451,16 +462,21 @@ def _upsert_collection(
                 note=note,
                 exists_ok=True,
             )
-        else:
-            it = next(
-                item
-                for item in col.items
-                if item.item_id == item_id and item.item_type == item_type
-            )
+            added_any = True
+    if added_any:
+        col = api.get_collection(col.slug)
+
+    for pos, (item_id, item_type, note) in enumerate(items):
+        it = next(
+            (item for item in col.items if item.item_id == item_id and item.item_type == item_type),
+            None,
+        )
+        if it is not None:
             api.update_collection_item(
                 collection_slug=col.slug,
                 item_object_id=it.item_object_id,
                 note=note,
+                position=pos,
             )
 
     col = api.get_collection(col.slug)
@@ -516,6 +532,7 @@ def main() -> None:
             title=V4_TITLE,
             description=V4_DESC,
             items=v4_items,
+            remove_ids=V4_REMOVE_IDS,
             namespace=V4_NAMESPACE,
         )
         print(f"Tenet v4 Collection URL: {v4_url}")
