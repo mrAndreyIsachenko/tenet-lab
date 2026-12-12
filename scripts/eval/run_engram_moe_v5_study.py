@@ -176,6 +176,8 @@ def zero_qwen4_ple_gates(model: Any) -> Iterator[int]:
             if module is None:
                 module = getattr(layer, "per_layer_projection", None)
             if module is None:
+                module = getattr(layer, "ple", None)
+            if module is None:
                 continue
 
             def _hook(_module: Any, _inputs: Any, output: Any) -> Any:

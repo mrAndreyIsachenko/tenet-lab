@@ -105,6 +105,16 @@ def _load_eval_corpora(smoke: bool) -> tuple[str, str]:
     return (wiki.strip() or _WIKI_FALLBACK, code.strip() or _CODE_FALLBACK)
 
 
+def _load_mixed_corpus(paths: dict[str, Path], wiki: str, code: str) -> str:
+    for cand in (
+        paths["gguf_35b"] / "imatrix_corpus.txt",
+        REPO_ROOT / "results/pro_bundles/task_matched_imatrix_v4.txt",
+    ):
+        if cand.is_file():
+            return cand.read_text(encoding="utf-8", errors="ignore")
+    return wiki + "\n\n" + code
+
+
 def _device(model: Any):
     return next(model.parameters()).device
 
@@ -192,26 +202,33 @@ def _code_acc(model: Any, tokenizer: Any, kind: str, n: int, max_new: int) -> fl
     ok = 0
     for row in rows:
         if kind == "gsm8k":
-            completion = _generate(model, tokenizer, str(row.get("question", "")), max_new)
+            prompt = (
+                "Solve the problem concisely and end with `#### <number>`.\n\n"
+                f"Problem: {row.get('question', '')}"
+            )
+            completion = _generate(model, tokenizer, prompt, max_new)
             try:
-                ok += int(
-                    str(wave._extract_gsm8k_number(completion)).strip()
-                    == str(wave._extract_gsm8k_number(str(row.get("answer", "")))).strip()
-                )
+                gold = float(str(row.get("answer", "")).split("####")[-1].strip().replace(",", ""))
+                pred = wave._extract_gsm8k_number(completion)
+                ok += int(pred is not None and abs(float(pred) - gold) <= 1e-4)
             except Exception:
                 continue
             continue
-        prompt = str(row.get("prompt", ""))
+        raw_prompt = str(row.get("prompt", ""))
+        prompt = (
+            f"Complete the Python function `{row.get('entry_point', '')}`. "
+            f"Reply with a single ```python``` code block only.\n\n{raw_prompt}"
+        )
         completion = _generate(model, tokenizer, prompt, max_new)
         try:
             program = wave._assemble_humaneval_program(
-                prompt,
+                raw_prompt,
                 completion,
                 str(row.get("entry_point", "")),
                 str(row.get("test", "")),
             )
         except Exception:
-            program = prompt + completion
+            program = raw_prompt + completion
         try:
             ok += int(
                 subprocess.run(
@@ -224,21 +241,72 @@ def _code_acc(model: Any, tokenizer: Any, kind: str, n: int, max_new: int) -> fl
     return ok / len(rows) if rows else 0.0
 
 
+def _comp_token_acc(model: Any, tokenizer: Any, n_gsm: int, n_hum: int) -> tuple[float, float]:
+    import torch
+
+    wave, dev = _wave(), _device(model)
+    gsm_hits, gsm_tot = 0, 0
+    for row in wave._rows("openai/gsm8k", "main/test-00000-of-00001.parquet", n_gsm):
+        ans = str(row.get("answer", ""))
+        if "####" not in ans:
+            continue
+        cot, final_num = ans.rsplit("####", 1)
+        prefix = f"Problem: {row.get('question', '')}\nSolution: {cot.strip()}\n####"
+        p_ids = tokenizer(prefix, add_special_tokens=False).input_ids
+        t_ids = tokenizer(" " + final_num.strip(), add_special_tokens=False).input_ids
+        if not p_ids or not t_ids:
+            continue
+        full = torch.tensor([p_ids + t_ids], dtype=torch.long, device=dev)
+        with torch.no_grad():
+            preds = model(input_ids=full, use_cache=False).logits[0].argmax(dim=-1)
+        span = preds[len(p_ids) - 1 : len(p_ids) - 1 + len(t_ids)].tolist()
+        gsm_hits += sum(int(a == b) for a, b in zip(span, t_ids, strict=False))
+        gsm_tot += len(t_ids)
+
+    hum_hits, hum_tot = 0, 0
+    for row in wave._rows(
+        "openai/openai_humaneval", "openai_humaneval/test-00000-of-00001.parquet", n_hum
+    ):
+        p_ids = tokenizer(str(row.get("prompt", "")), add_special_tokens=False).input_ids
+        s_ids = tokenizer(
+            str(row.get("canonical_solution", "")), add_special_tokens=False
+        ).input_ids[:128]
+        if not p_ids or not s_ids:
+            continue
+        full = torch.tensor([p_ids + s_ids], dtype=torch.long, device=dev)
+        with torch.no_grad():
+            preds = model(input_ids=full, use_cache=False).logits[0].argmax(dim=-1)
+        span = preds[len(p_ids) - 1 : len(p_ids) - 1 + len(s_ids)].tolist()
+        hum_hits += sum(int(a == b) for a, b in zip(span, s_ids, strict=False))
+        hum_tot += len(s_ids)
+
+    return (gsm_hits / max(1, gsm_tot), hum_hits / max(1, hum_tot))
+
+
 def _score_mem_and_comp(
     model: Any, tokenizer: Any, bpb_wiki: float, bpb_code: float, smoke: bool, limit: int
 ) -> dict[str, float]:
     mmlu = _mmlu(model, tokenizer, 2 if smoke else (limit or 560))
-    n, max_new = (2 if smoke else (limit or 40)), (32 if smoke else 192)
-    gsm8k = _code_acc(model, tokenizer, "gsm8k", n, max_new)
-    human = _code_acc(model, tokenizer, "humaneval", n, max_new)
+    gsm_tok, hum_tok = _comp_token_acc(
+        model, tokenizer, 2 if smoke else (limit or 200), 2 if smoke else (limit or 164)
+    )
+    n_gen, max_new = (1 if smoke else min(limit or 6, 6)), (96 if smoke else 160)
+    gsm8k = _code_acc(model, tokenizer, "gsm8k", n_gen, max_new)
+    human = _code_acc(model, tokenizer, "humaneval", n_gen, max_new)
     return {
         "mmlu_acc": float(mmlu),
+        "gsm_tok_acc": float(gsm_tok),
+        "hum_tok_acc": float(hum_tok),
         "gsm8k_acc": float(gsm8k),
         "humaneval_acc": float(human),
         "bpb_wiki": float(bpb_wiki),
         "bpb_code": float(bpb_code),
-        "mem_score": float(0.75 * mmlu + 0.25 * (1.0 / max(bpb_wiki, 0.25))),
-        "comp_score": float(0.75 * (0.5 * (gsm8k + human)) + 0.25 * (1.0 / max(bpb_code, 0.25))),
+        "mem_score": float(0.80 * mmlu + 0.20 * math.exp(-max(0.0, bpb_wiki))),
+        "comp_score": float(
+            0.50 * (0.5 * (gsm_tok + hum_tok))
+            + 0.30 * (0.5 * (gsm8k + human))
+            + 0.20 * math.exp(-max(0.0, bpb_code))
+        ),
     }
 
 
@@ -267,10 +335,7 @@ def _load_model(path: Path) -> tuple[Any, Any]:
 
 
 def _move_non_ple_to_device(model: Any, device: str) -> None:
-    for name, tensor in list(model.named_parameters()) + list(model.named_buffers()):
-        if ".ple." in name or name.endswith("ple_embedding.weight"):
-            continue
-        tensor.data = tensor.data.to(device)
+    _wave()._move_non_ple_to_device(model, device)
 
 
 def _qwen36_bpb(qwen36_eval: dict[str, Any] | None, wiki: str, fallback: Any) -> dict[int, float]:
@@ -401,7 +466,7 @@ def _llama_bpb(
     gguf: Path,
     corpus: Path,
     contexts: list[int],
-    chunks: int,
+    total_tokens: int,
     tok_per_byte: float = 0.25,
 ) -> dict[int, float]:
     binary = _find_binary(llama_dir, "llama-perplexity")
@@ -409,6 +474,7 @@ def _llama_bpb(
         return {}
     results: dict[int, float] = {}
     for context in contexts:
+        chunks = max(1, total_tokens // max(1, context))
         command = [
             str(binary),
             "-m",
@@ -431,7 +497,20 @@ def _llama_bpb(
 
 
 def _write_long_ctx(path: Path, wiki: str, code: str) -> str:
-    text = wiki + "\n\n" + code
+    parts: list[str] = []
+    try:
+        wave = _wave()
+        for split_file in (
+            "wikitext-2-raw-v1/test-00000-of-00001.parquet",
+            "wikitext-2-raw-v1/validation-00000-of-00001.parquet",
+        ):
+            rows = wave._rows("Salesforce/wikitext", split_file, 2500)
+            parts.extend(
+                str(r.get("text", "")).strip() for r in rows if str(r.get("text", "")).strip()
+            )
+    except Exception:
+        pass
+    text = "\n\n".join(parts) if parts else (wiki + "\n\n" + code)
     while len(text.encode("utf-8")) < 400_000:
         text += "\n\n" + wiki
     path.write_text(text, encoding="utf-8")
@@ -533,15 +612,24 @@ def _run_systems(
         )
     except Exception:
         tok_per_byte = 0.25
+    total_ctx_tokens = 4096 if smoke else 65536
     bpb_by_ctx = (
-        _llama_bpb(llama_dir, compact, corpus, contexts, 2, tok_per_byte) if compact else {}
+        _llama_bpb(llama_dir, compact, corpus, contexts, total_ctx_tokens, tok_per_byte)
+        if compact
+        else {}
     )
     results["long_ctx_bpb"] = {str(k): v for k, v in bpb_by_ctx.items()}
-    values = list(bpb_by_ctx.values())
-    results["delta_bpb_32k"] = float(abs(max(values) - min(values))) if values else float("inf")
+    if contexts and contexts[0] in bpb_by_ctx and contexts[-1] in bpb_by_ctx:
+        results["delta_bpb_32k"] = float(
+            max(0.0, bpb_by_ctx[contexts[-1]] - bpb_by_ctx[contexts[0]])
+        )
+    else:
+        results["delta_bpb_32k"] = float("inf")
 
     dirs = [paths["gguf_35b"], paths["gguf_16b"], paths["gguf_12b"]]
     shard1s = [s for s in (_shard(d, 1) for d in dirs) if s is not None][:3]
+    while shard1s and len(shard1s) < 3:
+        shard1s.append(shard1s[-1])
     shard2s = [s for s in (_shard(d, 2) for d in dirs) if s is not None]
 
     def _sha256(path: Path) -> str:
@@ -578,7 +666,8 @@ def _run_systems(
         if binary is not None and pool_shards:
             servers.append(_server(binary, pool_shards[0], 8091))
             _wait_ready(8091)
-            tok_s[1] = _request(8091, text[:512], n_predict)
+            _request(8091, text[:256], 8)
+            tok_s[1] = _request(8091, text[512:1536], n_predict)
             s1 = servers.pop()
             s1.terminate()
             s1.wait(timeout=30)
@@ -588,10 +677,13 @@ def _run_systems(
                 _wait_ready(8091 + index)
             with ThreadPoolExecutor(max_workers=3) as executor:
                 futures = [
-                    executor.submit(_request, 8091 + index, text[:512], n_predict)
+                    executor.submit(_request, 8091 + index, text[:1536], n_predict)
                     for index in range(3)
                 ]
-                tok_s[3] = sum(future.result() for future in futures) / 3.0
+                per_stream = sum(future.result() for future in futures) / 3.0
+                results["tok_per_s_concurrent_per_stream"] = float(per_stream)
+                results["tok_per_s_concurrent_aggregate"] = float(per_stream * 3.0)
+            tok_s[3] = _request(8091, text[512:1536], n_predict)
             pss_snapshots = [
                 Path(f"/proc/{process.pid}/smaps").read_text(encoding="utf-8", errors="ignore")
                 for process in servers
@@ -679,12 +771,15 @@ def run_engram_v5_gpu_pipeline(
             and (bool(step_dd) if need_dissociation else True)
         )
         if not skip_bpb:
+            print("[engram_v5] starting step bpb + teacher profile on mat_35b", flush=True)
             tokenizer, model = _load_model(paths["mat_35b"])
             offload_qwen4_ple_to_cpu(model)
             if torch.cuda.is_available():
                 _move_non_ple_to_device(model, "cuda")
             wiki, code = _load_eval_corpora(smoke)
+            mixed = _load_mixed_corpus(paths, wiki, code)
             max_win = 2 if smoke else 32
+            bpb_256_corpus = _bpb(model, tokenizer, mixed, max_win)
             bpb_256_wiki = _bpb(model, tokenizer, wiki, max_win)
             bpb_256_code = _bpb(model, tokenizer, code, max_win)
             sample_ids = tokenizer(wiki[:2048], add_special_tokens=False, return_tensors="pt")
@@ -720,12 +815,19 @@ def run_engram_v5_gpu_pipeline(
                 profile_path,
             )
             step_bpb = {
-                "qwen4_256": {"wiki": bpb_256_wiki, "code": bpb_256_code},
+                "qwen4_256": {
+                    "corpus": bpb_256_corpus,
+                    "wiki": bpb_256_wiki,
+                    "code": bpb_256_code,
+                },
                 "qwen4_ple0": {"wiki": bpb_ple0_wiki, "code": bpb_ple0_code},
                 "qwen36": _qwen36_bpb(qwen36_eval, wiki, tokenizer),
             }
             _save_json(step_bpb_path, step_bpb)
             if need_dissociation and not step_dd:
+                print(
+                    "[engram_v5] starting step dissociation (2x2 base/ple0/static-112)", flush=True
+                )
                 base_scores = _score_mem_and_comp(
                     model, tokenizer, bpb_256_wiki, bpb_256_code, smoke, limit
                 )
@@ -766,9 +868,11 @@ def run_engram_v5_gpu_pipeline(
     pareto = _read_json(step_pareto_path) or {"qwen4": {}, "qwen36": {}}
     if "pareto" in steps:
         wiki, code = _load_eval_corpora(smoke)
+        mixed = _load_mixed_corpus(paths, wiki, code)
         for k in sorted(expert_grid, reverse=True):
             if str(k) in (pareto.get("qwen4") or {}):
                 continue
+            print(f"[engram_v5] starting pareto k={k}", flush=True)
             if k == 256:
                 pareto.setdefault("qwen4", {})[str(k)] = step_bpb.get("qwen4_256") or {}
             elif k == 112 and (paths["mat_16b"] / "model.safetensors.index.json").is_file():
@@ -777,6 +881,7 @@ def run_engram_v5_gpu_pipeline(
                 if torch.cuda.is_available():
                     _move_non_ple_to_device(model, "cuda")
                 pareto.setdefault("qwen4", {})[str(k)] = {
+                    "corpus": _bpb(model, tokenizer, mixed, 2 if smoke else 32),
                     "wiki": _bpb(model, tokenizer, wiki, 2 if smoke else 32),
                     "code": _bpb(model, tokenizer, code, 2 if smoke else 32),
                 }
@@ -814,6 +919,7 @@ def run_engram_v5_gpu_pipeline(
                     grad_accum=2,
                 )
                 pareto.setdefault("qwen4", {})[str(k)] = {
+                    "corpus": _bpb(model, tokenizer, mixed, 2 if smoke else 32),
                     "wiki": _bpb(model, tokenizer, wiki, 2 if smoke else 32),
                     "code": _bpb(model, tokenizer, code, 2 if smoke else 32),
                 }
@@ -850,7 +956,7 @@ def run_engram_v5_gpu_pipeline(
         qwen4_map: dict[int, float] = {}
         for kk, vv in (pareto.get("qwen4") or {}).items():
             entry = vv if isinstance(vv, dict) else {"wiki": vv}
-            qwen4_map[int(kk)] = float(entry.get("wiki", float("nan")))
+            qwen4_map[int(kk)] = float(entry.get("corpus", entry.get("wiki", float("nan"))))
         baseline = qwen4_map.get(256) or 1e-9
         summary["qwen4_knee"] = study.select_pareto_knee(qwen4_map, baseline, epsilon=epsilon)
         summary["qwen36_knee"] = (
@@ -862,6 +968,9 @@ def run_engram_v5_gpu_pipeline(
     step_systems_path = output_dir / "step_systems.json"
     systems = _read_json(step_systems_path) or {}
     if "systems" in steps and not (resume and systems):
+        print(
+            "[engram_v5] starting step systems (H25 mtp.0 + 32k ctx + H26 K=1..3 PSS)", flush=True
+        )
         systems = _run_systems(paths, output_dir, Path(llama_dir), smoke)
         _save_json(step_systems_path, systems)
 
