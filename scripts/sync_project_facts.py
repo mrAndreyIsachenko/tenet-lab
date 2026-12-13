@@ -15,6 +15,7 @@ FACTS_PATH = Path("configs/project_facts.toml")
 CITATIONS_PATH = Path("src/sml/hub/citations.toml")
 CFF_PATH = Path("CITATION.cff")
 ZENODO_PATH = Path(".zenodo.json")
+INACTIVE_ADVISORY_STATES = frozenset({"closed", "withdrawn", "duplicate", "rejected"})
 
 
 def load_project_facts(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
@@ -161,6 +162,14 @@ def _validate_advisories(facts: dict[str, Any], repo_root: Path) -> None:
     expected = {a["ghsa_id"]: a for a in advisories}
     for receipt in discover_local_ghsa_receipts(repo_root):
         ghsa_id = receipt.get("ghsa_id")
+        receipt_state = str(receipt.get("state", "")).strip().lower()
+        if receipt_state in INACTIVE_ADVISORY_STATES:
+            if ghsa_id in expected:
+                raise SystemExit(
+                    f"inactive GHSA receipt {ghsa_id} ({receipt_state}) "
+                    "must not remain in project_facts.toml"
+                )
+            continue
         advisory = expected.get(ghsa_id)
         if advisory is None:
             raise SystemExit(f"local GHSA receipt not in manifest: {ghsa_id}")

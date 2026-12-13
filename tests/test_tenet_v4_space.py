@@ -125,7 +125,7 @@ def test_space_html_payload_ssot_and_funnel_ctas(tmp_path: Path) -> None:
     assert len([e for e in episodes if not e["is_vulnerable"]]) == 4
     assert {e["cwe_id"] for e in episodes} == CWE_IDS
     advisories = data["advisories"]
-    assert len(advisories) == 11
+    assert len(advisories) == facts["advisories_summary"]["total_count"]
     assert {a["ghsa_id"] for a in advisories} == {a["ghsa_id"] for a in facts["advisories"]}
     assert identity["pypi_version"] in html
     assert identity["github_url"] in html

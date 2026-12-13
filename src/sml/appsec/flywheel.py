@@ -12,6 +12,27 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+try:
+    from sml.hub.model_card import build_tenet_badge_line, build_tenet_cta_block
+except ImportError:
+
+    def build_tenet_badge_line(_generation: str = "v4") -> str:
+        return " ".join(
+            [
+                "[![Website](https://img.shields.io/badge/Website-tenet--lab.org-0F172A.svg)](https://tenet-lab.org)",
+                "[![PyPI](https://img.shields.io/pypi/v/tenet-lab.svg)](https://pypi.org/project/tenet-lab/)",
+                "[![AppSec v4 DOI](https://img.shields.io/badge/AppSec_v4_DOI-10.5281%2Fzenodo.24945467-0A66C2.svg)](https://doi.org/10.5281/zenodo.24945467)",
+                "[![AppSec v4 HAL](https://img.shields.io/badge/HAL-hal--05898766-1f4e79.svg)](https://hal.science/hal-05898766)",
+            ]
+        )
+
+    def build_tenet_cta_block(_repo_id: str = "") -> str:
+        return (
+            "> **Tenet Lab & AppSec Pro v4:** [https://tenet-lab.org](https://tenet-lab.org) · "
+            "[Pro Pack & Team Air-Gapped CI](https://tenet-lab.org/#pricing)"
+        )
+
+
 PERMISSIVE_SPDX: frozenset[str] = frozenset(
     {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "0BSD", "Unlicense"}
 )
@@ -21,6 +42,55 @@ FORBIDDEN_PUBLIC_KEYS: frozenset[str] = frozenset(
 USER_AGENT = "tenet-secgym-sync/1.0"
 GHSA_API = "https://api.github.com/repos/{owner}/{repo}/security-advisories/reports"
 REPO_API = "https://api.github.com/repos/{owner}/{repo}"
+REPO_ADVISORIES_API = "https://api.github.com/repos/{owner}/{repo}/security-advisories?per_page=30"
+CLOSED_GHSA_STATES: frozenset[str] = frozenset({"closed", "withdrawn", "duplicate", "rejected"})
+_NON_BOUNDARY_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        r"not\s+(?:a\s+)?(?:full\s+|complete\s+|tenant-wide\s+)?"
+        r"(?:security|authorization|data-access)\s+(?:boundary|control)",
+        r"do\s+not\s+rely\s+on\b.{0,120}\bas\s+a\b.{0,60}"
+        r"(?:security|authorization|data-access)\s+(?:boundary|control)",
+        r"(?:guard\s*rails?,\s*not\s+isolation|"
+        r"way\s+around\s+them\s+is\s+not\s+a\s+vulnerability)",
+        r"does\s+\*{0,2}not\*{0,2}\s+cover\s+every\s+route.{0,220}"
+        r"not\s+currently\s+normalized",
+    )
+)
+_VECTOR_LEXICON: dict[str, re.Pattern[str]] = {
+    "dot_segment": re.compile(r"""dot[-\s]segments?|"\.\."|'/\./'|'/\.\./'""", re.IGNORECASE),
+    "double_slash": re.compile(r"double\s+slash|repeated\s+slash|//[a-z]", re.IGNORECASE),
+    "percent_encode": re.compile(r"percent[-\s]encod|double[-\s]encod", re.IGNORECASE),
+    "odata_cast": re.compile(r"odata\s+(?:type[-\s])?cast|microsoft\.graph\.", re.IGNORECASE),
+    "env_search_path": re.compile(r"untrusted\s+search\s+path|auth_cache_command", re.IGNORECASE),
+}
+_CALLER_GUARD_RE = re.compile(
+    r"unalteredTargetError|isUnalteredGraphPath|isPlainGraphPath|"
+    r"""must not contain\s+["'].["']\s+or\s+["']\.\.["']""",
+    re.IGNORECASE,
+)
+_CLI_FLAG_RE = re.compile(r"--[a-z0-9][a-z0-9-]{2,}", re.IGNORECASE)
+_ENV_IDENT_RE = re.compile(r"\b[A-Z][A-Z0-9_]{5,}\b")
+_BACKTICK_IDENT_RE = re.compile(r"`([A-Za-z_][A-Za-z0-9_.-]{3,})`")
+_ENV_IDENT_EXCLUDES: frozenset[str] = frozenset(
+    {
+        "CWE",
+        "GHSA",
+        "HTTP",
+        "HTTPS",
+        "JSON",
+        "HTML",
+        "SSRF",
+        "IDOR",
+        "CSRF",
+        "MIT",
+        "UTF8",
+        "RED",
+        "GREEN",
+    }
+)
+_DOC_MARKER = "## Defensive Verification"
+_DOC_MARKER_ALT = "## Suggested Patch"
 
 
 @dataclass
@@ -50,6 +120,9 @@ class HuntRecord:
     ghsa_id: str | None
     html_url: str | None
     local_spdx: str
+    platform: str = "ghsa"
+    advisory_id: str | None = None
+    disclosure_state: str | None = None
 
 
 @dataclass
@@ -62,6 +135,8 @@ class DisclosureProbe:
     spdx_id: str
     stars: int
     can_export_code: bool
+    platform: str = "ghsa"
+    advisory_id: str | None = None
 
 
 @dataclass
@@ -74,6 +149,14 @@ class FlywheelSyncReport:
     private_dpo_rows: int
     public_eval_rows: int
     public_real_ghsa_code_rows: int
+
+
+@dataclass(frozen=True)
+class AdvisorySubmissionGateResult:
+    record_id: str
+    passed: bool
+    block_reasons: tuple[str, ...]
+    warnings: tuple[str, ...]
 
 
 def _read_text(path: Path) -> str:
@@ -113,6 +196,9 @@ def _infer_family(receipt: Any, cwe_ids: tuple[str, ...]) -> str:
         "CWE-89": "sql_injection",
         "CWE-306": "broken_auth_idor",
         "CWE-639": "broken_auth_idor",
+        "CWE-636": "pagination_window_eviction",
+        "CWE-939": "oauth_scheme_denylist_bypass",
+        "CWE-863": "prestep_approval_policy_bypass",
     }
     for cwe_id in cwe_ids:
         if cwe_id in lookup:
@@ -327,7 +413,7 @@ def extract_patch_targets(
     return tuple(targets)
 
 
-def discover_verified_hunts(results_dir: Path) -> list[HuntRecord]:
+def discover_verified_hunts(results_dir: Path, *, include_closed: bool = False) -> list[HuntRecord]:
     """Collect verified advisories from standard and multi-patch hunt layouts."""
     records: list[HuntRecord] = []
     pattern = "cve_hunt_*/verified_advisories/*"
@@ -341,15 +427,41 @@ def discover_verified_hunts(results_dir: Path) -> list[HuntRecord]:
         repo_dir = hunt_dir / "repos" / advisory_dir.name
         usable_repo_dir = repo_dir if repo_dir.is_dir() else None
         submitted = _read_json(advisory_dir / "submitted_ghsa_receipt.json")
+        if not isinstance(submitted, dict) or not submitted:
+            submitted = _read_json(advisory_dir / "submitted_bounty_receipt.json")
         verification = _read_json(advisory_dir / "verification_receipt.json")
         submitted = submitted if isinstance(submitted, dict) else {}
         verification = verification if isinstance(verification, dict) else {}
+        platform = str(submitted.get("platform") or "ghsa").strip().lower()
+        ghsa_id = submitted.get("ghsa_id")
+        raw_adv_id = (
+            ghsa_id
+            or submitted.get("advisory_id")
+            or submitted.get("cve_id")
+            or submitted.get("report_id")
+        )
+        advisory_id = str(raw_adv_id).strip() if raw_adv_id else None
+        raw_state = submitted.get("disclosure_state") or submitted.get("state")
+        disclosure_state = str(raw_state).strip().lower() if raw_state else None
+        html_url = submitted.get("html_url")
+        if not include_closed and (
+            str(submitted.get("state", "")).strip().lower() in CLOSED_GHSA_STATES
+        ):
+            continue
         patches_dir = advisory_dir / "patches"
         if patches_dir.is_dir():
             patch_texts = [_read_text(p) for p in sorted(patches_dir.glob("*.patch"))]
-            reproducers = tuple(
-                _read_text(p) for p in sorted((advisory_dir / "reproducers").glob("*.py"))
+            repro_dir = advisory_dir / "reproducers"
+            repro_files = (
+                sorted(
+                    p
+                    for p in repro_dir.iterdir()
+                    if p.is_file() and p.suffix in {".py", ".ts", ".js", ".mjs", ".cjs"}
+                )
+                if repro_dir.is_dir()
+                else []
             )
+            reproducers = tuple(_read_text(p) for p in repro_files)
             draft = _read_text(advisory_dir / "combined_ghsa_draft.md")
             summary_data = _read_json(advisory_dir / "verified_summary.json")
             fallback = (
@@ -360,12 +472,28 @@ def discover_verified_hunts(results_dir: Path) -> list[HuntRecord]:
         else:
             fix_path = advisory_dir / "fix.patch"
             patch_texts = [_read_text(fix_path)] if fix_path.exists() else []
-            reproducer_path = advisory_dir / "reproducer_test.py"
-            reproducers = (_read_text(reproducer_path),) if reproducer_path.exists() else ()
+            repro_candidates = (
+                "reproducer_test.py",
+                "reproducer_test.test.ts",
+                "reproducer_test.ts",
+                "reproducer_test.test.js",
+                "reproducer_test.js",
+                "reproducer_test.mjs",
+            )
+            reproducer_path = next(
+                (
+                    advisory_dir / name
+                    for name in repro_candidates
+                    if (advisory_dir / name).exists()
+                ),
+                None,
+            )
+            reproducers = (_read_text(reproducer_path),) if reproducer_path is not None else ()
             draft = _read_text(advisory_dir / "ghsa_draft.md")
             fallback = []
         cwe_ids = (
             _as_tuple(submitted.get("cwe_ids"))
+            or _as_tuple(verification.get("cwe_ids"))
             or _as_tuple(verification.get("cwe_id"))
             or ("CWE-20",)
         )
@@ -391,12 +519,242 @@ def discover_verified_hunts(results_dir: Path) -> list[HuntRecord]:
                 ghsa_draft_markdown=draft,
                 reproducer_tests=reproducers,
                 patch_targets=extract_patch_targets(usable_repo_dir, patch_texts, fallback),
-                ghsa_id=submitted.get("ghsa_id"),
-                html_url=submitted.get("html_url"),
+                ghsa_id=ghsa_id,
+                html_url=html_url,
                 local_spdx=detect_spdx_license(usable_repo_dir),
+                platform=platform,
+                advisory_id=advisory_id,
+                disclosure_state=disclosure_state,
             )
         )
     return records
+
+
+def _collapse_whitespace(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _is_non_boundary_text(text: str) -> bool:
+    return any(pattern.search(text) for pattern in _NON_BOUNDARY_PATTERNS)
+
+
+def _mentions_token(text_lower: str, token: str) -> bool:
+    if not token:
+        return False
+    pattern = rf"(?<![a-z0-9_-]){re.escape(token.lower())}(?![a-z0-9_-])"
+    return re.search(pattern, text_lower) is not None
+
+
+def _claim_scope_text(record: HuntRecord) -> str:
+    draft = record.ghsa_draft_markdown
+    cut = len(draft)
+    for marker in (_DOC_MARKER, _DOC_MARKER_ALT):
+        index = draft.find(marker)
+        if index != -1:
+            cut = min(cut, index)
+    return f"{record.summary}\n{draft[:cut]}"
+
+
+def _claimed_subjects(record: HuntRecord) -> tuple[str, ...]:
+    scope = _claim_scope_text(record)
+    subjects: list[str] = []
+    seen: set[str] = set()
+
+    def add(token: str) -> None:
+        key = token.lower()
+        if key and key not in seen:
+            seen.add(key)
+            subjects.append(token)
+
+    for flag in _CLI_FLAG_RE.findall(scope):
+        if flag.lower() != "--git":
+            add(flag)
+    for identifier in _ENV_IDENT_RE.findall(scope):
+        if identifier.upper() not in _ENV_IDENT_EXCLUDES:
+            add(identifier)
+    for identifier in _BACKTICK_IDENT_RE.findall(record.summary):
+        add(identifier)
+    return tuple(subjects)
+
+
+def _documented_non_boundary_reasons(record: HuntRecord, subjects: Sequence[str]) -> list[str]:
+    reasons: list[str] = []
+    repo_dir = record.repo_dir
+    if repo_dir is None or not repo_dir.is_dir() or not subjects:
+        return reasons
+    for doc_name in ("README.md", "SECURITY.md"):
+        path = repo_dir / doc_name
+        if not path.is_file():
+            continue
+        heading_non_boundary = False
+        for block in re.split(r"\n\s*\n", _read_text(path)):
+            stripped = block.strip()
+            if not stripped:
+                continue
+            if stripped.startswith("#"):
+                first_line = stripped.splitlines()[0]
+                match = re.match(r"^(#{1,6})\s+(.*)$", first_line)
+                if match:
+                    level = len(match.group(1))
+                    title = match.group(2).strip()
+                    if level <= 2:
+                        heading_non_boundary = _is_non_boundary_text(title)
+                    elif _is_non_boundary_text(title):
+                        heading_non_boundary = True
+                continue
+            collapsed = _collapse_whitespace(block)
+            if not (_is_non_boundary_text(collapsed) or heading_non_boundary):
+                continue
+            lowered = collapsed.lower()
+            for subject in subjects:
+                if _mentions_token(lowered, subject):
+                    reasons.append(f"documented_non_boundary:{doc_name}:{subject}")
+    return reasons
+
+
+def _vector_markers(text_lower: str) -> set[str]:
+    return {name for name, pattern in _VECTOR_LEXICON.items() if pattern.search(text_lower)}
+
+
+def _prior_advisory_duplicate_reasons(
+    record: HuntRecord,
+    upstream_advisories: Sequence[Mapping[str, Any]],
+    flags: Sequence[str],
+) -> list[str]:
+    reasons: list[str] = []
+    candidate = _collapse_whitespace(f"{record.summary}\n{record.ghsa_draft_markdown}".lower())
+    candidate_markers = _vector_markers(candidate)
+    basenames = [Path(t.rel_path).name.lower() for t in record.patch_targets]
+    basenames = [name for name in basenames if len(name) >= 8]
+    flags_lower = [flag.lower() for flag in flags]
+    for item in upstream_advisories:
+        if item.get("ghsa_id") == record.ghsa_id:
+            continue
+        up_text = _collapse_whitespace(
+            f"{item.get('summary', '')}\n{item.get('description', '')}".lower()
+        )
+        up_id = str(item.get("ghsa_id") or "unknown")
+        if not up_text:
+            continue
+        mentions = any(flag in up_text for flag in flags_lower) or any(
+            name in up_text for name in basenames
+        )
+        shared = candidate_markers & _vector_markers(up_text)
+        if mentions or "dot_segment" in shared or len(shared) >= 2:
+            reasons.append(f"prior_advisory_duplicate:{up_id}")
+    return reasons
+
+
+_SOURCE_EXCLUDED_DIRS: frozenset[str] = frozenset(
+    {"test", "tests", "__tests__", "node_modules", ".git"}
+)
+
+
+def _isolated_helper_findings(
+    record: HuntRecord,
+) -> tuple[list[str], list[str]]:
+    reasons: list[str] = []
+    warnings: list[str] = []
+    repo_dir = record.repo_dir
+    if repo_dir is None or not repo_dir.is_dir():
+        return reasons, warnings
+    if not record.reproducer_tests or not record.patch_targets:
+        return reasons, warnings
+    repro_src = "\n".join(record.reproducer_tests)
+    stems = {Path(target.rel_path).stem for target in record.patch_targets}
+    patched_rel = {target.rel_path for target in record.patch_targets}
+    stems = {stem for stem in stems if stem}
+    if not stems:
+        return reasons, warnings
+    callers: list[tuple[str, str]] = []
+    for root_name in ("src", "packages"):
+        root = repo_dir / root_name
+        if not root.is_dir():
+            continue
+        for path in sorted(root.rglob("*")):
+            if not path.is_file() or path.suffix not in {".ts", ".js", ".py"}:
+                continue
+            rel_path = path.relative_to(repo_dir).as_posix()
+            if rel_path in patched_rel:
+                continue
+            if any(part in _SOURCE_EXCLUDED_DIRS for part in rel_path.split("/")):
+                continue
+            text = _read_text(path)
+            if any(re.search(rf"\b{re.escape(stem)}\b", text) for stem in stems):
+                callers.append((rel_path, text))
+    if not callers:
+        return reasons, warnings
+    caller_stems = {Path(rel_path).stem for rel_path, _ in callers}
+    imports_patched = any(re.search(rf"\b{re.escape(stem)}\b", repro_src) for stem in stems)
+    imports_caller = any(re.search(rf"\b{re.escape(stem)}\b", repro_src) for stem in caller_stems)
+    if imports_patched and not imports_caller:
+        warnings.append("helper_only_reproducer_with_upstream_callers")
+        if "/./" in repro_src or "/../" in repro_src:
+            for rel_path, text in callers:
+                if _CALLER_GUARD_RE.search(text):
+                    reasons.append(f"isolated_helper_bypasses_caller_prevalidator:{rel_path}")
+    return reasons, warnings
+
+
+def fetch_repo_security_advisories(
+    owner: str, repo: str, *, token: str | None = None
+) -> list[dict[str, Any]]:
+    """Fetch published/closed advisories for an upstream repository."""
+    url = REPO_ADVISORIES_API.format(owner=owner, repo=repo)
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": USER_AGENT,
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    request = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(request, timeout=10.0) as response:
+            data = json.loads(response.read().decode("utf-8"))
+    except (urllib.error.HTTPError, urllib.error.URLError, OSError, ValueError):
+        return []
+    if not isinstance(data, list):
+        return []
+    return [item for item in data if isinstance(item, dict)]
+
+
+def validate_advisory_submission_readiness(
+    record: HuntRecord,
+    *,
+    upstream_advisories: Sequence[Mapping[str, Any]] = (),
+) -> AdvisorySubmissionGateResult:
+    """Block duplicate, non-boundary, or isolated-helper GHSA submissions."""
+    block_reasons: list[str] = []
+    warnings: list[str] = []
+    receipt_path = record.advisory_dir / "verification_receipt.json"
+    if receipt_path.is_file():
+        receipt = _read_json(receipt_path)
+        if isinstance(receipt, dict):
+            status = receipt.get("status")
+            red_returncode = receipt.get("red_returncode")
+            green_returncode = receipt.get("green_returncode")
+            if (
+                (status is not None and status != "verified")
+                or red_returncode == 0
+                or (green_returncode is not None and green_returncode != 0)
+            ):
+                block_reasons.append("unverified_sandbox_receipt")
+    subjects = _claimed_subjects(record)
+    block_reasons.extend(_documented_non_boundary_reasons(record, subjects))
+    flags = [subject for subject in subjects if subject.lower().startswith("--")]
+    block_reasons.extend(_prior_advisory_duplicate_reasons(record, upstream_advisories, flags))
+    helper_reasons, helper_warnings = _isolated_helper_findings(record)
+    block_reasons.extend(helper_reasons)
+    warnings.extend(helper_warnings)
+    deduped_reasons = tuple(dict.fromkeys(block_reasons))
+    deduped_warnings = tuple(dict.fromkeys(warnings))
+    return AdvisorySubmissionGateResult(
+        record_id=record.record_id,
+        passed=not deduped_reasons,
+        block_reasons=deduped_reasons,
+        warnings=deduped_warnings,
+    )
 
 
 def submit_pending_ghsa(
@@ -405,9 +763,25 @@ def submit_pending_ghsa(
     token: str,
     approve_fn: Callable[[HuntRecord], bool],
     http_post_fn: Callable[[str, dict[str, Any], dict[str, str]], dict[str, Any]] | None = None,
+    fetch_advisories_fn: Callable[[str, str], Sequence[Mapping[str, Any]]] | None = None,
+    enforce_readiness_gate: bool = True,
 ) -> dict[str, Any] | None:
     """Submit one approved advisory as a private GitHub security report."""
-    if record.ghsa_id or not approve_fn(record):
+    if record.platform != "ghsa" or record.ghsa_id or record.advisory_id:
+        return None
+    if enforce_readiness_gate:
+        if fetch_advisories_fn is not None:
+            upstream = list(fetch_advisories_fn(record.owner, record.repo_name))
+        elif http_post_fn is None:
+            upstream = fetch_repo_security_advisories(record.owner, record.repo_name, token=token)
+        else:
+            upstream = []
+        gate = validate_advisory_submission_readiness(record, upstream_advisories=upstream)
+        if not gate.passed:
+            raise ValueError(
+                f"GHSA submission blocked for {record.full_repo}: {', '.join(gate.block_reasons)}"
+            )
+    if not approve_fn(record):
         return None
     severity = record.severity.lower()
     severity = severity if severity in {"low", "medium", "high", "critical"} else "high"
@@ -433,14 +807,18 @@ def submit_pending_ghsa(
         )
         with urllib.request.urlopen(request, timeout=30) as http_response:
             response = json.loads(http_response.read().decode("utf-8"))
-    receipt = {
+    raw_state = str(response.get("state") or "triage").lower()
+    norm_state = "published" if raw_state == "published" else "triage"
+    receipt: dict[str, Any] = {
         "ghsa_id": response.get("ghsa_id"),
         "html_url": response.get("html_url"),
-        "state": response.get("state", "draft"),
+        "state": norm_state,
         "severity": response.get("severity", severity),
         "cwe_ids": response.get("cwe_ids", list(record.cwe_ids)),
         "summary": summary,
     }
+    if response.get("created_at"):
+        receipt["created_at"] = response["created_at"]
     record.advisory_dir.mkdir(parents=True, exist_ok=True)
     (record.advisory_dir / "submitted_ghsa_receipt.json").write_text(
         json.dumps(receipt, indent=2) + "\n", encoding="utf-8"
@@ -484,7 +862,12 @@ def probe_public_disclosure(
 ) -> DisclosureProbe:
     """Check unauthenticated disclosure state and downstream code-export rights."""
     status_fn = http_status_fn or _http_status
-    http_status = status_fn(record.html_url) if record.ghsa_id and record.html_url else None
+    adv_id = record.ghsa_id or record.advisory_id
+    http_status: int | None = None
+    if record.platform == "ghsa":
+        http_status = status_fn(record.html_url) if record.ghsa_id and record.html_url else None
+    elif record.disclosure_state == "published" and adv_id and record.html_url:
+        http_status = status_fn(record.html_url)
     is_public = http_status == 200
     spdx_id, stars = record.local_spdx, 0
     if is_public:
@@ -504,6 +887,8 @@ def probe_public_disclosure(
         spdx_id,
         stars,
         bool(is_public and spdx_id in PERMISSIVE_SPDX),
+        platform=record.platform,
+        advisory_id=adv_id,
     )
 
 
@@ -532,7 +917,8 @@ def _load_base_eval(base_eval_jsonl: Path | None) -> list[dict[str, Any]]:
 def _render_readme(published: Sequence[Mapping[str, Any]], manifest: Mapping[str, Any]) -> str:
     rows = (
         "\n".join(
-            f"| [{i.get('ghsa_id') or 'pending'}]({i.get('html_url') or ''}) | "
+            f"| [{i.get('ghsa_id') or i.get('advisory_id') or 'pending'}]"
+            f"({i.get('html_url') or ''}) | "
             f"`{i.get('repo')}` ({i.get('stars', 0)}★) | "
             f"`{', '.join(i.get('cwe_ids') or ())}` | {i.get('severity')} | "
             f"`{i.get('spdx_license')}` | "
@@ -567,14 +953,7 @@ def _render_readme(published: Sequence[Mapping[str, Any]], manifest: Mapping[str
         "    path: eval.jsonl\n"
         "---\n"
     )
-    badges = " ".join(
-        [
-            "[![Website](https://img.shields.io/badge/Website-tenet--lab.org-0F172A.svg)](https://tenet-lab.org)",
-            "[![PyPI](https://img.shields.io/pypi/v/tenet-lab.svg)](https://pypi.org/project/tenet-lab/)",
-            "[![AppSec v4 DOI](https://img.shields.io/badge/AppSec_v4_DOI-10.5281%2Fzenodo.24945467-0A66C2.svg)](https://doi.org/10.5281/zenodo.24945467)",
-            "[![AppSec v4 HAL](https://img.shields.io/badge/HAL-hal--05898766-1f4e79.svg)](https://hal.science/hal-05898766)",
-        ]
-    )
+    badges = build_tenet_badge_line("v4")
     clean_rows = eval_rows - real_rows
     lines = [
         "# SecGym-Eval — Deterministic White-Box Python & MCP Patch Verification Benchmark",
@@ -607,6 +986,8 @@ def _render_readme(published: Sequence[Mapping[str, Any]], manifest: Mapping[str
         "- **Oracle-Only Evaluation:** Every row includes `source_code`, `functional_test_source`,",
         "  and `oracle_security_test_source` (`RED -> GREEN` `pytest` oracle) without leaking",
         "  reference model completions.",
+        "",
+        build_tenet_cta_block("tenet-lab/SecGym-Eval").rstrip("\n"),
         "",
         "## Published GitHub Security Advisories (`tenet audit`)",
         "",
@@ -645,8 +1026,9 @@ def _render_readme(published: Sequence[Mapping[str, Any]], manifest: Mapping[str
         ),
         "```",
         "",
-        "- **Offline `Tenet AppSec Pro` Weights & Docker Runner (`$39 – $149`):** "
-        "[https://tenet-lab.org/#pricing](https://tenet-lab.org/#pricing)",
+        "- **Offline `Tenet AppSec Pro v4` Pack ($49, all 4 models) & Team Air-Gapped CI "
+        "($249/mo):** [https://tenet-lab.org/#pricing](https://tenet-lab.org/#pricing) "
+        "([direct pack checkout](https://tenet-lab.org/?buy=pro_pack&utm_source=hf_card#pricing))",
         "- **Technical Preprint (`v4`):** "
         "[DOI: 10.5281/zenodo.24945467](https://doi.org/10.5281/zenodo.24945467)",
         "",
@@ -722,9 +1104,12 @@ def sync_flywheel_datasets(
         probe = probes.get(record.record_id)
         if probe is None or not probe.is_public:
             continue
+        ep_adv_id = probe.advisory_id or record.ghsa_id
         published.append(
             {
                 "ghsa_id": record.ghsa_id,
+                "advisory_id": ep_adv_id,
+                "platform": record.platform,
                 "html_url": record.html_url,
                 "repo": record.full_repo,
                 "cwe_ids": list(record.cwe_ids),
@@ -743,7 +1128,7 @@ def sync_flywheel_datasets(
                 suffix = "vuln" if flag else "safe"
                 eval_rows.append(
                     {
-                        "episode_id": f"{record.ghsa_id}:{target.rel_path}:{suffix}",
+                        "episode_id": f"{ep_adv_id}:{target.rel_path}:{suffix}",
                         "vuln_family": record.vuln_family,
                         "cwe_id": record.cwe_ids[0],
                         "target_file_path": target.rel_path,
@@ -752,6 +1137,8 @@ def sync_flywheel_datasets(
                         "oracle_security_test_source": oracle,
                         "origin": "real_ghsa_2026",
                         "ghsa_id": record.ghsa_id,
+                        "advisory_id": ep_adv_id,
+                        "platform": record.platform,
                         "repo": record.full_repo,
                         "spdx_license": probe.spdx_id,
                     }
@@ -767,7 +1154,7 @@ def sync_flywheel_datasets(
     )
     report = FlywheelSyncReport(
         len(records),
-        sum(1 for r in records if r.ghsa_id),
+        sum(1 for r in records if r.ghsa_id or r.advisory_id),
         len(published),
         private_count,
         len(train_rows),

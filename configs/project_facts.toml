@@ -73,11 +73,11 @@ secgym_safe_abstention_pct = "100.0"
 secgym_mean_cot_words = "25.3"
 
 [advisories_summary]
-total_count = 11
+total_count = 16
 published_count = 1
-triage_count = 10
+triage_count = 15
 critical_count = 1
-high_count = 8
+high_count = 13
 medium_count = 2
 
 [[advisories]]
@@ -157,3 +157,38 @@ state = "triage"
 severity = "high"
 cwe_ids = ["CWE-22", "CWE-863"]
 public_target = "Python enterprise agent & ingestion platform (withheld under 90d PVR)"
+
+[[advisories]]
+ghsa_id = "GHSA-5645-p6rp-jx74"
+state = "triage"
+severity = "high"
+cwe_ids = ["CWE-918"]
+public_target = "TypeScript MCP media & URL-fetch server (withheld under 90d PVR)"
+
+[[advisories]]
+ghsa_id = "GHSA-2w4c-344m-j97w"
+state = "triage"
+severity = "high"
+cwe_ids = ["CWE-22", "CWE-863"]
+public_target = "TypeScript MCP remote-administration server (withheld under 90d PVR)"
+
+[[advisories]]
+ghsa_id = "GHSA-84cg-xg5p-gpwq"
+state = "triage"
+severity = "high"
+cwe_ids = ["CWE-693", "CWE-863"]
+public_target = "TypeScript agent policy-enforcement gateway (withheld under 90d PVR)"
+
+[[advisories]]
+ghsa_id = "GHSA-fr43-r3h7-8pqw"
+state = "triage"
+severity = "high"
+cwe_ids = ["CWE-22"]
+public_target = "Python MCP binary-analysis server (withheld under 90d PVR)"
+
+[[advisories]]
+ghsa_id = "GHSA-8w93-hqc4-rw5v"
+state = "triage"
+severity = "high"
+cwe_ids = ["CWE-22", "CWE-863"]
+public_target = "Python MCP virtualization control server (withheld under 90d PVR)"

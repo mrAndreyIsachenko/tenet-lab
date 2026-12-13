@@ -439,6 +439,35 @@ def _make_candidate(
     )
 
 
+def _pagination_window_hit_line(fn_node: ast.AST) -> int | None:
+    """Return the line of a fail-open `hasPreviousPage` read without cursor pagination."""
+    accesses_previous_page = False
+    accesses_cursor = False
+    hit_line: int | None = None
+    fails_closed = False
+    for node in ast.walk(fn_node):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if "hasPreviousPage" in node.value:
+                accesses_previous_page = True
+                if hit_line is None:
+                    hit_line = getattr(node, "lineno", None)
+            if "startCursor" in node.value:
+                accesses_cursor = True
+        if (
+            isinstance(node, ast.Return)
+            and isinstance(node.value, ast.Constant)
+            and node.value.value is True
+        ):
+            fails_closed = True
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            value = node.value
+            if isinstance(value, ast.Constant) and value.value is True:
+                fails_closed = True
+    if not accesses_previous_page or accesses_cursor or fails_closed:
+        return None
+    return hit_line
+
+
 def _scan_function_node(
     rel_path: str,
     fn_node: ast.FunctionDef | ast.AsyncFunctionDef,
@@ -666,6 +695,21 @@ def _scan_function_node(
                 f"`{fn_node.name}` accepts caller context + record ID without "
                 "object/org ownership check.",
                 store_lookup_line,
+            )
+        )
+
+    pagination_line = _pagination_window_hit_line(fn_node)
+    if pagination_line is not None:
+        found.append(
+            _make_candidate(
+                rel_path,
+                fn_node,
+                "pagination_window_eviction",
+                "CWE-636",
+                "medium",
+                f"Unpaginated `hasPreviousPage` window in `{fn_node.name}` logs without "
+                "failing closed or cursor pagination.",
+                pagination_line,
             )
         )
 

@@ -439,7 +439,7 @@
       <div class="nav-links">
         <a href="#pricing">Products &amp; Pricing</a>
         <a href="#early-access">Free Credits &amp; Repo Audit ($0)</a>
-        <a href="#advisories">Verified Advisories (11 GHSAs)</a>
+        <a href="#advisories">Verified Advisories (16 GHSAs)</a>
         <a href="https://foundry.tenet-lab.org">Tenet Foundry Studio</a>
         <a href="https://pypi.org/project/tenet-lab/">PyPI (<code>pip install tenet-lab</code>)</a>
         <a href="https://github.com/mrAndreyIsachenko/tenet-lab">GitHub Repository</a>
@@ -482,7 +482,7 @@
             <p style="font-size: 14px; margin: 0;">
               Complete solo developer bundle with <strong>all 4 Stage-2 SwiGLU RLVR <code>.gguf</code> &amp; PEFT adapters</strong>
               (<strong>Qwen Edge-4B</strong>, <strong>Gemma-4-E4B</strong>, <strong>Qwen Compact-16B</strong>, <strong>Gemma-4-14B</strong>),
-              offline <code>pytest</code> sandbox patcher Docker runner, and Roo Code / Cline / Aider configs (87.5% SecGym pass@4, 100% safe abstention, 11 verified GHSAs).
+              offline <code>pytest</code> / <code>node --test</code> sandbox patcher Docker runner, and Roo Code / Cline / Aider configs (87.5% SecGym pass@4, 100% safe abstention, 16 verified GHSAs).
             </p>
           </div>
           <div>
@@ -736,7 +736,7 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
     </div>
 
     <section id="advisories">
-      <h2>Verified Security Advisories &amp; Sandbox Patch Trophy Wall (11 GHSAs)</h2>
+      <h2>Verified Security Advisories &amp; Sandbox Patch Trophy Wall (16 GHSAs)</h2>
       <div class="card">
         <p style="font-size: 14.5px; margin: 0 0 12px;">
           Every advisory below was discovered and validated fully offline by <code>tenet audit</code>: each finding starts
@@ -829,6 +829,41 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
                 <td>Sandbox <code>RED -&gt; GREEN</code> verified &middot; Maintainer 90d PVR triage</td>
               </tr>
               <tr>
+                <td><code>GHSA-5645-p6rp-jx74</code></td>
+                <td><span class="sev-badge sev-high">High</span></td>
+                <td><code>CWE-918</code></td>
+                <td>TypeScript MCP media &amp; URL-fetch server (withheld under 90d PVR)</td>
+                <td>Sandbox <code>RED -&gt; GREEN</code> verified &middot; Maintainer 90d PVR triage</td>
+              </tr>
+              <tr>
+                <td><code>GHSA-2w4c-344m-j97w</code></td>
+                <td><span class="sev-badge sev-high">High</span></td>
+                <td><code>CWE-22, CWE-863</code></td>
+                <td>TypeScript MCP remote-administration server (withheld under 90d PVR)</td>
+                <td>Sandbox <code>RED -&gt; GREEN</code> verified &middot; Maintainer 90d PVR triage</td>
+              </tr>
+              <tr>
+                <td><code>GHSA-84cg-xg5p-gpwq</code></td>
+                <td><span class="sev-badge sev-high">High</span></td>
+                <td><code>CWE-693, CWE-863</code></td>
+                <td>TypeScript agent policy-enforcement gateway (withheld under 90d PVR)</td>
+                <td>Sandbox <code>RED -&gt; GREEN</code> verified &middot; Maintainer 90d PVR triage</td>
+              </tr>
+              <tr>
+                <td><code>GHSA-fr43-r3h7-8pqw</code></td>
+                <td><span class="sev-badge sev-high">High</span></td>
+                <td><code>CWE-22</code></td>
+                <td>Python MCP binary-analysis server (withheld under 90d PVR)</td>
+                <td>Sandbox <code>RED -&gt; GREEN</code> verified &middot; Maintainer 90d PVR triage</td>
+              </tr>
+              <tr>
+                <td><code>GHSA-8w93-hqc4-rw5v</code></td>
+                <td><span class="sev-badge sev-high">High</span></td>
+                <td><code>CWE-22, CWE-863</code></td>
+                <td>Python MCP virtualization control server (withheld under 90d PVR)</td>
+                <td>Sandbox <code>RED -&gt; GREEN</code> verified &middot; Maintainer 90d PVR triage</td>
+              </tr>
+              <tr>
                 <td><code>GHSA-wj7f-q2qq-8654</code></td>
                 <td><span class="sev-badge sev-medium">Medium</span></td>
                 <td><code>CWE-918</code></td>
@@ -855,7 +890,7 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
           Introduces zero-padding REAP activation profiling + Teacher Top-64 Forward-KL MoE compaction across <code>Qwen3.6-35B-A3B &rarr; 16B-A3B</code>
           (96.5% retention) and <code>Gemma-4-26B-A4B &rarr; 14B-A4B</code> (95.8%–96.7% GSM8K+HumanEval Macro Avg), paired with subspace-orthogonal
           SwiGLU Stage-2 RLVR (83.3% <code>SecGym v0.3</code> <code>vuln_pass@4</code>, 87.5% overall <code>pass@4</code>, 100.0% <code>Paired-SAFE</code>)
-          and 11 real-world sandbox-verified GitHub Security Advisories (1 Critical, 8 High, 2 Medium) in open-source MCP and RAG servers.
+          and 16 real-world sandbox-verified GitHub Security Advisories (1 Critical, 13 High, 2 Medium) in open-source MCP and RAG servers.
         </p>
         <div class="pill-row">
           <a class="pill" href="/papers/tenet-appsec-v4.html">Abstract &amp; BibTeX</a>
@@ -1230,19 +1265,19 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
       foundry_credits_15: {
         label: "\ud83c\udf81 $15 Free Foundry Credits + Vote Next MoE",
         desc: "Tell us which 70B\u2013125B MoE you want compacted next for 12 / 16 / 24 GB VRAM (or your custom LoRA domain) and lock $15 free Tenet Foundry GPU credits at launch.",
-        placeholder: "Optional: e.g. Qwen4-125B -> 24GB RTX 4090, or custom LoRA",
+        placeholder: "e.g. Qwen4-125B -> 24GB RTX 4090, or custom SQL/coding LoRA",
         submit: "Claim $15 Free Credits \u2192"
       },
       free_repo_audit: {
         label: "\ud83d\udee1\ufe0f Free Repo Security Audit + 30d Team CI Pilot",
-        desc: "Share a Python / TypeScript / MCP repository URL (or private stack). We run offline AppSec-Pro v4 (RED pytest -> GREEN patch, 11 GHSAs discovered) and send your verified report + 30-day Team Air-Gapped CI pilot key.",
-        placeholder: "Optional: e.g. https://github.com/org/mcp-server or FastAPI monorepo",
+        desc: "Share a Python / TypeScript / MCP repository URL (or private stack). We run offline AppSec-Pro v4 (RED pytest -> GREEN patch, 16 GHSAs discovered) and send your verified report + 30-day Team Air-Gapped CI pilot key.",
+        placeholder: "e.g. https://github.com/org/mcp-server or private FastAPI monorepo (30 devs)",
         submit: "Request Free Audit & 30d Pilot \u2192"
       },
       custom_moe_b2b: {
         label: "\u26a1 B2B Custom MoE Compaction (-50% GPU Bill)",
         desc: "Serving Qwen, Gemma, or GLM on expensive 80GB A100/H100s? We compact your production checkpoint by 40\u201355% via REAP + Teacher KL onto a single 16\u201324GB GPU with >96% accuracy retention on your eval prompts.",
-        placeholder: "Optional: e.g. Qwen3.6-35B fine-tune on 2x A100 -> 1x L4 24GB",
+        placeholder: "e.g. Qwen3.6-35B fine-tune on 2x A100 -> target 1x L4 24GB",
         submit: "Request B2B GPU Cost Assessment \u2192"
       }
     };

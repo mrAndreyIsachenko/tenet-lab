@@ -302,12 +302,36 @@ def _ssrf_hit(body: str) -> int | None:
     return None
 
 
+_SCHEME_DENYLIST_RE = re.compile(
+    r"\.protocol\s*!==?\s*[\"'`](?:javascript|data|vbscript):", re.IGNORECASE
+)
+_SCHEME_ALLOWLIST_RE = re.compile(
+    r"\.protocol\s*===?\s*[\"'`]https?:[\"'`]"
+    r"|\[\s*[\"'`]https?:[\"'`]\s*,\s*[\"'`]https?:[\"'`]\s*\]",
+    re.IGNORECASE,
+)
+
+
+def _scheme_denylist_hit(body: str) -> int | None:
+    if _SCHEME_ALLOWLIST_RE.search(body):
+        return None
+    m = _SCHEME_DENYLIST_RE.search(body)
+    return m.start() if m else None
+
+
 def _detect(body: str, start_line: int) -> list[tuple[str, str, str, str, int]]:
     hits = (
         ("CWE-22", "path_traversal", "high", "File I/O with attacker-controlled path", _path_hit),
         ("CWE-78", "command_injection", "high", "Shell exec with dynamic command", _cmd_hit),
         ("CWE-89", "sql_injection", "high", "SQL query built via interpolation", _sql_hit),
         ("CWE-918", "ssrf_url_validation", "medium", "Outbound request to dynamic URL", _ssrf_hit),
+        (
+            "CWE-939",
+            "oauth_scheme_denylist_bypass",
+            "high",
+            "URL protocol denylist allows file: or custom OS URI schemes",
+            _scheme_denylist_hit,
+        ),
     )
     found: list[tuple[str, str, str, str, int]] = []
     for cwe_id, family, conf, summary, fn in hits:

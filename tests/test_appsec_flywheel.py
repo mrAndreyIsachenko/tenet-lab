@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 from sml.appsec.flywheel import (
@@ -11,9 +12,12 @@ from sml.appsec.flywheel import (
     HuntRecord,
     PatchTarget,
     discover_verified_hunts,
+    probe_public_disclosure,
     submit_pending_ghsa,
     sync_flywheel_datasets,
+    validate_advisory_submission_readiness,
 )
+from sml.appsec.ts_scanner import scan_typescript_sinks
 from sml.audit_cli import run_audit_cli
 
 _PRICING_URL = "https://tenet-lab.org/#pricing"
@@ -220,7 +224,39 @@ def test_submit_pending_ghsa_enforces_human_approval(tmp_path: Path) -> None:
         record, token="t", approve_fn=lambda _: True, http_post_fn=fake_post
     )
     assert result is not None and len(calls) == 1 and receipt_path.exists()
-    assert json.loads(receipt_path.read_text(encoding="utf-8"))["ghsa_id"] == ("GHSA-new-0000-9999")
+    saved_receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    assert saved_receipt["ghsa_id"] == "GHSA-new-0000-9999"
+    assert saved_receipt["state"] == "triage"
+
+
+def test_discover_verified_hunts_typescript_reproducers_and_plural_cwes(tmp_path: Path) -> None:
+    results = tmp_path / "results"
+    ts_single = results / "cve_hunt_09" / "verified_advisories" / "owner__ts-mcp"
+    _write(
+        ts_single / "fix.patch",
+        "--- a/src/tool.ts\n+++ b/src/tool.ts\n@@ -1,2 +1,2 @@\n"
+        " export function run(x: string) {\n-  return OLD;\n+  return SAFE;\n",
+    )
+    _write(
+        ts_single / "reproducer_test.test.ts",
+        "import test from 'node:test';\ntest('safe', () => {});\n",
+    )
+    _write(ts_single / "ghsa_draft.md", "# TS MCP Advisory\n")
+    _write(
+        ts_single / "verification_receipt.json",
+        json.dumps({"cwe_ids": ["CWE-22", "CWE-78"], "severity": "critical"}),
+    )
+    repo_dir = results / "cve_hunt_09" / "repos" / "owner__ts-mcp"
+    _write(repo_dir / "LICENSE", "MIT License\n")
+    _write(repo_dir / "src" / "tool.ts", "export function run(x: string) {\n  return OLD;\n")
+
+    records = discover_verified_hunts(results)
+    assert len(records) == 1
+    rec = records[0]
+    assert rec.cwe_ids == ("CWE-22", "CWE-78")
+    assert len(rec.reproducer_tests) == 1
+    assert "node:test" in rec.reproducer_tests[0]
+    assert rec.patch_targets[0].rel_path == "src/tool.ts"
 
 
 def _vuln_module(tmp_path: Path) -> Path:
@@ -246,3 +282,270 @@ def test_audit_cli_scan_only_prints_pro_tip_not_in_json(tmp_path: Path, capsys) 
     parsed = json.loads(machine)
     assert parsed["sink_count"] > 0
     assert machine.strip() == json.dumps(parsed, indent=2, sort_keys=True)
+
+
+def test_multiplatform_bounty_receipts_enforce_zero_0day_gate(tmp_path: Path) -> None:
+    results = tmp_path / "results"
+    h1_dir = results / "cve_hunt_10" / "verified_advisories" / "owner__h1-app"
+    _write(
+        h1_dir / "patches" / "0001.patch",
+        "--- a/app/h1.py\n+++ b/app/h1.py\n@@ -1,2 +1,2 @@\n"
+        " def handler():\n-    return H1_VULN\n+    return H1_SAFE\n",
+    )
+    _write(h1_dir / "combined_ghsa_draft.md", "# h1\n")
+    _write(
+        h1_dir / "submitted_bounty_receipt.json",
+        json.dumps(
+            {
+                "platform": "hackerone",
+                "report_id": "H1-294001",
+                "state": "pending_kyc",
+                "html_url": "https://hackerone.com/reports/294001",
+                "cwe_ids": ["CWE-939"],
+            }
+        ),
+    )
+    msrc_dir = results / "cve_hunt_11" / "verified_advisories" / "owner__msrc-app"
+    _write(
+        msrc_dir / "patches" / "0001.patch",
+        "--- a/app/msrc.py\n+++ b/app/msrc.py\n@@ -1,2 +1,2 @@\n"
+        " def handler():\n-    return MSRC_VULN\n+    return MSRC_SAFE\n",
+    )
+    _write(msrc_dir / "combined_ghsa_draft.md", "# msrc\n")
+    _write(
+        msrc_dir / "submitted_bounty_receipt.json",
+        json.dumps(
+            {
+                "platform": "msrc",
+                "advisory_id": "CVE-2026-99999",
+                "state": "published",
+                "html_url": (
+                    "https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-99999"
+                ),
+                "cwe_ids": ["CWE-863"],
+            }
+        ),
+    )
+
+    records = discover_verified_hunts(results)
+    probes = {
+        record.record_id: probe_public_disclosure(
+            record,
+            http_status_fn=lambda _url: 200,
+            github_meta_fn=lambda _o, _r: ("MIT", 500),
+        )
+        for record in records
+    }
+    report = sync_flywheel_datasets(
+        records,
+        probes,
+        private_out_dir=tmp_path / "private",
+        public_out_dir=tmp_path / "public",
+    )
+
+    train_text = (tmp_path / "private" / "live_hunts_train.jsonl").read_text(encoding="utf-8")
+    eval_text = (tmp_path / "public" / "eval.jsonl").read_text(encoding="utf-8")
+    index_text = (tmp_path / "public" / "advisories_index.json").read_text(encoding="utf-8")
+    assert "owner/h1-app" in train_text and "H1_VULN" in train_text
+    for leaked in ("H1-294001", "H1_VULN", "H1_SAFE", "hackerone"):
+        assert leaked not in eval_text
+        assert leaked not in index_text
+
+    msrc_rows = [
+        row
+        for row in (json.loads(line) for line in eval_text.splitlines() if line.strip())
+        if row.get("platform") == "msrc"
+    ]
+    assert len(msrc_rows) == 2
+    assert {row["is_vulnerable"] for row in msrc_rows} == {True, False}
+    assert all(row["advisory_id"] == "CVE-2026-99999" for row in msrc_rows)
+    assert all(not (FORBIDDEN_PUBLIC_KEYS & set(row)) for row in msrc_rows)
+
+    index = json.loads(index_text)
+    assert len(index) == 1
+    assert index[0]["platform"] == "msrc"
+    assert index[0]["advisory_id"] == "CVE-2026-99999"
+    assert report.submitted_count == 2
+
+
+def test_ts_scanner_detects_oauth_protocol_denylist_cwe939(tmp_path: Path) -> None:
+    source = _write(
+        tmp_path / "oauth.ts",
+        "export function isDenylistedParsed(parsedUrl: URL) {\n"
+        "  return parsedUrl.protocol !== 'javascript:' "
+        "&& parsedUrl.protocol !== 'data:';\n"
+        "}\n\n"
+        "export function isAllowlistedParsed(parsedUrl: URL) {\n"
+        "  return parsedUrl.protocol === 'https:' || parsedUrl.protocol === 'http:';\n"
+        "}\n",
+    )
+    candidates = scan_typescript_sinks(source)
+    flagged = [candidate for candidate in candidates if candidate.cwe_id == "CWE-939"]
+    assert flagged
+    assert flagged[0].vuln_family == "oauth_scheme_denylist_bypass"
+    allowlisted = [
+        candidate
+        for candidate in candidates
+        if candidate.function_name == "isAllowlistedParsed" and candidate.cwe_id == "CWE-939"
+    ]
+    assert allowlisted == []
+
+
+def test_discover_verified_hunts_excludes_closed_and_duplicate_by_default(
+    tmp_path: Path,
+) -> None:
+    results = tmp_path / "results"
+    triage_dir = results / "cve_hunt_20" / "verified_advisories" / "owner__triage-app"
+    closed_dir = results / "cve_hunt_21" / "verified_advisories" / "owner__closed-app"
+    for advisory_dir, ghsa_id, state in (
+        (triage_dir, "GHSA-tria-1111-2222", "triage"),
+        (closed_dir, "GHSA-clos-3333-4444", "closed"),
+    ):
+        _write(
+            advisory_dir / "fix.patch",
+            "--- a/app/main.py\n+++ b/app/main.py\n@@ -1,2 +1,2 @@\n"
+            " def handler():\n-    return VULN\n+    return SAFE\n",
+        )
+        _write(advisory_dir / "ghsa_draft.md", "# draft\n")
+        _write(
+            advisory_dir / "submitted_ghsa_receipt.json",
+            json.dumps({"ghsa_id": ghsa_id, "state": state, "cwe_ids": ["CWE-89"]}),
+        )
+
+    default_records = discover_verified_hunts(results)
+    assert [record.repo_name for record in default_records] == ["triage-app"]
+    assert default_records[0].disclosure_state == "triage"
+
+    all_records = discover_verified_hunts(results, include_closed=True)
+    assert {record.repo_name for record in all_records} == {"triage-app", "closed-app"}
+    closed = next(record for record in all_records if record.repo_name == "closed-app")
+    assert closed.disclosure_state == "closed"
+
+
+def test_submission_gate_blocks_documented_non_boundary_and_allows_unrelated_scope(
+    tmp_path: Path,
+) -> None:
+    readme_repo = tmp_path / "ms-365-mcp-server"
+    _write(
+        readme_repo / "README.md",
+        "# Microsoft 365 MCP Server\n\n"
+        "`--user-fields` limits Graph payloads to the selected fields.\n\n"
+        "For managed tenants do not rely on --user-fields alone as a tenant-wide\n"
+        "data-access control; isolation is enforced by the upstream service.\n\n"
+        "This does **not** cover every route: legacy `/beta` endpoints are\n"
+        "not currently normalized.\n",
+    )
+    documented = replace(
+        _record(tmp_path, "ms365", None, "app/handler.py", "OLD", "NEW"),
+        repo_dir=readme_repo,
+        summary="CWE-863: --user-fields allowlist bypassed by crafted query parameters",
+    )
+    gate_a = validate_advisory_submission_readiness(documented)
+    assert gate_a.passed is False
+    assert "documented_non_boundary:README.md:--user-fields" in gate_a.block_reasons
+
+    security_repo = tmp_path / "praisonai"
+    _write(
+        security_repo / "SECURITY.md",
+        "# Security Policy\n\n"
+        "## Not a security boundary\n\n"
+        "`SandboxExecutor` and `codeMode` are convenience features, not isolation.\n\n"
+        "Report memory-safety issues instead.\n",
+    )
+    unrelated = replace(
+        _record(tmp_path, "praisonai-rec", None, "praisonai/workflows.py", "OLD", "NEW"),
+        repo_dir=security_repo,
+        summary=(
+            "CWE-94: untrusted MCP server injection via `YAMLWorkflowParser._parse_mcp_servers`"
+        ),
+    )
+    gate_b = validate_advisory_submission_readiness(unrelated)
+    assert gate_b.passed is True
+    assert gate_b.block_reasons == ()
+
+
+def test_submission_gate_blocks_prior_advisory_duplicate_and_caller_prevalidator(
+    tmp_path: Path,
+) -> None:
+    results = tmp_path / "results"
+    advisory_dir = results / "cve_hunt_30" / "verified_advisories" / "owner__ts-policy"
+    _write(
+        advisory_dir / "fix.patch",
+        "--- a/src/lib/user-field-policy.ts\n"
+        "+++ b/src/lib/user-field-policy.ts\n"
+        "@@ -1,3 +1,3 @@\n"
+        " export function targetsUserProfile(target: string) {\n"
+        "-  return target === PROFILE;\n"
+        "+  return target === PROFILE && isPlainGraphPath(target);\n"
+        " }\n",
+    )
+    _write(
+        advisory_dir / "reproducer_test.test.ts",
+        "import { targetsUserProfile } from './src/lib/user-field-policy.ts';\n"
+        "test('dot segments', () => {\n"
+        "  expect(targetsUserProfile('/./users')).toBe(false);\n"
+        "  expect(targetsUserProfile('/me/../users')).toBe(false);\n"
+        "});\n",
+    )
+    _write(advisory_dir / "ghsa_draft.md", "# graph path dot segments\n")
+    _write(
+        advisory_dir / "verification_receipt.json",
+        json.dumps({"cwe_ids": ["CWE-22"], "severity": "high"}),
+    )
+    repo_dir = results / "cve_hunt_30" / "repos" / "owner__ts-policy"
+    _write(
+        repo_dir / "src" / "lib" / "user-field-policy.ts",
+        "export function targetsUserProfile(target: string) {\n  return target === PROFILE;\n}\n",
+    )
+    _write(
+        repo_dir / "src" / "graph-tools.ts",
+        "import { targetsUserProfile } from './lib/user-field-policy';\n\n"
+        "export function resolveGraphTarget(target: string) {\n"
+        "  if (unalteredTargetError(target)) {\n"
+        '    throw new Error(\'target must not contain "." or ".." segments\');\n'
+        "  }\n"
+        "  return targetsUserProfile(target);\n"
+        "}\n",
+    )
+
+    record = discover_verified_hunts(results)[0]
+    record = replace(
+        record,
+        summary=(
+            "CWE-22: user-field-policy forwards dot segments such as "
+            "`/./users` to the profile resolver"
+        ),
+    )
+    upstream = [
+        {
+            "ghsa_id": "GHSA-42wc-j69p-jppq",
+            "summary": (
+                'Path parameters "." and ".." are not rejected and resolve as dot segments'
+            ),
+            "description": "Graph requests can traverse dot segments.",
+        }
+    ]
+    gate = validate_advisory_submission_readiness(record, upstream_advisories=upstream)
+    assert gate.passed is False
+    assert "prior_advisory_duplicate:GHSA-42wc-j69p-jppq" in gate.block_reasons
+    assert "isolated_helper_bypasses_caller_prevalidator:src/graph-tools.ts" in gate.block_reasons
+
+    calls: list[str] = []
+
+    def fake_post(url: str, payload: dict, headers: dict) -> dict:
+        calls.append(url)
+        return {}
+
+    try:
+        submit_pending_ghsa(
+            record,
+            token="t",
+            approve_fn=lambda _: True,
+            http_post_fn=fake_post,
+            fetch_advisories_fn=lambda _owner, _repo: upstream,
+        )
+    except ValueError:
+        pass
+    else:  # pragma: no cover - submission must be blocked by the gate
+        raise AssertionError("submission gate did not raise ValueError")
+    assert calls == []

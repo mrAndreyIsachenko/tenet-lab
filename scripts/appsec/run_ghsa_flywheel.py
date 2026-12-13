@@ -14,13 +14,16 @@ from pathlib import Path
 from sml.appsec.auditor import audit_repository
 from sml.appsec.flywheel import (
     FORBIDDEN_PUBLIC_KEYS,
+    AdvisorySubmissionGateResult,
     DisclosureProbe,
     FlywheelSyncReport,
     HuntRecord,
     discover_verified_hunts,
+    fetch_repo_security_advisories,
     probe_public_disclosure,
     submit_pending_ghsa,
     sync_flywheel_datasets,
+    validate_advisory_submission_readiness,
 )
 
 ENV_KEYS = ("HF_TOKEN", "GITHUB_TOKEN")
@@ -56,6 +59,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--model", default="tenet-appsec-pro")
     parser.add_argument("--out-dir", default=None)
     parser.add_argument("--submit-pending", action="store_true")
+    parser.add_argument(
+        "--check-pending",
+        action="store_true",
+        help=(
+            "Validate pending unsubmitted advisories against non-boundary docs, "
+            "upstream GHSA duplicates, and caller pre-validators"
+        ),
+    )
     parser.add_argument("--yes", action="store_true")
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--publish-hf", action="store_true")
@@ -113,9 +124,45 @@ def _submit_pending(records: Sequence[HuntRecord], *, assume_yes: bool) -> int:
     for record in records:
         if record.ghsa_id:
             continue
-        if submit_pending_ghsa(record, token=token, approve_fn=approve) is not None:
+        try:
+            receipt = submit_pending_ghsa(record, token=token, approve_fn=approve)
+        except ValueError as exc:
+            print(f"[BLOCKED] {record.full_repo}: {exc}", file=sys.stderr)
+            raise
+        if receipt is not None:
             submitted += 1
     return submitted
+
+
+def _check_pending(records: Sequence[HuntRecord], *, offline: bool, as_json: bool) -> int:
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
+    pending = [record for record in records if not record.ghsa_id]
+    gates: list[AdvisorySubmissionGateResult] = []
+    for record in pending:
+        upstream: Sequence[dict] = (
+            []
+            if offline
+            else fetch_repo_security_advisories(record.owner, record.repo_name, token=token)
+        )
+        gates.append(validate_advisory_submission_readiness(record, upstream_advisories=upstream))
+    blocked = sum(1 for gate in gates if not gate.passed)
+    if as_json:
+        print(
+            json.dumps(
+                [dataclasses.asdict(gate) for gate in gates],
+                indent=2,
+                sort_keys=True,
+            )
+        )
+    else:
+        for gate in gates:
+            print(f"[{'PASS' if gate.passed else 'BLOCKED'}] {gate.record_id}")
+            for reason in gate.block_reasons:
+                print(f"  block: {reason}")
+            for warning in gate.warnings:
+                print(f"  warn: {warning}")
+        print(f"pending={len(pending)} blocked={blocked}")
+    return 1 if blocked else 0
 
 
 def _iter_json_keys(obj: object) -> set[str]:
@@ -180,6 +227,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 out_dir=args.out_dir,
             )
         records = discover_verified_hunts(Path(args.results_dir))
+        if args.check_pending:
+            return _check_pending(records, offline=args.offline, as_json=args.json)
         if args.submit_pending:
             _submit_pending(records, assume_yes=args.yes)
             records = discover_verified_hunts(Path(args.results_dir))
