@@ -30,6 +30,10 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     "save_agentic_peft_bundle": ("sml.adaptation.dpo", "save_agentic_peft_bundle"),
     "train_subspace_safe_dpo_lora": ("sml.adaptation.dpo", "train_subspace_safe_dpo_lora"),
     "RLVRConfig": ("sml.adaptation.rlvr", "RLVRConfig"),
+    "SECGYM_AGENTIC_VULN_FAMILIES": (
+        "sml.adaptation.secgym_agentic",
+        "SECGYM_AGENTIC_VULN_FAMILIES",
+    ),
     "SECGYM_TASK_TYPE": ("sml.adaptation.secgym", "SECGYM_TASK_TYPE"),
     "SECGYM_VULN_FAMILIES": ("sml.adaptation.secgym", "SECGYM_VULN_FAMILIES"),
     "SecGymEpisode": ("sml.adaptation.secgym", "SecGymEpisode"),
@@ -46,6 +50,14 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     "generate_secgym_dpo_pairs": (
         "sml.adaptation.secgym",
         "generate_secgym_dpo_pairs",
+    ),
+    "generate_secgym_agentic_dpo_pairs": (
+        "sml.adaptation.secgym_agentic",
+        "generate_secgym_agentic_dpo_pairs",
+    ),
+    "generate_secgym_agentic_episodes": (
+        "sml.adaptation.secgym_agentic",
+        "generate_secgym_agentic_episodes",
     ),
     "generate_secgym_episodes": ("sml.adaptation.secgym", "generate_secgym_episodes"),
     "generate_secgym_self_repair_dpo_pairs": (
@@ -121,6 +133,7 @@ __all__ = [
     "LoRALinear",
     "RLVRConfig",
     "RunbookDocument",
+    "SECGYM_AGENTIC_VULN_FAMILIES",
     "SECGYM_TASK_TYPE",
     "SECGYM_VULN_FAMILIES",
     "SecGymEpisode",
@@ -140,6 +153,8 @@ __all__ = [
     "format_trajectory_for_sft",
     "fuse_stage1_and_stage2_peft_bundles",
     "generate_paired_safe_episode",
+    "generate_secgym_agentic_dpo_pairs",
+    "generate_secgym_agentic_episodes",
     "generate_secgym_dpo_pairs",
     "generate_secgym_episodes",
     "generate_secgym_self_repair_dpo_pairs",

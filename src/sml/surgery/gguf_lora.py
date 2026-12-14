@@ -79,6 +79,14 @@ _ARCH_MAP: dict[str, tuple[str, str]] = {
     "Glm4MoeLiteForCausalLM": ("deepseek2", "DEEPSEEK2"),
     "glm_moe_dsa": ("glm-dsa", "GLM_DSA"),
     "GlmMoeDsaForCausalLM": ("glm-dsa", "GLM_DSA"),
+    "inkling2_loop": ("inkling2_loop", "INKLING2_LOOP"),
+    "inkling2_loop_text": ("inkling2_loop", "INKLING2_LOOP"),
+    "Inkling2LoopForConditionalGeneration": ("inkling2_loop", "INKLING2_LOOP"),
+    "Inkling2LoopForCausalLM": ("inkling2_loop", "INKLING2_LOOP"),
+    "inkling2": ("inkling2", "INKLING2"),
+    "inkling2_text": ("inkling2", "INKLING2"),
+    "Inkling2ForConditionalGeneration": ("inkling2", "INKLING2"),
+    "Inkling2ForCausalLM": ("inkling2", "INKLING2"),
 }
 
 # Stem-only fallbacks for module leaves whose llama.cpp naming is not
@@ -97,6 +105,19 @@ _STEM_FALLBACK: dict[str, str] = {
     "mlp.shared_experts.gate_proj": "ffn_gate_shexp",
     "mlp.shared_expert.up_proj": "ffn_up_shexp",
     "mlp.shared_experts.up_proj": "ffn_up_shexp",
+    "self_attn.o_proj.linear": "attn_output",
+    "attn.wo_ud": "attn_output",
+    "self_attn.o_proj.gate_proj": "attn_gate",
+    "attn.gate_attn": "attn_gate",
+    "self_attn.q_proj.linear": "attn_q",
+    "self_attn.q_proj": "attn_q",
+    "attn.wq_du": "attn_q",
+    "self_attn.k_proj.linear": "attn_k",
+    "self_attn.k_proj": "attn_k",
+    "attn.wk_dv": "attn_k",
+    "self_attn.v_proj.linear": "attn_v",
+    "self_attn.v_proj": "attn_v",
+    "attn.wv_dv": "attn_v",
 }
 
 _SHARD_RE = re.compile(r"^(.*)-(\d{5})-of-(\d{5})\.gguf$")

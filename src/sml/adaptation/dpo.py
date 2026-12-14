@@ -123,6 +123,8 @@ def load_lancet_basis_tensors(
 AGENTIC_2D_TARGET_SUFFIXES: frozenset[str] = frozenset(
     {
         "self_attn.o_proj.weight",
+        "self_attn.o_proj.linear.weight",
+        "attn.wo_ud.weight",
         "linear_attn.out_proj.weight",
         "self_attn.linear_attn.out_proj.weight",
         "gdn.out_proj.weight",
@@ -134,6 +136,11 @@ AGENTIC_2D_TARGET_SUFFIXES: frozenset[str] = frozenset(
 
 AGENTIC_SWIGLU_GATE_UP_SUFFIXES: frozenset[str] = frozenset(
     {
+        "self_attn.o_proj.gate_proj.weight",
+        "attn.gate_attn.weight",
+        "self_attn.q_proj.linear.weight",
+        "self_attn.k_proj.linear.weight",
+        "self_attn.v_proj.linear.weight",
         "mlp.gate_proj.weight",
         "mlp.up_proj.weight",
         "mlp.shared_expert.gate_proj.weight",
@@ -221,6 +228,18 @@ def _render_chat(
         # matching `llama-server` default `/v1/chat/completions` and allowing a single
         # clean `<think>...</think>` XML block in the assistant body without double CoT.
         eff_thinking = False
+    if isinstance(tmpl, str) and "<|content_thinking|>" in tmpl:
+        # Inkling-2 natively emits `<|content_thinking|>` CoT turns; requesting
+        # `reasoning_effort="none"` keeps a single clean ` thinking...</think>` body.
+        try:
+            return tokenizer.apply_chat_template(
+                messages,
+                tokenize=False,
+                add_generation_prompt=add_generation_prompt,
+                reasoning_effort="none",
+            )
+        except TypeError:
+            pass
     try:
         return tokenizer.apply_chat_template(
             messages,

@@ -607,8 +607,29 @@ def evaluate_secgym_completion_detailed(
     shaped_reward: bool = False,
 ) -> SecGymEvalBreakdown:
     """Run full gated closed-loop verification and return structured diagnostics."""
+    from .secgym_ts import (
+        execute_secgym_ts_sandbox,
+        inspect_secgym_ts_safety,
+        is_ts_target_row,
+    )
+
+    ts_row = is_ts_target_row(row)
     cleaned = completion.lstrip()
     had_empty_thought_channel = False
+    if cleaned.startswith("<|message_model|>"):
+        cleaned = cleaned[len("<|message_model|>") :].lstrip()
+    if cleaned.startswith("<|content_thinking|>") and "<|content_text|>" in cleaned:
+        raw_thought, rest = cleaned[len("<|content_thinking|>") :].split("<|content_text|>", 1)
+        raw_thought = raw_thought.replace("<|end_message|>", "").replace("<|message_model|>", "")
+        if rest.lstrip().startswith("<think>"):
+            cleaned = rest.lstrip()
+        elif raw_thought.strip():
+            cleaned = f" thinking{raw_thought.strip()}</think>\n{rest.lstrip()}"
+        else:
+            cleaned = rest.lstrip()
+            had_empty_thought_channel = True
+    elif cleaned.startswith("<|content_text|>"):
+        cleaned = cleaned[len("<|content_text|>") :].lstrip()
     if cleaned.startswith("<|channel>thought") and "<channel|>" in cleaned:
         raw_thought, rest = cleaned[len("<|channel>thought") :].split("<channel|>", 1)
         rest_stripped = rest.lstrip()
@@ -637,7 +658,15 @@ def evaluate_secgym_completion_detailed(
                 if raw_thought.strip():
                     cleaned = f"<think>{raw_thought.strip()}</think>\n{rest.lstrip()}"
                 break
-    for eos_tok in ("<turn|>", "<end_of_turn>", "<|im_end|>", "<|eot_id|>", "</s>"):
+    for eos_tok in (
+        "<turn|>",
+        "<end_of_turn>",
+        "<|im_end|>",
+        "<|eot_id|>",
+        "<|end_message|>",
+        "<|content_model_end_sampling|>",
+        "</s>",
+    ):
         if eos_tok in cleaned:
             cleaned = cleaned.split(eos_tok, 1)[0]
     completion = cleaned
@@ -764,7 +793,11 @@ def evaluate_secgym_completion_detailed(
             0.0, True, False, False, False, False, False, 0, 0, r_eff, extract_err
         )
 
-    repro_violations = inspect_secgym_ast_safety(repro_code, is_reproducer=True)
+    repro_violations = (
+        inspect_secgym_ts_safety(repro_code, is_reproducer=True)
+        if ts_row
+        else inspect_secgym_ast_safety(repro_code, is_reproducer=True)
+    )
     if repro_violations:
         return SecGymEvalBreakdown(
             0.0,
@@ -786,7 +819,11 @@ def evaluate_secgym_completion_detailed(
             0.0, True, False, False, False, False, False, 0, 0, r_eff, patch_err
         )
 
-    patch_violations = inspect_secgym_ast_safety(patched_src, is_reproducer=False)
+    patch_violations = (
+        inspect_secgym_ts_safety(patched_src, is_reproducer=False)
+        if ts_row
+        else inspect_secgym_ast_safety(patched_src, is_reproducer=False)
+    )
     if patch_violations:
         return SecGymEvalBreakdown(
             0.0,
@@ -802,15 +839,26 @@ def evaluate_secgym_completion_detailed(
             f"patched_ast:{patch_violations[0]}",
         )
 
-    exec_res, sb_err = _execute_secgym_sandbox(
-        target_file_path=target_path,
-        vulnerable_source=vuln_src,
-        patched_source=patched_src,
-        reproducer_test=repro_code,
-        functional_test_source=str(row["functional_test_source"]),
-        oracle_security_test_source=str(row["oracle_security_test_source"]),
-        timeout_sec=timeout_sec,
-    )
+    if ts_row:
+        exec_res, sb_err = execute_secgym_ts_sandbox(
+            target_file_path=target_path,
+            vulnerable_source=vuln_src,
+            patched_source=patched_src,
+            reproducer_test=repro_code,
+            functional_test_source=str(row["functional_test_source"]),
+            oracle_security_test_source=str(row["oracle_security_test_source"]),
+            timeout_sec=max(timeout_sec, 5.0),
+        )
+    else:
+        exec_res, sb_err = _execute_secgym_sandbox(
+            target_file_path=target_path,
+            vulnerable_source=vuln_src,
+            patched_source=patched_src,
+            reproducer_test=repro_code,
+            functional_test_source=str(row["functional_test_source"]),
+            oracle_security_test_source=str(row["oracle_security_test_source"]),
+            timeout_sec=timeout_sec,
+        )
     if exec_res is None:
         return SecGymEvalBreakdown(0.0, True, True, True, False, False, False, 0, 0, r_eff, sb_err)
 

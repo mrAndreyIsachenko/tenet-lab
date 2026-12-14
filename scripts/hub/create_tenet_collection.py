@@ -368,10 +368,22 @@ V4_DESC = (
 
 V4_ITEMS: list[tuple[str, str, str]] = [
     (
+        "tenet-lab/Tenet-Inkling-2-Mini-14B-A3B-Compact-Terse-Unslop-v4-GGUF",
+        "model",
+        "Apache-2.0 26.4B -> 14.17B-A3B (64/128 NVFP4 experts, 3 loop ticks) True-REAP Compaction "
+        "(7.84 GiB Q4_K_M / 9.05 GiB Q8_0, 98.3% GSM8K, 70.0% HumanEval, SecGym v0.4 --lora).",
+    ),
+    (
         "tenet-lab/Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF",
         "model",
         "35.51B -> 17.38B (-51.1%) Qwen4 REAP MoE Compaction + Top-64 Teacher KL + PLE Split "
         "(10.10 GiB Q4_K_M / 7.65 GiB IQ3_M VRAM, 95.0% GSM8K, 88.3% HumanEval, 95.7% retention).",
+    ),
+    (
+        "tenet-lab/Tenet-Qwen4-12B-A3B-UltraCompact-Terse-Unslop-v4-GGUF",
+        "model",
+        "35.51B -> ~12B-A3B Qwen4 UltraCompact REAP MoE + Top-64 Teacher KL + PLE Split "
+        "(<8 GiB Q4_K_M laptop VRAM footprint + modular SecGym v0.4 Py+TS AppSec-Pro --lora).",
     ),
     (
         "tenet-lab/Tenet-Qwen4-35B-A3B-Terse-Unslop-v4-GGUF",

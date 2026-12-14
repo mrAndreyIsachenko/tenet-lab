@@ -6,7 +6,7 @@ import argparse
 import json
 import re
 import shutil
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +28,7 @@ _MTP_LAYER_RE = re.compile(
 _ROUTER_RE = re.compile(
     r"^(?P<base>.*\.(?:mlp\.)?(?:gate|router)(?:\.proj)?)\.(?P<kind>weight|bias)$"
 )
-_BIAS_RE = re.compile(r"^.*\.(?:mlp\.)?gate\.e_score_correction_bias$")
+_BIAS_RE = re.compile(r"^.*\.(?:mlp\.)?gate\.(?:e_score_correction_bias|bias)$")
 _PER_EXPERT_SCALE_RE = re.compile(r"^.*\.(?:mlp\.)?router\.per_expert_scale$")
 _EXPERT_2D_RE = re.compile(r"^(?P<base>.*\.(?:mlp\.)?experts)\.(?P<e>\d+)\.(?P<rest>.+)$")
 _EXPERT_3D_RE = re.compile(
@@ -141,6 +141,64 @@ def _get(model_dir: Path, where: dict[str, str], name: str):
         return handle.get_tensor(name).float()
 
 
+def _get_raw(model_dir: Path, where: dict[str, str], name: str):
+    from safetensors import safe_open
+
+    with safe_open(str(model_dir / where[name]), framework="pt", device="cpu") as handle:
+        return handle.get_tensor(name)
+
+
+def _nvfp4_expert_l2_norms(model_dir: Path, where: dict[str, str], key: str, raw_u8, experts: int):
+    """Dequantize a packed NVFP4 3D expert tensor and return per-expert L2 norms."""
+    import torch
+
+    lut = torch.tensor(
+        [
+            0.0,
+            0.5,
+            1.0,
+            1.5,
+            2.0,
+            3.0,
+            4.0,
+            6.0,
+            -0.0,
+            -0.5,
+            -1.0,
+            -1.5,
+            -2.0,
+            -3.0,
+            -4.0,
+            -6.0,
+        ],
+        dtype=torch.float32,
+    )
+    low = (raw_u8 & 0x0F).long()
+    high = ((raw_u8 >> 4) & 0x0F).long()
+    weights = torch.stack([lut[low], lut[high]], dim=-1).reshape(
+        raw_u8.shape[0], raw_u8.shape[1], -1
+    )
+    rows, cols = int(weights.shape[1]), int(weights.shape[2])
+    scale = _get(model_dir, where, f"{key}_scale").to(torch.float32)
+    groups = int(scale.shape[-1])
+    if groups <= 0 or cols % groups != 0:
+        groups, group_size = cols, 1
+    else:
+        group_size = cols // groups
+    weights = weights.reshape(int(weights.shape[0]), rows, groups, group_size)
+    scale = scale.reshape(int(scale.shape[0]), rows, groups, 1)
+    norms = (weights * scale).flatten(start_dim=1).norm(dim=1)
+    if f"{key}_amax" in where:
+        amax = _get(model_dir, where, f"{key}_amax").to(torch.float32).abs()
+        if tuple(amax.shape) == (experts,):
+            denom = 1.0
+            denominator_key = f"{key}_outer_scale_denominator"
+            if denominator_key in where:
+                denom = float(_get(model_dir, where, denominator_key).abs().clamp_min(1e-8).item())
+            norms = norms * (amax / denom)
+    return norms.to(torch.float32)
+
+
 def _layer_ids(shapes: dict[str, tuple[int, ...]], experts: int) -> list[str]:
     ids = set()
     for key, shape in shapes.items():
@@ -175,7 +233,7 @@ def _layer_weights(model_dir: Path, where, shapes, layer: str, experts: int):
     g_hat = gate / g_norm.clamp_min(1e-8).unsqueeze(1)
     bias_key = next((k for k in keys if _BIAS_RE.match(k)), None)
     if bias_key is not None:
-        g_norm = g_norm + _get(model_dir, where, bias_key)
+        g_norm = g_norm + _get(model_dir, where, bias_key).to(torch.float32)
     scale_key = next(
         (k for k in keys if _PER_EXPERT_SCALE_RE.match(k) and shapes.get(k) == (experts,)),
         None,
@@ -194,6 +252,17 @@ def _layer_weights(model_dir: Path, where, shapes, layer: str, experts: int):
                 w_norm[expert] = _get(model_dir, where, key).flatten().norm()
             continue
         match3d = _EXPERT_3D_RE.match(key)
+        if (
+            match3d
+            and match3d.group("proj") in _DOWNS
+            and len(shape) == 3
+            and f"{key}_scale" in where
+        ):
+            raw = _get_raw(model_dir, where, key)
+            if raw.dtype == torch.uint8:
+                w_norm = _nvfp4_expert_l2_norms(model_dir, where, key, raw, experts)
+                packed = True
+                continue
         if (
             match3d
             and match3d.group("proj") in _DOWNS
@@ -317,7 +386,7 @@ def plan_moe_compaction(
     diversity_penalty: float = 0.15,
     activity_profile: Any = None,
     revision: str | None = None,
-    pinned_experts: Sequence[int] | None = None,
+    pinned_experts: Sequence[int] | Mapping[str | int, Sequence[int]] | None = None,
 ) -> dict[str, Any]:
     """Compute a per-layer REAP/HOPE routing plan without mutating the checkpoint."""
     model_path = _resolve_model_dir(model_dir, revision=revision)
@@ -338,9 +407,13 @@ def plan_moe_compaction(
         score, router_mass = _scores(
             g_norm, g_hat, w_norm, _activity(activity_profile, layer, experts)
         )
-        keep = _select(
-            score, g_hat, target_experts, diversity_penalty, pinned_experts=pinned_experts
-        )
+        if isinstance(pinned_experts, Mapping):
+            layer_pins = pinned_experts.get(str(layer))
+            if layer_pins is None and str(layer).isdigit():
+                layer_pins = pinned_experts.get(int(layer))
+        else:
+            layer_pins = pinned_experts
+        keep = _select(score, g_hat, target_experts, diversity_penalty, pinned_experts=layer_pins)
         keep_all[str(layer)] = set(keep)
         layers[str(layer)] = {
             "keep_indices": keep,
@@ -420,7 +493,7 @@ def compact_moe_checkpoint_streaming(
     diversity_penalty: float = 0.15,
     activity_profile: Any = None,
     revision: str | None = None,
-    pinned_experts: Sequence[int] | None = None,
+    pinned_experts: Sequence[int] | Mapping[str | int, Sequence[int]] | None = None,
 ) -> dict[str, Any]:
     """Stream-prune routed experts shard-by-shard into a new checkpoint directory."""
     from safetensors.torch import load_file, save_file

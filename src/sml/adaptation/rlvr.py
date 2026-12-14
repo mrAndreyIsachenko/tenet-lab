@@ -679,7 +679,7 @@ def train_subspace_safe_rlvr_lora(
         step_loss = 0.0
 
         for _epoch in range(cfg.epochs):
-            for row in train_rows:
+            for _row_idx, row in enumerate(train_rows, start=1):
                 prompt_msgs = build_incident_rlvr_prompt(row)
                 if isinstance(row.get("candidates"), Sequence) and not isinstance(
                     row.get("candidates"), (str, bytes)
@@ -712,7 +712,14 @@ def train_subspace_safe_rlvr_lora(
                     continue
 
                 rewards_t = torch.tensor(rewards_list, device=device, dtype=torch.float32)
-                reward_history.append(float(rewards_t.mean().item()))
+                mean_r = float(rewards_t.mean().item())
+                reward_history.append(mean_r)
+                if _row_idx == 1 or _row_idx % 4 == 0 or _row_idx == len(train_rows):
+                    print(
+                        f"[rlvr] epoch {_epoch + 1}/{cfg.epochs} "
+                        f"episode {_row_idx}/{len(train_rows)} mean_reward={mean_r:.4f}",
+                        flush=True,
+                    )
 
                 if float((rewards_t.max() - rewards_t.min()).item()) < 1e-6:
                     skipped_zero_var += 1

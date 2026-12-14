@@ -477,20 +477,20 @@
 
         <div class="card card-featured">
           <div>
-            <p class="paper-title">AppSec Pro Pack (All 4 Models)</p>
+            <p class="paper-title">AppSec Pro Pack (All 7 Models)</p>
             <p class="price-tag">$49 USD &middot; One-Time</p>
             <p style="font-size: 14px; margin: 0;">
-              Complete solo developer bundle with <strong>all 4 Stage-2 SwiGLU RLVR <code>.gguf</code> &amp; PEFT adapters</strong>
-              (<strong>Qwen Edge-4B</strong>, <strong>Gemma-4-E4B</strong>, <strong>Qwen Compact-16B</strong>, <strong>Gemma-4-14B</strong>),
-              offline <code>pytest</code> / <code>node --test</code> sandbox patcher Docker runner, and Roo Code / Cline / Aider configs (87.5% SecGym pass@4, 100% safe abstention, 16 verified GHSAs).
+              Complete solo developer bundle with <strong>all 7 Stage-2 SwiGLU RLVR <code>.gguf</code> &amp; PEFT adapters</strong>
+              (<strong>Inkling-2-14B</strong>, <strong>Qwen4-16B</strong>, <strong>Qwen4-12B</strong>, <strong>Qwen3.6-16B</strong>, <strong>Gemma-4-14B</strong>, <strong>Gemma-4-E4B</strong>, <strong>Qwen Edge-4B</strong>),
+              bilingual offline <strong>Python (<code>pytest</code>) &amp; TypeScript MCP (<code>node --test</code>)</strong> sandbox patcher Docker runner, and Roo Code / Cline / Aider configs (87.5% SecGym pass@4, 100% safe abstention, 16 verified GHSAs).
             </p>
           </div>
           <div>
             <div class="pill-row" style="margin-top: 14px;">
-              <button type="button" class="pill-cta" aria-label="Buy AppSec Pro Pack with all 4 models for $49 USD" onclick="openLicenseModal('pro_pack')">Buy Pro Pack (All 4 Models) &middot; $49 &rarr;</button>
+              <button type="button" class="pill-cta" aria-label="Buy AppSec Pro Pack with all 7 models for $49 USD" onclick="openLicenseModal('pro_pack')">Buy Pro Pack (All 7 Models) &middot; $49 &rarr;</button>
             </div>
             <div class="pill-row" style="margin-top: 8px;">
-              <span class="pill">1 Developer &middot; All 4 Models</span>
+              <span class="pill">1 Developer &middot; All 7 Models (Py + TS MCP)</span>
               <a class="pill" href="/refunds.html">14-Day Refund</a>
             </div>
           </div>
@@ -573,6 +573,9 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
             <li><a href="https://foundry.tenet-lab.org">Tenet Foundry: Browser JSONL Linter, Contrastive Synthesis &amp; Subspace-Safe LoRA Compiler</a></li>
             <li><a href="https://huggingface.co/datasets/mr-andrey-isachenko/Tenet-Contrast-TriAnchor">Tenet-Contrast-TriAnchor Calibration Corpus</a></li>
             <li><a href="https://huggingface.co/datasets/mr-andrey-isachenko/Tenet-Incident-SQL-RLVR">Tenet-Incident-SQL-RLVR (10K DuckDB Diagnostics)</a></li>
+            <li><a href="https://huggingface.co/tenet-lab/Tenet-Inkling-2-Mini-14B-A3B-Compact-Terse-Unslop-v4-GGUF">Tenet-Inkling-2-Mini-14B-A3B-Compact-Terse-Unslop-v4-GGUF (Sovereign NVFP4 Looped MoE, 7.84 GiB Q4_K_M, 98.33% GSM8K / 70.00% HumanEval)</a></li>
+            <li><a href="https://huggingface.co/tenet-lab/Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF">Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF (REAP + Top-64 Teacher-KL, 10.10 GiB CKA-Q4_K_M, 95.00% GSM8K / 88.33% HumanEval)</a></li>
+            <li><a href="https://huggingface.co/tenet-lab/Tenet-Qwen4-12B-A3B-UltraCompact-Terse-Unslop-v4-GGUF">Tenet-Qwen4-12B-A3B-UltraCompact-Terse-Unslop-v4-GGUF (Engram-MoE v5 80/256-expert laptop SKU, 7.77 GiB CKA-Q4_K_M, 86.67% GSM8K / 88.33% HumanEval)</a></li>
             <li><a href="https://huggingface.co/tenet-lab/Tenet-Qwen3.6-16B-A3B-Compact-Terse-Unslop-v4-GGUF">Tenet Compact-16B-A3B-v4 (REAP/HOPE 9.74 GiB CKA-GGUF, 96.5% Retention)</a></li>
             <li><a href="https://huggingface.co/tenet-lab/Tenet-Gemma-4-14B-A4B-Compact-Terse-Unslop-v4-GGUF">Tenet Gemma-4-14B-A4B-Compact-v4 (REAP K=72, 9.66 GiB, 95.8%–96.7% Macro Avg)</a></li>
             <li><a href="https://huggingface.co/tenet-lab/Tenet-Qwen3.5-4B-Terse-Unslop-v4-GGUF">Tenet Qwen3.5-4B-Terse-Unslop-v4-GGUF (2.44–4.29 GiB Edge/Mobile CKA-GGUF, 83.3%–88.3% Macro Avg)</a></li>
@@ -880,6 +883,24 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
       <h2>Publications &amp; Technical Reports</h2>
       <div class="card" style="margin-bottom: 14px;">
         <p class="paper-title">
+          <a href="/papers/engram_moe_v5.pdf">Compute-Memory Dissociation in Engram-MoE Language Models: Functional Specialization,
+          Leftward Pareto Pruning Shift, and Zero-Copy Disaggregated Serving</a>
+        </p>
+        <p class="meta">
+          <strong>Andrey Isachenko</strong> (Tenet Lab) &middot; Technical Preprint <code>Engram-MoE v5</code>, Dec 2026 &middot; <code>cs.LG / cs.CL / cs.AR</code>
+        </p>
+        <p style="font-size: 14.5px; margin: 0 0 12px;">
+          Reports a new hypothesis family (<code>H24–H26</code>) on <code>Engram-MoE</code> checkpoints: functional specialization between
+          compute-bound routed experts and memory-bound <code>Engram / PLE</code> banks, a measurable leftward shift of the activation-calibrated
+          Pareto pruning frontier, and zero-copy disaggregated GPU/CPU expert serving that lets one compact laptop SKU
+          (<code>Qwen4-12B-A3B-UltraCompact</code>, <code>80/256</code> retained experts) hold <code>86.67%</code> GSM8K at <code>7.77 GiB</code> <code>CKA-Q4_K_M</code>.
+        </p>
+        <div class="pill-row">
+          <a class="pill" href="/papers/engram_moe_v5.pdf">Download PDF (Engram-MoE v5)</a>
+        </div>
+      </div>
+      <div class="card" style="margin-bottom: 14px;">
+        <p class="paper-title">
           <a href="/papers/tenet-appsec-v4.html">Tenet v4: Activation-Calibrated MoE Compaction and Subspace-Safe RLVR
           for Air-Gapped White-Box Vulnerability Patching</a>
         </p>
@@ -977,7 +998,7 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
       <div class="modal-field">
         <label for="license-tier"><strong>License Tier</strong></label>
         <select id="license-tier" name="license_tier" aria-label="License Tier" onchange="onTierSelectChange()">
-          <option value="pro_pack">AppSec Pro Pack (All 4 Models, v4.0) — $49 USD (Pre-order: $39.20)</option>
+          <option value="pro_pack">AppSec Pro Pack (All 7 Models, v4.0, Py + TS MCP) — $49 USD (Pre-order: $39.20)</option>
           <option value="team_ci_monthly">Team Air-Gapped CI Subscription — $249/mo (Unlimited Devs)</option>
           <option value="team_ci_annual">Team Air-Gapped CI Subscription — $2,400/yr (Save 20%, Unlimited Devs)</option>
           <option value="sovereign_annual">Sovereign Enterprise (B2B Invoice) — $9,600/yr (Custom Foundry LoRA + SLA)</option>
@@ -1012,14 +1033,17 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
       gemma4_e4b: "pro_pack",
       compact_16b: "pro_pack",
       gemma4_14b: "pro_pack",
+      qwen4_12b: "pro_pack",
+      qwen4_16b: "pro_pack",
+      inkling2_14b: "pro_pack",
       team_5seat: "pro_pack"
     };
     const TIER_CATALOG = {
       pro_pack: {
-        label: "Tenet AppSec Pro Pack (All 4 Models, v4.0 — $49 USD)",
+        label: "Tenet AppSec Pro Pack (All 7 Models, v4.0, Py + TS MCP — $49 USD)",
         priceUsd: 49,
         preorderUsd: "39.20",
-        artifact: "tenet_appsec_pro_v4_all4_pack.zip (355 MB): All four Stage-2 SwiGLU RLVR .gguf & PEFT adapters (Qwen Edge-4B, US/EU Gemma-4-E4B, Qwen Compact-16B-A3B, and US/EU Gemma-4-14B-A4B), offline pytest verification Docker runner, and Roo Code / Cline / Aider / OpenCode configs for 1 developer."
+        artifact: "tenet_appsec_pro_v4_all4_pack.zip (496 MB): All seven Stage-2 SwiGLU RLVR .gguf & PEFT adapters (Inkling-2-14B, Qwen4-16B, Qwen4-12B, Qwen3.6-16B-A3B, US/EU Gemma-4-14B-A4B, US/EU Gemma-4-E4B, and Qwen Edge-4B), bilingual offline Python (pytest) & TypeScript MCP (node --test) verification Docker runner, and Roo Code / Cline / Aider / OpenCode configs for 1 developer."
       },
       team_ci_monthly: {
         label: "Tenet AppSec Pro Team Air-Gapped CI Subscription (Monthly, $249/mo)",
