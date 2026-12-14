@@ -36,5 +36,5 @@
       "scheme": "url"
     }
   ],
-  "description": "Reference implementation, pre-registered experimental manifests (H1-H23), streaming REAP MoE compaction, CKA-GGUF / Strata-MLX mixed-precision recipes, and Tenet Audit / SecGym air-gapped vulnerability verification suites."
+  "description": "Reference implementation, pre-registered experimental manifests (H1-H26), streaming REAP MoE compaction, CKA-GGUF / Strata-MLX mixed-precision recipes, and Tenet Audit / SecGym air-gapped vulnerability verification suites."
 }

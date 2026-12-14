@@ -9,6 +9,7 @@ software_title = "Tenet Lab: Reproducible Local LLM Customization, MoE Compactio
 zenodo_title = "Tenet Lab: Structure-Preserving Subspace Surgery (Lancet & Strata), Streaming MoE Compaction, Low-Bit Quantization Survival, and Air-Gapped Vulnerability Remediation"
 paper_title = "Lancet & Strata: Anchor-Orthogonal Subspace Surgery, Coupled Speculative Drafter Sync, and CKA-Guided Low-Bit Quantization Survival Across 3B-125B Language Models"
 v4_paper_title = "Tenet Audit & SecGym: Subspace-Safe RLVR, Paired-SAFE Abstention, and Streaming MoE Compaction for Air-Gapped Vulnerability Patching"
+v5_paper_title = "Compute-Memory Dissociation in Engram-MoE Language Models: Functional Specialization, Leftward Pareto Pruning Shift, and Zero-Copy Disaggregated Serving"
 arxiv_id = ""
 hal_id = "hal-05889094"
 v4_hal_id = "hal-05898766"

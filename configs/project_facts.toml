@@ -28,15 +28,21 @@ software_title = "Tenet Lab: Reproducible Local LLM Customization, MoE Compactio
 zenodo_title = "Tenet Lab: Structure-Preserving Subspace Surgery (Lancet & Strata), Streaming MoE Compaction, Low-Bit Quantization Survival, and Air-Gapped Vulnerability Remediation"
 paper_title = "Lancet & Strata: Anchor-Orthogonal Subspace Surgery, Coupled Speculative Drafter Sync, and CKA-Guided Low-Bit Quantization Survival Across 3B-125B Language Models"
 v4_paper_title = "Tenet Audit & SecGym: Subspace-Safe RLVR, Paired-SAFE Abstention, and Streaming MoE Compaction for Air-Gapped Vulnerability Patching"
+v5_paper_title = "Compute-Memory Dissociation in Engram-MoE Language Models: Functional Specialization, Leftward Pareto Pruning Shift, and Zero-Copy Disaggregated Serving"
 arxiv_id = ""
 v3_hal_id = "hal-05889094"
 v3_zenodo_doi = "10.5281/zenodo.24845085"
 v3_paper_pdf = "paper/strata_lancet_v3/main.pdf"
 v3_site_pdf = "papers/strata_lancet_v3.pdf"
+v3_site_html = "papers/strata-lancet-v3.html"
 v4_hal_id = "hal-05898766"
 v4_zenodo_doi = "10.5281/zenodo.24945467"
 v4_paper_pdf = "paper/tenet_appsec_v4/main.pdf"
 v4_site_pdf = "papers/tenet_appsec_v4.pdf"
+v4_site_html = "papers/tenet-appsec-v4.html"
+v5_paper_pdf = "paper/engram_moe_v5/main.pdf"
+v5_site_pdf = "papers/engram_moe_v5.pdf"
+v5_site_html = "papers/engram-moe-v5.html"
 concept_doi = "10.5281/zenodo.24705757"
 software_doi = "10.5281/zenodo.24705522"
 keywords = [
@@ -53,7 +59,7 @@ keywords = [
     "vulnerability-remediation",
 ]
 abstract = "End-to-end language model systems, representation-surgery, and air-gapped DevSecOps auditing framework introducing Phase-Segmented Tri-Anchor Lancet (H15), Strata Tier-Aware MoE Surgery (H21), Looped-MoE and Coupled Speculative MTP Drafter Bi-Projection (H22), Streaming REAP MoE Compaction, CKA-Guided Mixed-Precision GGUF/MLX/FP8 Quantization Survival (H7/H11/H14/H18), and Tenet Audit / SecGym sandbox-verified vulnerability remediation (H23)."
-zenodo_description = "Reference implementation, pre-registered experimental manifests (H1-H23), streaming REAP MoE compaction, CKA-GGUF / Strata-MLX mixed-precision recipes, and Tenet Audit / SecGym air-gapped vulnerability verification suites."
+zenodo_description = "Reference implementation, pre-registered experimental manifests (H1-H26), streaming REAP MoE compaction, CKA-GGUF / Strata-MLX mixed-precision recipes, and Tenet Audit / SecGym air-gapped vulnerability verification suites."
 
 [metrics]
 compact_qwen36_source_params_b = "35.95"

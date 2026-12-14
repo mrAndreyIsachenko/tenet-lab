@@ -160,15 +160,26 @@ def test_deploy_pages_bundles_all_paper_pdfs() -> None:
     citations = _load_facts()["citations"]
     deploy = _read(".github/workflows/deploy-pages.yml")
     sitemap = _read("site/sitemap.xml")
-    for key in ("v3_paper_pdf", "v4_paper_pdf"):
+    for key in ("v3_paper_pdf", "v4_paper_pdf", "v5_paper_pdf"):
         source = REPO_ROOT / citations[key]
         assert source.is_file(), f"{citations[key]} is missing"
         assert source.stat().st_size > 40_000, f"{citations[key]} unpublished"
         assert citations[key] in deploy, f"deploy-pages.yml misses {citations[key]}"
-    for key in ("v3_site_pdf", "v4_site_pdf"):
+    for key in ("v3_site_pdf", "v4_site_pdf", "v5_site_pdf"):
         site_pdf = citations[key]
         assert site_pdf in deploy, f"deploy-pages.yml does not bundle {site_pdf}"
         assert Path(site_pdf).name in sitemap, f"sitemap.xml misses {site_pdf}"
+    for site_html in (
+        "papers/strata-lancet-v3.html",
+        "papers/tenet-appsec-v4.html",
+        "papers/engram-moe-v5.html",
+    ):
+        html_file = REPO_ROOT / "site" / site_html
+        assert html_file.is_file() and html_file.stat().st_size > 1_000, (
+            f"site/{site_html} is missing or empty"
+        )
+        assert site_html in deploy, f"deploy-pages.yml does not verify {site_html}"
+        assert site_html in sitemap, f"sitemap.xml misses {site_html}"
 
 
 def test_sitemap_excludes_noindex_and_cross_host_urls() -> None:
@@ -180,6 +191,9 @@ def test_sitemap_excludes_noindex_and_cross_host_urls() -> None:
     for loc in locs:
         assert loc.startswith(f"{website_url}/"), (
             f"site/sitemap.xml has cross-host URL {loc} (must stay under {website_url}/)"
+        )
+        assert not loc.endswith(".txt"), (
+            f"site/sitemap.xml must not submit raw .txt manifest {loc} to Google Web Search"
         )
 
     noindex_re = re.compile(

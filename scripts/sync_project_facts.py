@@ -66,6 +66,7 @@ def render_citations_toml(facts: dict[str, Any]) -> str:
         "zenodo_title": citation["zenodo_title"],
         "paper_title": citation["paper_title"],
         "v4_paper_title": citation["v4_paper_title"],
+        "v5_paper_title": citation["v5_paper_title"],
         "arxiv_id": citation["arxiv_id"],
         "hal_id": citation["v3_hal_id"],
         "v4_hal_id": citation["v4_hal_id"],
