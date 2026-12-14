@@ -79,11 +79,11 @@ secgym_safe_abstention_pct = "100.0"
 secgym_mean_cot_words = "25.3"
 
 [advisories_summary]
-total_count = 16
+total_count = 15
 published_count = 1
-triage_count = 15
+triage_count = 14
 critical_count = 1
-high_count = 13
+high_count = 12
 medium_count = 2
 
 [[advisories]]
@@ -170,13 +170,6 @@ state = "triage"
 severity = "high"
 cwe_ids = ["CWE-918"]
 public_target = "TypeScript MCP media & URL-fetch server (withheld under 90d PVR)"
-
-[[advisories]]
-ghsa_id = "GHSA-2w4c-344m-j97w"
-state = "triage"
-severity = "high"
-cwe_ids = ["CWE-22", "CWE-863"]
-public_target = "TypeScript MCP remote-administration server (withheld under 90d PVR)"
 
 [[advisories]]
 ghsa_id = "GHSA-84cg-xg5p-gpwq"

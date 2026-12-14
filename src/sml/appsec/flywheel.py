@@ -91,6 +91,35 @@ _ENV_IDENT_EXCLUDES: frozenset[str] = frozenset(
 )
 _DOC_MARKER = "## Defensive Verification"
 _DOC_MARKER_ALT = "## Suggested Patch"
+_SNAKE_IDENT_RE = re.compile(r"\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b")
+_EXCLUSION_CLAUSE_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        r"\b(?:is|are)\s+not\s+(?:on|in|covered\s+by|included\s+in)\s+the\s+"
+        r"(?:list|denylist|allowlist|blocklist|policy|filter|guard)\b",
+        r"\bdocumented\s+residuals?\b",
+        r"\bwhat\s+(?:this|the\s+\w+(?:\s+\w+)?)\s+does\s+not\s+do\b",
+    )
+)
+_RELATIVE_NON_RESOLVE_RE = re.compile(
+    r"\b(?:does\s+not\s+(?:do\s+is\s+)?resolve\s+anything\s+on\s+the\s+target|"
+    r"a\s+relative\s+path\s+stays\s+relative)\b",
+    re.IGNORECASE,
+)
+_RELATIVE_CLIMB_CLAIM_RE = re.compile(r"(?:\.\./|relative\s+(?:remote\s+)?path)", re.IGNORECASE)
+_LEADING_DOTDOT_PATCH_RE = re.compile(
+    r"\^(?:\(\?:~\\?/\)\?)?(?:\(\?:)?\\\.\\\.\\?/|replace\(\s*/\^[^/\n]*\\\.\\\.",
+    re.IGNORECASE,
+)
+_FULL_SEGMENT_NORMALIZATION_TOKENS: tuple[str, ...] = (
+    "normpath",
+    "normalize(",
+    "PurePosixPath",
+    "resolve(",
+    "split('/'",
+    'split("/"',
+)
+_COMMENT_BLOCK_PREFIXES: tuple[str, ...] = ("//", "/*", "*", "#", "<!--", '"""', "'''")
 
 
 @dataclass
@@ -574,14 +603,22 @@ def _claimed_subjects(record: HuntRecord) -> tuple[str, ...]:
             add(identifier)
     for identifier in _BACKTICK_IDENT_RE.findall(record.summary):
         add(identifier)
+    for identifier in _SNAKE_IDENT_RE.findall(record.summary):
+        if len(identifier) >= 6:
+            add(identifier)
     return tuple(subjects)
+
+
+def _is_comment_block(text: str) -> bool:
+    return text.startswith(_COMMENT_BLOCK_PREFIXES)
 
 
 def _documented_non_boundary_reasons(record: HuntRecord, subjects: Sequence[str]) -> list[str]:
     reasons: list[str] = []
     repo_dir = record.repo_dir
-    if repo_dir is None or not repo_dir.is_dir() or not subjects:
+    if repo_dir is None or not repo_dir.is_dir():
         return reasons
+    claims_relative_climb = _RELATIVE_CLIMB_CLAIM_RE.search(_claim_scope_text(record)) is not None
     for doc_name in ("README.md", "SECURITY.md"):
         path = repo_dir / doc_name
         if not path.is_file():
@@ -603,12 +640,36 @@ def _documented_non_boundary_reasons(record: HuntRecord, subjects: Sequence[str]
                         heading_non_boundary = True
                 continue
             collapsed = _collapse_whitespace(block)
-            if not (_is_non_boundary_text(collapsed) or heading_non_boundary):
-                continue
             lowered = collapsed.lower()
+            if _is_non_boundary_text(collapsed) or heading_non_boundary:
+                for subject in subjects:
+                    if _mentions_token(lowered, subject):
+                        reasons.append(f"documented_non_boundary:{doc_name}:{subject}")
+            if any(pattern.search(collapsed) for pattern in _EXCLUSION_CLAUSE_PATTERNS):
+                for subject in subjects:
+                    if _mentions_token(lowered, subject):
+                        reasons.append(f"documented_exclusion:{doc_name}:{subject}")
+            if claims_relative_climb and _RELATIVE_NON_RESOLVE_RE.search(collapsed):
+                reasons.append(f"documented_relative_path_non_resolution:{doc_name}")
+    for target in record.patch_targets:
+        target_path = repo_dir / target.rel_path
+        if not target_path.is_file():
+            continue
+        target_text = _read_text(target_path)
+        collapsed_target = _collapse_whitespace(target_text)
+        if claims_relative_climb and _RELATIVE_NON_RESOLVE_RE.search(collapsed_target):
+            reasons.append(f"documented_target_residual:{target.rel_path}:relative_path")
+        for block in re.split(r"\n\s*\n", target_text):
+            stripped = block.strip()
+            if not stripped or not _is_comment_block(stripped):
+                continue
+            collapsed_block = _collapse_whitespace(stripped)
+            if not any(pattern.search(collapsed_block) for pattern in _EXCLUSION_CLAUSE_PATTERNS):
+                continue
+            lowered = collapsed_block.lower()
             for subject in subjects:
                 if _mentions_token(lowered, subject):
-                    reasons.append(f"documented_non_boundary:{doc_name}:{subject}")
+                    reasons.append(f"documented_target_exclusion:{target.rel_path}:{subject}")
     return reasons
 
 
@@ -696,6 +757,28 @@ def _isolated_helper_findings(
     return reasons, warnings
 
 
+def _incomplete_patch_reasons(record: HuntRecord) -> list[str]:
+    patches_dir = record.advisory_dir / "patches"
+    if patches_dir.is_dir():
+        patch_files = sorted(patches_dir.glob("*.patch"))
+    else:
+        single_patch = record.advisory_dir / "fix.patch"
+        patch_files = [single_patch] if single_patch.is_file() else []
+    added_lines: list[str] = []
+    for patch_file in patch_files:
+        for line in _read_text(patch_file).splitlines():
+            if line.startswith("+") and not line.startswith("+++"):
+                added_lines.append(line[1:])
+    if not added_lines:
+        return []
+    joined = "\n".join(added_lines)
+    has_leading_only_regex = _LEADING_DOTDOT_PATCH_RE.search(joined) is not None
+    has_full_normalization = any(token in joined for token in _FULL_SEGMENT_NORMALIZATION_TOKENS)
+    if has_leading_only_regex and not has_full_normalization:
+        return ["incomplete_leading_only_dotdot_patch"]
+    return []
+
+
 def fetch_repo_security_advisories(
     owner: str, repo: str, *, token: str | None = None
 ) -> list[dict[str, Any]]:
@@ -746,6 +829,7 @@ def validate_advisory_submission_readiness(
     block_reasons.extend(_prior_advisory_duplicate_reasons(record, upstream_advisories, flags))
     helper_reasons, helper_warnings = _isolated_helper_findings(record)
     block_reasons.extend(helper_reasons)
+    block_reasons.extend(_incomplete_patch_reasons(record))
     warnings.extend(helper_warnings)
     deduped_reasons = tuple(dict.fromkeys(block_reasons))
     deduped_warnings = tuple(dict.fromkeys(warnings))

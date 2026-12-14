@@ -439,7 +439,7 @@
       <div class="nav-links">
         <a href="#pricing">Products &amp; Pricing</a>
         <a href="#early-access">Free Credits &amp; Repo Audit ($0)</a>
-        <a href="#advisories">Verified Advisories (16 GHSAs)</a>
+        <a href="#advisories">Verified Advisories (15 GHSAs)</a>
         <a href="https://foundry.tenet-lab.org">Tenet Foundry Studio</a>
         <a href="https://pypi.org/project/tenet-lab/">PyPI (<code>pip install tenet-lab</code>)</a>
         <a href="https://github.com/mrAndreyIsachenko/tenet-lab">GitHub Repository</a>
@@ -482,7 +482,7 @@
             <p style="font-size: 14px; margin: 0;">
               Complete solo developer bundle with <strong>all 7 Stage-2 SwiGLU RLVR <code>.gguf</code> &amp; PEFT adapters</strong>
               (<strong>Inkling-2-14B</strong>, <strong>Qwen4-16B</strong>, <strong>Qwen4-12B</strong>, <strong>Qwen3.6-16B</strong>, <strong>Gemma-4-14B</strong>, <strong>Gemma-4-E4B</strong>, <strong>Qwen Edge-4B</strong>),
-              bilingual offline <strong>Python (<code>pytest</code>) &amp; TypeScript MCP (<code>node --test</code>)</strong> sandbox patcher Docker runner, and Roo Code / Cline / Aider configs (87.5% SecGym pass@4, 100% safe abstention, 16 verified GHSAs).
+              bilingual offline <strong>Python (<code>pytest</code>) &amp; TypeScript MCP (<code>node --test</code>)</strong> sandbox patcher Docker runner, and Roo Code / Cline / Aider configs (87.5% SecGym pass@4, 100% safe abstention, 15 verified GHSAs).
             </p>
           </div>
           <div>
@@ -739,7 +739,7 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
     </div>
 
     <section id="advisories">
-      <h2>Verified Security Advisories &amp; Sandbox Patch Trophy Wall (16 GHSAs)</h2>
+      <h2>Verified Security Advisories &amp; Sandbox Patch Trophy Wall (15 GHSAs)</h2>
       <div class="card">
         <p style="font-size: 14.5px; margin: 0 0 12px;">
           Every advisory below was discovered and validated fully offline by <code>tenet audit</code>: each finding starts
@@ -839,13 +839,6 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
                 <td>Sandbox <code>RED -&gt; GREEN</code> verified &middot; Maintainer 90d PVR triage</td>
               </tr>
               <tr>
-                <td><code>GHSA-2w4c-344m-j97w</code></td>
-                <td><span class="sev-badge sev-high">High</span></td>
-                <td><code>CWE-22, CWE-863</code></td>
-                <td>TypeScript MCP remote-administration server (withheld under 90d PVR)</td>
-                <td>Sandbox <code>RED -&gt; GREEN</code> verified &middot; Maintainer 90d PVR triage</td>
-              </tr>
-              <tr>
                 <td><code>GHSA-84cg-xg5p-gpwq</code></td>
                 <td><span class="sev-badge sev-high">High</span></td>
                 <td><code>CWE-693, CWE-863</code></td>
@@ -913,7 +906,7 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
           Introduces zero-padding REAP activation profiling + Teacher Top-64 Forward-KL MoE compaction across <code>Qwen3.6-35B-A3B &rarr; 16B-A3B</code>
           (96.5% retention) and <code>Gemma-4-26B-A4B &rarr; 14B-A4B</code> (95.8%–96.7% GSM8K+HumanEval Macro Avg), paired with subspace-orthogonal
           SwiGLU Stage-2 RLVR (83.3% <code>SecGym v0.3</code> <code>vuln_pass@4</code>, 87.5% overall <code>pass@4</code>, 100.0% <code>Paired-SAFE</code>)
-          and 16 real-world sandbox-verified GitHub Security Advisories (1 Critical, 13 High, 2 Medium) in open-source MCP and RAG servers.
+          and 15 real-world sandbox-verified GitHub Security Advisories (1 Critical, 12 High, 2 Medium) in open-source MCP and RAG servers.
         </p>
         <div class="pill-row">
           <a class="pill" href="/papers/tenet-appsec-v4.html">Abstract &amp; BibTeX</a>
@@ -1296,7 +1289,7 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
       },
       free_repo_audit: {
         label: "\ud83d\udee1\ufe0f Free Repo Security Audit + 30d Team CI Pilot",
-        desc: "Share a Python / TypeScript / MCP repository URL (or private stack). We run offline AppSec-Pro v4 (RED pytest -> GREEN patch, 16 GHSAs discovered) and send your verified report + 30-day Team Air-Gapped CI pilot key.",
+        desc: "Share a Python / TypeScript / MCP repository URL (or private stack). We run offline AppSec-Pro v4 (RED pytest -> GREEN patch, 15 GHSAs discovered) and send your verified report + 30-day Team Air-Gapped CI pilot key.",
         placeholder: "e.g. https://github.com/org/mcp-server or private FastAPI monorepo (30 devs)",
         submit: "Request Free Audit & 30d Pilot \u2192"
       },

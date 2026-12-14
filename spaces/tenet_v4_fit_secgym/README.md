@@ -28,7 +28,7 @@ Pick a hardware preset (8 GB laptop, 12 GB RTX 3060/4070, 16 GB RTX 4060 Ti / Ma
 
 ## Tab 2 — Air-Gapped SecGym & 11-GHSA Explorer
 
-Compare Bandit, Semgrep OSS, the Tenet AST scanner and the closed-loop AppSec-Pro v4 adapter on the 8 embedded cleanroom episodes (`CWE-22 / 918 / 89 / 639`, each with a paired-safe twin). Vulnerable episodes require a RED->GREEN patch; paired-safe twins must be abstained with zero false-positive diff. The advisory table renders all `16` tracked GHSAs (`1` published, `15` in 90-day PVR triage).
+Compare Bandit, Semgrep OSS, the Tenet AST scanner and the closed-loop AppSec-Pro v4 adapter on the 8 embedded cleanroom episodes (`CWE-22 / 918 / 89 / 639`, each with a paired-safe twin). Vulnerable episodes require a RED->GREEN patch; paired-safe twins must be abstained with zero false-positive diff. The advisory table renders all `15` tracked GHSAs (`1` published, `14` in 90-day PVR triage).
 
 ## Install
 

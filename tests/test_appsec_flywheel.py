@@ -549,3 +549,118 @@ def test_submission_gate_blocks_prior_advisory_duplicate_and_caller_prevalidator
     else:  # pragma: no cover - submission must be blocked by the gate
         raise AssertionError("submission gate did not raise ValueError")
     assert calls == []
+
+
+def test_submission_gate_blocks_documented_exclusions_and_leading_only_dotdot_patch(
+    tmp_path: Path,
+) -> None:
+    repo_dir = tmp_path / "guardrail-writes"
+    _write(
+        repo_dir / "SECURITY.md",
+        "# Security Policy\n\n"
+        "Protected names: `authorized_keys2`, `shadow` and `sudoers` are not on the list\n"
+        "of paths the write guard rejects, so they are expected to pass through.\n",
+    )
+    _write(
+        repo_dir / "README.md",
+        "# Guardrail Writes\n\n"
+        "## Scope\n\n"
+        "What this does not do is resolve anything on the target: a relative path stays\n"
+        "relative (#230's documented residuals).\n",
+    )
+    rel_path = "src/policy/never-allowed-writes.ts"
+    _write(
+        repo_dir / rel_path,
+        "/**\n"
+        " * Write-target guard.\n"
+        " *\n"
+        " * What this does not do is resolve anything on the target: a relative path\n"
+        " * stays relative (#230's documented residuals).\n"
+        " */\n"
+        "export function isNeverAllowed(target: string): boolean {\n"
+        "  return false;\n"
+        "}\n",
+    )
+    record = replace(
+        _record(
+            tmp_path,
+            "record-guardrail-writes",
+            None,
+            rel_path,
+            "  return false;",
+            "  return true;",
+        ),
+        repo_dir=repo_dir,
+        summary=(
+            "CWE-22: `authorized_keys2` write targets bypass the never-allowed guard via ../\n"
+            "relative path traversal"
+        ),
+    )
+    _write(
+        record.advisory_dir / "fix.patch",
+        "--- a/src/policy/never-allowed-writes.ts\n"
+        "+++ b/src/policy/never-allowed-writes.ts\n"
+        "@@ -1,3 +1,6 @@\n"
+        " export function isNeverAllowed(target: string): boolean {\n"
+        "+  if (/^(?:~\\/)?(?:\\.\\.\\/)+/.test(target)) {\n"
+        "+    return true;\n"
+        "+  }\n"
+        "   return false;\n"
+        " }\n",
+    )
+
+    gate = validate_advisory_submission_readiness(record)
+    assert gate.passed is False
+    assert "documented_exclusion:SECURITY.md:authorized_keys2" in gate.block_reasons
+    assert "documented_relative_path_non_resolution:README.md" in gate.block_reasons
+    assert f"documented_target_residual:{rel_path}:relative_path" in gate.block_reasons
+    assert "incomplete_leading_only_dotdot_patch" in gate.block_reasons
+
+
+def test_submission_gate_allows_genuine_path_traversal_with_full_normalization(
+    tmp_path: Path,
+) -> None:
+    repo_dir = tmp_path / "pathsafe"
+    _write(
+        repo_dir / "README.md",
+        "# pathsafe\n\n"
+        "Path join helper used by the upload API. Reports about traversal in the resolver\n"
+        "are welcome.\n",
+    )
+    rel_path = "src/safe_join.py"
+    _write(
+        repo_dir / rel_path,
+        "def safe_join(base: str, name: str) -> str:\n"
+        "    return posixpath.normpath(os.path.join(base, name))\n",
+    )
+    record = replace(
+        _record(
+            tmp_path,
+            "record-pathsafe",
+            None,
+            rel_path,
+            "    return name",
+            "    return safe_join(base, name)",
+        ),
+        repo_dir=repo_dir,
+        cwe_ids=("CWE-22",),
+        vuln_family="path_traversal",
+        summary=(
+            "CWE-22: uploaded archive entry names escape the configured base directory\n"
+            "through dot segments"
+        ),
+    )
+    _write(
+        record.advisory_dir / "fix.patch",
+        "--- a/src/safe_join.py\n"
+        "+++ b/src/safe_join.py\n"
+        "@@ -1,2 +1,4 @@\n"
+        " def safe_join(base, name):\n"
+        "-    return os.path.join(base, name)\n"
+        "+    joined = posixpath.normpath(os.path.join(base, name))\n"
+        "+    return pathlib.Path(joined).resolve()\n",
+    )
+
+    gate = validate_advisory_submission_readiness(record)
+    assert gate.passed is True
+    assert gate.block_reasons == ()
