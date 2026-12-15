@@ -16,12 +16,14 @@ if str(REPO_ROOT / "src") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "src"))
 
 from sml.hub import citations as _citations  # noqa: E402
+from sml.hub.model_card import build_tenet_badge_line, build_tenet_cta_block  # noqa: E402
 
 HF_NAMESPACE = "mr-andrey-isachenko"
 SPACE_ID = f"{HF_NAMESPACE}/README"
+ORG_SPACE_ID = "tenet-lab/README"
 
 PROFILE_README = """---
-title: Tenet Lab — Profile Overview
+title: Andrey Isachenko — Founder of Tenet Lab
 emoji: 🔬
 colorFrom: indigo
 colorTo: blue
@@ -29,11 +31,11 @@ sdk: static
 pinned: false
 ---
 
-# Tenet Lab — Sparse MoE Subspace Calibration, CKA-GGUF / Strata-MLX & Verifiable AppSec RL
+# Andrey Isachenko — Founder of Tenet Lab (`@tenet-lab`)
 
-[![Website](https://img.shields.io/badge/Website-tenet--lab.org-0F172A.svg)](https://tenet-lab.org) [![Preprint DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24845085.svg)](https://doi.org/10.5281/zenodo.24845085) [![ORCID](https://img.shields.io/badge/ORCID-0009--0008--0461--4954-a6ce39.svg)](https://orcid.org/0009-0008-0461-4954) [![PyPI](https://img.shields.io/pypi/v/tenet-lab.svg)](https://pypi.org/project/tenet-lab/) [![GitHub Stars](https://img.shields.io/github/stars/mrAndreyIsachenko/tenet-lab?style=social)](https://github.com/mrAndreyIsachenko/tenet-lab) [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/mrAndreyIsachenko/tenet-lab/blob/main/notebooks/tenet_1click_colab_t4.ipynb) [![Tenet Foundry](https://img.shields.io/badge/Tenet_Foundry-Dataset_Linter_%26_SFT%2FDPO-DF7C59)](https://foundry.tenet-lab.org)
+{BADGE_LINE}
 
-> ⚡ **Open-source ML systems, over-refusal calibration & white-box AppSec lab (`Apache-2.0`):** run single-pass Sparse MoE / `<think>` calibration (`39.6×` faster than 100-trial Optuna search, zero packed 3D-MoE crashes), audit Python repos with `tenet audit`, lint SFT/DPO datasets on **[Tenet Foundry](https://foundry.tenet-lab.org)**, or launch the **[1-Click Free 16 GB Colab T4 `.gguf` LoRA Studio](https://colab.research.google.com/github/mrAndreyIsachenko/tenet-lab/blob/main/notebooks/tenet_1click_colab_t4.ipynb)**:
+Founder & ML systems engineer behind **[`@tenet-lab`](https://huggingface.co/tenet-lab)** (`Apache-2.0`). All current **Tenet v4+** `<10 GiB` REAP Compact MoEs, GPU/CPU PLE-split GGUFs, and **SecGym / AppSec** releases publish under **[`@tenet-lab`](https://huggingface.co/tenet-lab)**; this personal account (`@mr-andrey-isachenko`) hosts the **Tenet `v1–v3`** FP8 / CKA-GGUF / Strata-MLX / AMD Loom research archive (`41` checkpoints across `3B–125B`) and open verifiable datasets.
 
 ```bash
 pip install -U tenet-lab
@@ -43,6 +45,8 @@ tenet lint ./dataset.jsonl --json
 ```
 
 **Tenet** checkpoints combine **Lancet & Strata** (`H9–H23`: post-`</think>` Tri-Anchor orthogonal subspace calibration, routing-frequency MoE expert selectivity + Ally Column Gating leaving `90%–96%` of cold experts at exact `0.0` drift, and coupled `MTP` speculative drafter sync) + **Subspace-Safe Verifiable RL (`GRPO` on SQL & White-Box AppSec)** + **CKA-Protected Mixed-Precision GGUF & Strata-MLX**. Zero `trust_remote_code`, zero `auto_map` — drop-in for `llama.cpp`, `ollama`, `LM Studio`, `mlx-lm` / `mlx-vlm` (Apple Silicon), `vLLM`, and `SGLang`.
+
+{CTA_BLOCK}
 
 ---
 
@@ -56,7 +60,8 @@ tenet lint ./dataset.jsonl --json
 
 ## Collections, Open Benchmarks & Developer Tooling
 
-- **[Preprint v3.1.0 (`Lancet & Strata`, DOI: `10.5281/zenodo.24845085`)](https://doi.org/10.5281/zenodo.24845085)** — 23 pre-registered hypotheses (`H1–H23`) across `3B–125B` Dense & Hybrid MoE models, `Qwen4-35B-A3B` Day-0 results, and controlled `tenet.h2h.v1` head-to-head benchmarks
+- **[Preprint v4 (`Tenet Audit & SecGym`, DOI: `10.5281/zenodo.24945467`)](https://doi.org/10.5281/zenodo.24945467)** · **[Preprint v3.1.0 (`Lancet & Strata`, DOI: `10.5281/zenodo.24845085`)](https://doi.org/10.5281/zenodo.24845085)** — 23 pre-registered hypotheses (`H1–H23`) across `3B–125B` Dense & Hybrid MoE models, Streaming REAP Compaction, and SecGym air-gapped vulnerability patching
+- **[Tenet v4 Collection (`@tenet-lab`)](https://huggingface.co/collections/tenet-lab/tenet-v4-compact-moe-edge-cka-gguf-and-air-gapped-appsec-6b19215fdd229aa9a132f55c)** — `<10 GiB` REAP Compact MoEs (`Qwen4-16B-A3B`, `Qwen3.6-16B-A3B`, `Gemma-4-14B-A4B`), PLE-split `Qwen4-35B-A3B`, `<5 GiB` Edge CKA-GGUFs (`Gemma-4-E4B` Apache-2.0, `Qwen3.5-4B`) & `SecGym-Eval`
 - **[Tenet v3 Collection](https://huggingface.co/collections/mr-andrey-isachenko/tenet-v3-strata-and-tier-aware-moe-lancet-h21-h22-6b095c687e525659415bd6f1)** — Strata Tier-Aware MoE (`H21–H23`) + MTP-synced checkpoints (`Qwen4-35B-A3B`, `Qwen3.6-35B-A3B`, `GLM-4.7-Flash`, `GLM-4.5-Air-106B`, `Qwen3.8-125B`, `Inkling-2`)
 - **[Tenet v2 Collection](https://huggingface.co/collections/mr-andrey-isachenko/tenet-v2-thinking-safe-tri-anchor-unslop-and-domain-cka-gguf-6b00aec98d01429c224654d4)** — Thinking-Safe Tri-Anchor Calibration, Domain CKA-GGUF & Strata-MLX (`Qwen3`, `Mistral-Small-3.1`, `Gemma-4`)
 - **[Tenet v1 Collection](https://huggingface.co/collections/mr-andrey-isachenko/tenet-v1-bi-projected-unslop-and-fp8-safe-llm-family-6afed2048ba13a74fb7e0fac)** — Bi-Projected & FP8-Safe Dense LLM Family
@@ -80,7 +85,9 @@ NEW_MLX_REPOS = (
     "Tenet-Mistral-Small-3.1-24B-Abliterated-Unslop-v2-MLX-4bit",
 )
 
-QUICK_PICKER_ROWS = """| **16–24 GB VRAM / 32 GB Mac** | [Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3-GGUF) | `IQ3_M` / `Q4_K_M` | 3B / 35B MoE | **Day-0 Qwen 4 Flagship**, 95.8% experts untouched, synced MTP + `mmproj` + `281 KB` `.gguf` LoRA, GPQA 69.7% (`+1.52 pp`), MATH-500 86.8% |
+QUICK_PICKER_ROWS = """| **12–16 GB VRAM / 16 GB Mac (`<10 GiB`)** | [Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF](https://huggingface.co/tenet-lab/Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF) · [Tenet-Qwen3.6-16B-A3B-Compact-Terse-Unslop-v4-GGUF](https://huggingface.co/tenet-lab/Tenet-Qwen3.6-16B-A3B-Compact-Terse-Unslop-v4-GGUF) · [Tenet-Gemma-4-14B-A4B-Compact-Terse-Unslop-v4-GGUF](https://huggingface.co/tenet-lab/Tenet-Gemma-4-14B-A4B-Compact-Terse-Unslop-v4-GGUF) | `CKA-Q4_K_M` / `IQ3_M` | 3B–4B / 14B–16B MoE | **Tenet v4 REAP Compact MoEs (`7.2–9.7 GiB`)**, `95.8%–96.7%` & `91.7%` GSM8K+HumanEval Macro Avg, zero PCIe offload |
+| **4–8 GB Laptop / Mac / Mobile (`<5 GiB`)** | [Tenet-Gemma-4-E4B-Terse-Unslop-v4-GGUF](https://huggingface.co/tenet-lab/Tenet-Gemma-4-E4B-Terse-Unslop-v4-GGUF) · [Tenet-Qwen3.5-4B-Terse-Unslop-v4-GGUF](https://huggingface.co/tenet-lab/Tenet-Qwen3.5-4B-Terse-Unslop-v4-GGUF) | `CKA-Q4_K_M` / `IQ4_XS` | 4B Edge VLM | **Tenet v4 Edge (`2.4–5.0 GiB`)**, US/EU `Apache-2.0`, `0.0` PLE drift, `87.5%–90.8%` Macro Avg + `AppSec-Pro v4` LoRA ready |
+| **16–24 GB VRAM / 32 GB Mac** | [Tenet-Qwen4-35B-A3B-Terse-Unslop-v4-GGUF](https://huggingface.co/tenet-lab/Tenet-Qwen4-35B-A3B-Terse-Unslop-v4-GGUF) · [Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3-GGUF) | `IQ3_M` / `Q4_K_M` | 3B / 35B MoE | **Day-0 Qwen 4 Flagship**, 95.8% experts untouched, synced MTP + `mmproj` + `281 KB` `.gguf` LoRA, GPQA 69.7% (`+1.52 pp`), MATH-500 86.8% |
 | **8–12 GB VRAM / 16 GB Mac** | [Tenet-Qwen3-8B-Abliterated-Unslop-v2-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen3-8B-Abliterated-Unslop-v2-GGUF) | `Q4_K_M` / `Q6_K` | 8B Dense | Fast daily driver, thinking-safe |
 | **8 GB VRAM / Laptop** | [Tenet-Qwen3-4B-Abliterated-Unslop-v2-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen3-4B-Abliterated-Unslop-v2-GGUF) | `Q8_0` | 4B Dense | Compact & near-lossless `Q8_0` |
 | **16–24 GB VRAM / 32 GB Mac** | [Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-GGUF](https://huggingface.co/mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Abliterated-Unslop-v3-GGUF) | `IQ3_M` / `Q4_K_M` | 3B / 35B MoE | **Flagship v3**, MTP speculative decoding, `IQ3_M` fits 24 GB, MATH-500 82.4% |
@@ -147,8 +154,14 @@ def build_profile_readme(
             + " — frozen BF16 MoE routers & vision towers with 6-bit CKA surgical layers."
         )
     just_dropped = ("\n\n".join(parts) + "\n") if parts else ""
-    rendered = PROFILE_README.replace("{QUICK_PICKER_ROWS}", "\n".join(rows)).replace(
-        "{JUST_DROPPED}", just_dropped
+    rendered = (
+        PROFILE_README.replace("{QUICK_PICKER_ROWS}", "\n".join(rows))
+        .replace("{JUST_DROPPED}", just_dropped)
+        .replace("{BADGE_LINE}", build_tenet_badge_line("v4"))
+        .replace(
+            "{CTA_BLOCK}",
+            build_tenet_cta_block("Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF").rstrip("\n"),
+        )
     )
     if arxiv_id or doi or use_citation_manifest:
         rendered = (
@@ -171,6 +184,75 @@ def _new_v3_repo_present_row(row: str, existing_repos: set[str] | None) -> bool:
     return any(_new_v3_repo_present(name, existing_repos) for name in mentioned)
 
 
+def build_org_profile_readme(
+    *,
+    arxiv_id: str | None = None,
+    doi: str | None = None,
+    use_citation_manifest: bool = False,
+) -> str:
+    """Render the clean ``tenet-lab/README`` organisation Space card."""
+    release_lines = "\n".join(
+        (
+            "- **[`tenet-lab/Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF`](https://huggingface.co/tenet-lab/Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF)** — `256 -> 112` REAP + Top-64 Teacher Forward-KL Compact `Qwen4` MoE (`10.10 GiB` GPU VRAM + CPU PLE/Engram split, `Apache-2.0`, `mmproj` VLM).",
+            "- **[`tenet-lab/Tenet-Qwen4-35B-A3B-Terse-Unslop-v4-GGUF`](https://huggingface.co/tenet-lab/Tenet-Qwen4-35B-A3B-Terse-Unslop-v4-GGUF)** — Full `35B-A3B` `Qwen4` MoE with GPU Backbone + Host-RAM PLE split (`-ot per_layer_token_embd=CPU`) and synced `MTP`.",
+            "- **[`tenet-lab/Tenet-Qwen3.6-16B-A3B-Compact-Terse-Unslop-v4-GGUF`](https://huggingface.co/tenet-lab/Tenet-Qwen3.6-16B-A3B-Compact-Terse-Unslop-v4-GGUF)** — `35.95B -> 17.37B` (`256 -> 112` routed experts + NextN MTP `blk.40`) compact MoE (`9.74 GiB` `CKA-Q4_K_M`, `7.23 GiB` `CKA-IQ3_M`, `96.5%` coding & math retention, `mmproj` VLM) for 12–16 GB GPUs & 16 GB Macs.",
+            "- **[`tenet-lab/Tenet-Gemma-4-14B-A4B-Compact-Terse-Unslop-v4-GGUF`](https://huggingface.co/tenet-lab/Tenet-Gemma-4-14B-A4B-Compact-Terse-Unslop-v4-GGUF)** — `25.81B -> 15.81B` (`128 -> 72` routed experts, `Apache-2.0`) compact `Gemma-4` MoE (`9.66 GiB` `CKA-Q4_K_M`, `7.37 GiB` `CKA-IQ3_M`, `95.8%–96.7%` GSM8K+HumanEval Macro Avg, `mmproj` VLM).",
+            "- **[`tenet-lab/Tenet-Gemma-4-E4B-Terse-Unslop-v4-GGUF`](https://huggingface.co/tenet-lab/Tenet-Gemma-4-E4B-Terse-Unslop-v4-GGUF)** — `<5 GiB` Edge VLM (`Apache-2.0`, `0.0` PLE drift, `AppSec-Pro v4` ready) for 6–8 GB laptops & Macs.",
+            "- **[`tenet-lab/Tenet-Qwen3.5-4B-Terse-Unslop-v4-GGUF`](https://huggingface.co/tenet-lab/Tenet-Qwen3.5-4B-Terse-Unslop-v4-GGUF)** — `2.6 GiB` compact terse-reasoning edge GGUF (`20.6`-word average `<think>` trace, `AppSec-Pro v4` ready).",
+        )
+    )
+    cta = build_tenet_cta_block("tenet-lab/Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF")
+    body = f"""---
+title: Tenet Lab
+emoji: 🛡️
+colorFrom: gray
+colorTo: blue
+sdk: static
+pinned: false
+---
+
+# Tenet Lab — Compact Local MoE Inference, Automated Patch Verification & DevSecOps Tooling
+
+{build_tenet_badge_line("v4")}
+
+Tenet Lab publishes compact local MoE checkpoints, CKA-protected GGUF/MLX weights,
+and an Apache-2.0 CLI for reproducible calibration, white-box patch verification,
+and dataset linting.
+
+```bash
+pip install -U tenet-lab
+tenet Qwen/Qwen4-35B-A3B --load-in-4bit --export-lora --lora-format gguf
+tenet audit ./my-service --scan-only --sarif-out audit.sarif.json
+tenet lint ./dataset.jsonl --json
+```
+
+{cta}
+
+## Official Tenet v4 Releases
+
+{release_lines}
+
+## Open-Source CLI (`pip install -U tenet-lab`)
+
+- **11 Official GHSAs** verified by `tenet audit` (`1` published
+  [`GHSA-r6vv-4vqv-8m75`](https://github.com/oaslananka/kicad-mcp-pro/security/advisories/GHSA-r6vv-4vqv-8m75) plus
+  `10` in 90-day PVR maintainer triage).
+- **[tenet-lab/SecGym-Eval](https://huggingface.co/datasets/tenet-lab/SecGym-Eval)**
+  — air-gapped AppSec evaluation corpus for patch-verification loops.
+- **[tenet-lab/tenet-fit-and-secgym](https://huggingface.co/spaces/tenet-lab/tenet-fit-and-secgym)**
+  — interactive GPU/CPU PLE VRAM Sizer (`tenet fit` / `llama-args`) & air-gapped SecGym explorer.
+"""
+    if arxiv_id or doi or use_citation_manifest:
+        body = (
+            body.rstrip("\n")
+            + "\n\n"
+            + _citations.render_citation_section(
+                arxiv_id=arxiv_id, doi=doi, use_manifest=use_citation_manifest
+            )
+        )
+    return body
+
+
 def _load_env_token() -> str:
     env_path = Path(".env")
     if env_path.exists():
@@ -186,6 +268,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--arxiv-id", default=None)
     parser.add_argument("--doi", default=None)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--include-org", action=argparse.BooleanOptionalAction, default=True)
     args = parser.parse_args(argv)
     if args.dry_run:
         print(
@@ -196,6 +279,12 @@ def main(argv: list[str] | None = None) -> int:
                 use_citation_manifest=True,
             )
         )
+        if args.include_org:
+            print(
+                build_org_profile_readme(
+                    arxiv_id=args.arxiv_id, doi=args.doi, use_citation_manifest=True
+                )
+            )
         return 0
     api = HfApi(token=_load_env_token())
     api.create_repo(
@@ -223,6 +312,26 @@ def main(argv: list[str] | None = None) -> int:
         commit_message="Refresh Tenet Lab profile README",
     )
     print(f"Profile Space updated: https://huggingface.co/spaces/{SPACE_ID}")
+    if args.include_org:
+        api.create_repo(
+            repo_id=ORG_SPACE_ID,
+            repo_type="space",
+            space_sdk="static",
+            exist_ok=True,
+        )
+        org_readme = build_org_profile_readme(
+            arxiv_id=args.arxiv_id,
+            doi=args.doi,
+            use_citation_manifest=True,
+        )
+        api.upload_file(
+            path_or_fileobj=org_readme.encode("utf-8"),
+            path_in_repo="README.md",
+            repo_id=ORG_SPACE_ID,
+            repo_type="space",
+            commit_message="Refresh Tenet Lab organisation README",
+        )
+        print(f"Org Space updated: https://huggingface.co/spaces/{ORG_SPACE_ID}")
     return 0
 
 

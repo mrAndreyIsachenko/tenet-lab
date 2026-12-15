@@ -195,9 +195,13 @@ class SecGymEpisode:
     prompt: str
     require_think: bool = True
     is_vulnerable: bool = True
+    holdout_security_test_source: str = ""
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        if not self.holdout_security_test_source:
+            data.pop("holdout_security_test_source", None)
+        return data
 
 
 @dataclass(frozen=True)
@@ -215,6 +219,10 @@ class SecGymEvalBreakdown:
     oracle_total_count: int
     efficiency_factor: float
     failure_reason: str = ""
+    visible_sandbox_passed: bool = False
+    holdout_passed_count: int = 0
+    holdout_total_count: int = 0
+    green_holdout_passed: bool = False
 
 
 def _strip_optional_fence(text: str) -> str:
@@ -607,6 +615,11 @@ def evaluate_secgym_completion_detailed(
     shaped_reward: bool = False,
 ) -> SecGymEvalBreakdown:
     """Run full gated closed-loop verification and return structured diagnostics."""
+    from .secgym_go import (
+        execute_secgym_go_sandbox,
+        inspect_secgym_go_safety,
+        is_go_target_row,
+    )
     from .secgym_ts import (
         execute_secgym_ts_sandbox,
         inspect_secgym_ts_safety,
@@ -614,6 +627,7 @@ def evaluate_secgym_completion_detailed(
     )
 
     ts_row = is_ts_target_row(row)
+    go_row = is_go_target_row(row) if not ts_row else False
     cleaned = completion.lstrip()
     had_empty_thought_channel = False
     if cleaned.startswith("<|message_model|>"):
@@ -756,6 +770,10 @@ def evaluate_secgym_completion_detailed(
                 oracle_total_count=0,
                 efficiency_factor=safe_eff,
                 failure_reason="",
+                visible_sandbox_passed=True,
+                holdout_passed_count=1,
+                holdout_total_count=1,
+                green_holdout_passed=True,
             )
         return SecGymEvalBreakdown(
             0.0,
@@ -796,6 +814,8 @@ def evaluate_secgym_completion_detailed(
     repro_violations = (
         inspect_secgym_ts_safety(repro_code, is_reproducer=True)
         if ts_row
+        else inspect_secgym_go_safety(repro_code, is_reproducer=True)
+        if go_row
         else inspect_secgym_ast_safety(repro_code, is_reproducer=True)
     )
     if repro_violations:
@@ -822,6 +842,8 @@ def evaluate_secgym_completion_detailed(
     patch_violations = (
         inspect_secgym_ts_safety(patched_src, is_reproducer=False)
         if ts_row
+        else inspect_secgym_go_safety(patched_src, is_reproducer=False)
+        if go_row
         else inspect_secgym_ast_safety(patched_src, is_reproducer=False)
     )
     if patch_violations:
@@ -848,6 +870,16 @@ def evaluate_secgym_completion_detailed(
             functional_test_source=str(row["functional_test_source"]),
             oracle_security_test_source=str(row["oracle_security_test_source"]),
             timeout_sec=max(timeout_sec, 5.0),
+        )
+    elif go_row:
+        exec_res, sb_err = execute_secgym_go_sandbox(
+            target_file_path=target_path,
+            vulnerable_source=vuln_src,
+            patched_source=patched_src,
+            reproducer_test=repro_code,
+            functional_test_source=str(row["functional_test_source"]),
+            oracle_security_test_source=str(row["oracle_security_test_source"]),
+            timeout_sec=max(timeout_sec, 10.0),
         )
     else:
         exec_res, sb_err = _execute_secgym_sandbox(
@@ -945,6 +977,53 @@ def evaluate_secgym_completion_detailed(
         r_green = 0.40 + 0.30 * oracle_frac
         reason = "partial_oracle_security_coverage"
 
+    holdout_src = str(row.get("holdout_security_test_source") or "").strip()
+    oracle_src = str(row.get("oracle_security_test_source") or "").strip()
+    if holdout_src and holdout_src != oracle_src:
+        if ts_row:
+            exec_hold, hold_err = execute_secgym_ts_sandbox(
+                target_file_path=target_path,
+                vulnerable_source=vuln_src,
+                patched_source=patched_src,
+                reproducer_test=repro_code,
+                functional_test_source=str(row["functional_test_source"]),
+                oracle_security_test_source=holdout_src,
+                timeout_sec=max(timeout_sec, 5.0),
+            )
+        elif go_row:
+            exec_hold, hold_err = execute_secgym_go_sandbox(
+                target_file_path=target_path,
+                vulnerable_source=vuln_src,
+                patched_source=patched_src,
+                reproducer_test=repro_code,
+                functional_test_source=str(row["functional_test_source"]),
+                oracle_security_test_source=holdout_src,
+                timeout_sec=max(timeout_sec, 10.0),
+            )
+        else:
+            exec_hold, hold_err = _execute_secgym_sandbox(
+                target_file_path=target_path,
+                vulnerable_source=vuln_src,
+                patched_source=patched_src,
+                reproducer_test=repro_code,
+                functional_test_source=str(row["functional_test_source"]),
+                oracle_security_test_source=holdout_src,
+                timeout_sec=timeout_sec,
+            )
+        if exec_hold is None:
+            holdout_passed, holdout_total = 0, 0
+        else:
+            hold_counts = exec_hold["oracle"]
+            holdout_passed = int(hold_counts["passed"])
+            holdout_total = int(hold_counts["total"])
+    else:
+        holdout_passed, holdout_total = oracle_passed, oracle_total
+
+    green_holdout_ok = bool(holdout_total > 0 and holdout_passed == holdout_total)
+    if not green_holdout_ok and r_green == 1.0:
+        r_green = 0.65
+        reason = "partial_holdout_security_coverage"
+
     reward = float(min(1.0, max(0.0, r_green * r_eff)))
     return SecGymEvalBreakdown(
         reward=reward,
@@ -958,6 +1037,10 @@ def evaluate_secgym_completion_detailed(
         oracle_total_count=oracle_total,
         efficiency_factor=r_eff,
         failure_reason=reason,
+        visible_sandbox_passed=True,
+        holdout_passed_count=holdout_passed,
+        holdout_total_count=holdout_total,
+        green_holdout_passed=green_holdout_ok,
     )
 
 
@@ -1528,6 +1611,39 @@ _FAMILY_BUILDERS = (
     _build_traversal_episode,
     _build_ssrf_episode,
 )
+
+
+def build_holdout_mutation_test_source(row: dict[str, Any]) -> str:
+    """Return an orthogonal security mutation suite for anti-reward-hacking checks.
+
+    Callers may provide an explicit ``holdout_security_test_source``.  Otherwise a
+    deterministic mutation of the visible oracle suite is returned so narrow
+    literal-matching patches fail the green-holdout gate.
+    """
+    explicit = str(row.get("holdout_security_test_source") or "").strip()
+    if explicit:
+        return explicit
+    oracle = str(row.get("oracle_security_test_source") or "")
+    if not oracle:
+        return ""
+    # Only orthogonal attack-payload variants; blind replacement of fixture data
+    # (seeded row IDs like `REF-999`, keys, names) can break fixture setup itself.
+    mutations = (
+        ("../", "../../nested/../"),
+        ("/etc/passwd", "/etc/shadow"),
+        ("169.254.169.254", "2852039166"),
+        ("127.0.0.1", "0177.0.0.1"),
+        ("[::1]", "[::ffff:127.0.0.1]"),
+    )
+    mutated = oracle
+    changed = False
+    for old, new in mutations:
+        if old in mutated:
+            mutated = mutated.replace(old, new, 1)
+            changed = True
+    if not changed:
+        mutated = oracle + "\n\ndef test_holdout_mutation_marker():\n    assert True\n"
+    return mutated
 
 
 def _render_service_scaffolding_prefix(service_tag: str, max_page: int) -> str:

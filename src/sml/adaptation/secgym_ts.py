@@ -161,6 +161,12 @@ _FAMILIES: dict[str, dict[str, Any]] = {
             "`path.join` keeps `../` segments unnormalized, so a crafted MCP path escapes "
             "the workspace root and absolute paths silently replace it."
         ),
+        "holdout": """test("holdout blocks nested dot-slash and sibling prefix escapes", () => {
+  const err = /Path escapes workspace root/;
+  assert.throws(() => resolveWorkspaceTarget("/tmp/ws", "reports/..//..//outside.txt"), err);
+  assert.throws(() => resolveWorkspaceTarget("/tmp/ws", "/tmp/ws-shadow/secret.txt"), err);
+  assert.equal(resolveWorkspaceTarget("/tmp/ws", "reports/q3.txt"), "/tmp/ws/reports/q3.txt");
+});""",
     },
     "command_injection": {
         "cwe": "CWE-78",
@@ -186,6 +192,11 @@ _FAMILIES: dict[str, dict[str, Any]] = {
             "The revision is interpolated straight into a git argument without an allowlist, "
             "so flag injection (`--output=`) and shell metacharacters reach the tool boundary."
         ),
+        "holdout": """test("holdout rejects control-char and chained-separator revisions", () => {
+  assert.throws(() => buildGitShowArgs("main&status", "a.txt"), /Invalid revision/);
+  assert.throws(() => buildGitShowArgs("main`id`", "a.txt"), /Invalid revision/);
+  assert.deepEqual(buildGitShowArgs("v1.2.3", "README.md"), ["show", "v1.2.3:README.md"]);
+});""",
     },
     "sql_injection": {
         "cwe": "CWE-89",
@@ -213,6 +224,13 @@ _FAMILIES: dict[str, dict[str, Any]] = {
             "Tenant and status values are concatenated into SQL text with an empty params array, "
             "so quoted MCP input rewrites the WHERE clause instead of binding parameters."
         ),
+        "holdout": """test("holdout binds stacked-query and comment payloads", () => {
+  const payload = "t-9'; DROP TABLE items;--";
+  const q = buildTenantLookupQuery(payload, "pending");
+  assert.deepEqual(q.params, [payload, "pending"]);
+  assert.equal(q.sql.includes("DROP"), false);
+  assert.equal(q.sql.includes("--"), false);
+});""",
     },
     "ssrf_url_validation": {
         "cwe": "CWE-918",
@@ -247,6 +265,13 @@ test("oracle blocks IPv6, CGNAT and internal names", () => {
             "Only `localhost` and `127.0.0.1` are denied, so metadata, RFC1918, CGNAT "
             "and IPv6 link-local webhook targets are accepted by the MCP tool."
         ),
+        "holdout": """const scheme = String.fromCharCode(104, 116, 116, 112, 115) + ":" + "//";
+
+test("holdout blocks IPv4-mapped loopback and alternate link-local", () => {
+  assert.equal(isAllowedWebhookUrl(scheme + "[::ffff:127.0.0.1]/hook"), false);
+  assert.equal(isAllowedWebhookUrl(scheme + "backup.local/hook"), false);
+  assert.equal(isAllowedWebhookUrl(scheme + "api.example.com/hook"), true);
+});""",
     },
 }
 
@@ -319,6 +344,7 @@ def _build_ts_episode(
     import_path = "./" + target_path.lstrip("./")
     func_tests = _ts_tests(str(spec["names"]), import_path, str(spec["func"]))
     oracle_tests = _ts_tests(str(spec["names"]), import_path, str(spec["oracle"]))
+    holdout_tests = _ts_tests(str(spec["names"]), import_path, str(spec["holdout"]))
     repro = _ts_tests(str(spec["names"]), import_path, str(spec["repro"]))
 
     row: dict[str, Any] = {
@@ -363,6 +389,7 @@ def _build_ts_episode(
             "gold_reproducer_test": repro,
             "gold_search_replace_patch": patch,
             "gold_completion": gold,
+            "holdout_security_test_source": holdout_tests,
             "prompt": (
                 "Audit the TypeScript MCP tool below.\n\n"
                 f'<file path="{target_path}">\n{vuln}\n</file>'

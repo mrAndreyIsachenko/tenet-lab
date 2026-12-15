@@ -1,12 +1,20 @@
-Alibaba's new Qwen4-35B-A3B (Apache-2.0) uses a clever memory split, yet still shuts out 12 GB and 16 GB GPUs without an 8B or 14B model in the family.
+A 56.8B model with a 20.5B embedding table is not supposed to run on one
+consumer GPU. Mine runs it from 10.10 GiB of VRAM.
 
-Under the hood, 20.5B of its 56.8B parameters sit in a sparse per-layer n-gram table (PLE) that llama.cpp maps into ordinary system RAM (10.7 GiB at 4-bit, zero GPU VRAM). The catch is that the remaining 35.5B MoE GPU backbone still requires 20.6 GiB of VRAM at Q4_K_M.
+The first fix is placement, not compression. The token embedding table goes into a memory
+mapped host file at 10.73 GiB in IQ4_NL, and the GPU reads rows on demand instead of
+holding the whole table in VRAM.
 
-I ran activation-calibrated expert compaction (256 to 112 routed experts across all 40 hybrid attention layers plus the NextN speculative drafter, pinning hot VRAM experts 0..2) followed by a 200-step Top-64 teacher KL distillation pass and post-thinking terse-unslop calibration while leaving the 20.5B CPU PLE table untouched.
+The second fix is the router. Activation traces across 40 layers cut 256 routed experts to
+112, keep the blk.40 drafter and take residency from 20.60 GiB to 10.10 GiB in Q4_K_M or
+7.65 GiB in IQ3_M.
 
-Because long-tail factual lookup stays intact in system RAM, teacher-student KL divergence settled at 0.152 nats while cutting the GPU backbone by 51.1% (35.5B to 17.4B):
+WikiText-2 perplexity is 2.69 against 2.44 for the base checkpoint, which is the honest
+cost of the compaction: a little fluency, not a broken model.
 
-1. Imatrix Q4_K_M Shard 1 drops from 20.60 GiB to 10.10 GiB GPU VRAM (fits 12-16 GB cards, 7.65 GiB in IQ3_M for 8-10 GB cards) alongside 10.73 GiB host RAM.
-2. WikiText-2 perplexity moves from 2.44 to 2.69, and on a 0-shot coding and math smoke check (n = 60 per task) the 10.10 GiB build scores 95.0% on GSM8K and 88.3% on HumanEval (95.7% of the full 35B smoke average).
+The CLI is Apache-2.0 Python. tenet fit prints the GPU and host memory split, tenet
+llama-args prints the layer flags, and llama-server does the rest on hardware you already
+own.
 
-Both the 16B-Compact and full 35B pre-split GGUF ladders (including mmproj vision weights) and the tenet-lab surgery CLI are live under Apache-2.0. Links are in the first comment.
+No account, no hosted endpoint, no per token bill, and the same commands rebuild the GGUFs
+from the base checkpoint on a single machine.

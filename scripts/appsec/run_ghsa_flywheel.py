@@ -77,12 +77,19 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _read_state(record: HuntRecord) -> str:
-    path = record.advisory_dir / "submitted_ghsa_receipt.json"
-    try:
-        receipt = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return ""
-    return str(receipt.get("state") or "") if isinstance(receipt, dict) else ""
+    if record.disclosure_state:
+        return record.disclosure_state
+    for name in ("submitted_ghsa_receipt.json", "submitted_bounty_receipt.json"):
+        path = record.advisory_dir / name
+        try:
+            receipt = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(receipt, dict):
+            state = receipt.get("disclosure_state") or receipt.get("state")
+            if state:
+                return str(state)
+    return ""
 
 
 def _offline_probe(record: HuntRecord) -> DisclosureProbe:
@@ -106,6 +113,8 @@ def _offline_probe(record: HuntRecord) -> DisclosureProbe:
             "0BSD",
             "Unlicense",
         },
+        platform=record.platform,
+        advisory_id=record.ghsa_id or record.advisory_id,
     )
 
 
@@ -186,7 +195,9 @@ def _assert_public_safe(
     for record in records:
         probe = probes.get(record.record_id)
         if not getattr(probe, "is_public", False):
-            private_markers.update({record.full_repo, record.ghsa_id or ""})
+            private_markers.update(
+                {record.full_repo, record.ghsa_id or "", record.advisory_id or ""}
+            )
     private_markers.discard("")
     for path in sorted(public_out_dir.rglob("*")):
         if not path.is_file():

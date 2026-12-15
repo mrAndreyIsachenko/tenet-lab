@@ -450,10 +450,14 @@ def discover_verified_hunts(results_dir: Path, *, include_closed: bool = False) 
         if not advisory_dir.is_dir():
             continue
         hunt_dir = advisory_dir.parent.parent
-        owner, _, repo_name = advisory_dir.name.partition("__")
-        if not repo_name:
+        parts = advisory_dir.name.split("__")
+        if len(parts) >= 2:
+            owner, repo_name = parts[0], parts[1]
+        else:
             owner, repo_name = "unknown", advisory_dir.name
         repo_dir = hunt_dir / "repos" / advisory_dir.name
+        if not repo_dir.is_dir():
+            repo_dir = hunt_dir / "repos" / f"{owner}__{repo_name}"
         usable_repo_dir = repo_dir if repo_dir.is_dir() else None
         submitted = _read_json(advisory_dir / "submitted_ghsa_receipt.json")
         if not isinstance(submitted, dict) or not submitted:
@@ -461,7 +465,12 @@ def discover_verified_hunts(results_dir: Path, *, include_closed: bool = False) 
         verification = _read_json(advisory_dir / "verification_receipt.json")
         submitted = submitted if isinstance(submitted, dict) else {}
         verification = verification if isinstance(verification, dict) else {}
-        platform = str(submitted.get("platform") or "ghsa").strip().lower()
+        if submitted:
+            platform = str(submitted.get("platform") or "ghsa").strip().lower()
+            raw_state = submitted.get("disclosure_state") or submitted.get("state")
+        else:
+            platform = str(verification.get("platform") or "ghsa").strip().lower()
+            raw_state = verification.get("disclosure_state") or verification.get("state")
         ghsa_id = submitted.get("ghsa_id")
         raw_adv_id = (
             ghsa_id
@@ -470,11 +479,10 @@ def discover_verified_hunts(results_dir: Path, *, include_closed: bool = False) 
             or submitted.get("report_id")
         )
         advisory_id = str(raw_adv_id).strip() if raw_adv_id else None
-        raw_state = submitted.get("disclosure_state") or submitted.get("state")
         disclosure_state = str(raw_state).strip().lower() if raw_state else None
         html_url = submitted.get("html_url")
         if not include_closed and (
-            str(submitted.get("state", "")).strip().lower() in CLOSED_GHSA_STATES
+            str(raw_state or submitted.get("state", "")).strip().lower() in CLOSED_GHSA_STATES
         ):
             continue
         patches_dir = advisory_dir / "patches"
@@ -802,6 +810,44 @@ def fetch_repo_security_advisories(
     return [item for item in data if isinstance(item, dict)]
 
 
+def _untrusted_producer_gate_reasons(record: HuntRecord) -> list[str]:
+    claim = (record.summary + "\n" + record.ghsa_draft_markdown).lower()
+    compact_claim = re.sub(r"\s+", "", claim)
+    trusted_fallback = (
+        "mount_path=none" in compact_claim
+        or "mount_pathisnone" in compact_claim
+        or "sessionmemorystores" in claim
+        or "trusted first-party server" in claim
+        or (
+            "mountpath" in compact_claim
+            and any(w in claim for w in ("undefined", "omitted", "fallback"))
+        )
+    )
+    if not trusted_fallback:
+        return []
+    haystack = claim + "\n" + "\n".join(record.reproducer_tests).lower()
+    untrusted_tokens = (
+        "http",
+        "https",
+        "request",
+        "webhook",
+        "oauth",
+        "mcp",
+        "tools/call",
+        "websocket",
+        "upload",
+        "archive",
+        "callback",
+        "rpc",
+        "p2p",
+        "malicious server",
+        "untrusted",
+    )
+    if any(token in haystack for token in untrusted_tokens):
+        return []
+    return ["missing_untrusted_external_producer:trusted_sdk_fallback"]
+
+
 def validate_advisory_submission_readiness(
     record: HuntRecord,
     *,
@@ -830,6 +876,7 @@ def validate_advisory_submission_readiness(
     helper_reasons, helper_warnings = _isolated_helper_findings(record)
     block_reasons.extend(helper_reasons)
     block_reasons.extend(_incomplete_patch_reasons(record))
+    block_reasons.extend(_untrusted_producer_gate_reasons(record))
     warnings.extend(helper_warnings)
     deduped_reasons = tuple(dict.fromkeys(block_reasons))
     deduped_warnings = tuple(dict.fromkeys(warnings))

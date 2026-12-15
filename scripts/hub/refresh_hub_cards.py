@@ -43,11 +43,12 @@ from sml.hub.model_card import (  # noqa: E402
     _gguf_callout_section,
     _is_moe_for_card,
     _is_mtp_model,
-    _solo_lab_support_callout,
     _tenet_cli_callout_section,
     _why_tenet_table,
+    apply_unified_tenet_card_chrome,
     generate_tenet_gguf_model_card,
     generate_tenet_mlx_model_card,
+    infer_tenet_collection_version,
     render_model_index_yaml,
 )
 from sml.hub.validator import verify_gguf_repo_metadata  # noqa: E402
@@ -496,26 +497,12 @@ def _patch_base_readme(
         )
     )
 
-    # 6.4b. Inject or upgrade the solo-lab Like/Follow + CLI/Foundry CTA above the fold.
-    support = _solo_lab_support_callout(HF_NAMESPACE, base_model=resolved_bm).strip()
-    if "Independent 1-person research lab" not in body:
-        insert_at = -1
-        for marker in ("\n> **Official GGUF", "\n## "):
-            index = body.find(marker)
-            if index != -1:
-                insert_at = index
-                break
-        if insert_at == -1:
-            body = f"{body.rstrip()}\n\n{support}\n"
-        else:
-            body = body[:insert_at] + "\n" + support + "\n\n" + body[insert_at:].lstrip("\n")
-    elif support not in body:
-        old_support_pat = (
-            r"(?:>|-)\s*❤️ \*\*Independent 1-person research lab:?\\?\*\*[^\n]*"
-            r"(?:\n(?:>|-)\s*[^\n]*)*"
-            r"(?:\n\n```bash\npip install (?:-U )?tenet-lab\n(?:[^\n]+\n)+```)?"
-        )
-        body = re.sub(old_support_pat, lambda _m: support, body, count=1)
+    # 6.4b. Apply the unified Tenet v4 badge bar and GitHub CTA blockquote.
+    body = apply_unified_tenet_card_chrome(
+        body,
+        repo_or_model_id=model_id,
+        collection_version=infer_tenet_collection_version(model_id, default="v1"),
+    )
 
     # 6.5. Inject or upgrade Official GGUF + anti-bot banner on parent repo
     banner = _gguf_callout_section(model_id, HF_NAMESPACE).strip()
@@ -717,6 +704,13 @@ def _patch_mlx_readme(
         else:
             body = f"{body.rstrip()}\n\n{cli_sec}\n"
 
+    # 8b. Apply the unified Tenet v4 badge bar and GitHub CTA blockquote.
+    body = apply_unified_tenet_card_chrome(
+        body,
+        repo_or_model_id=mlx_repo_name,
+        collection_version=infer_tenet_collection_version(parent_id, default="v2"),
+    )
+
     if arxiv_id or doi or use_citation_manifest or "## Citation" in body:
         citation_sec = _citations.render_citation_section(
             arxiv_id=arxiv_id, doi=doi, use_manifest=use_citation_manifest
@@ -791,6 +785,77 @@ def _refresh_dataset_repo(
             repo_id=repo_id,
             repo_type="dataset",
             commit_message="Refresh dataset card: splits, citation, Tenet CLI callout",
+        )
+    return "updated"
+
+
+CUSTOM_DATASET_REPO_IDS = (
+    "mr-andrey-isachenko/Tenet-Unslop-Preference",
+    "mr-andrey-isachenko/Tenet-Benign-SecOps",
+    "mr-andrey-isachenko/Tenet-Agentic-Coder-Sample-1K",
+    "tenet-lab/SecGym-Eval",
+)
+
+_SECGYM_OLD_PRICING = (
+    "- **Offline `Tenet AppSec Pro` Weights & Docker Runner (`$39 – $149`):** "
+    "[https://tenet-lab.org/#pricing](https://tenet-lab.org/#pricing)"
+)
+_SECGYM_NEW_PRICING = (
+    "- **Offline `Tenet AppSec Pro v4` Pack ($49, all 4 models) & Team Air-Gapped CI "
+    "($249/mo):** <https://tenet-lab.org/?buy=pro_pack&utm_source=hf_card#pricing> "
+    "([pricing](https://tenet-lab.org/#pricing))"
+)
+
+
+def _refresh_custom_dataset_chrome(
+    api: HfApi,
+    repo_id: str,
+    *,
+    dry_run: bool = False,
+    arxiv_id: str | None = None,
+    doi: str | None = None,
+    use_citation_manifest: bool = False,
+) -> str:
+    """Refresh chrome (badge bar + CTA + pricing/GHSA facts) on a custom dataset card."""
+    try:
+        readme_path = hf_hub_download(repo_id=repo_id, filename="README.md", repo_type="dataset")
+        old_readme = Path(readme_path).read_text(encoding="utf-8")
+    except (EntryNotFoundError, HfHubHTTPError):
+        return "not_found"
+
+    frontmatter = ""
+    body = old_readme
+    if old_readme.startswith("---\n"):
+        end = old_readme.find("\n---\n", 4)
+        if end != -1:
+            frontmatter = old_readme[: end + len("\n---\n")]
+            body = old_readme[end + len("\n---\n") :]
+
+    body = apply_unified_tenet_card_chrome(
+        body,
+        repo_or_model_id=repo_id,
+        collection_version="v4",
+    )
+
+    if repo_id.endswith("SecGym-Eval"):
+        body = body.replace(_SECGYM_OLD_PRICING, _SECGYM_NEW_PRICING)
+        body = re.sub(
+            r"`1`\*\* published, \*\*`6`\*\* in triage",
+            "`1`** published, **`10`** in 90-day PVR triage — `11` Official GHSAs total",
+            body,
+        )
+        body = body.replace("Plus `6` additional", "Plus `10` additional")
+
+    new_readme = frontmatter + body
+    if new_readme.strip() == old_readme.strip():
+        return "unchanged"
+    if not dry_run:
+        api.upload_file(
+            path_or_fileobj=new_readme.encode("utf-8"),
+            path_in_repo="README.md",
+            repo_id=repo_id,
+            repo_type="dataset",
+            commit_message="Refresh dataset card: unified Tenet v4 chrome",
         )
     return "updated"
 
@@ -940,6 +1005,19 @@ def main(argv: list[str] | None = None) -> None:
                 **citation_kwargs,
             )
             print(f"  {dataset_key}: {status}")
+        for custom_ds in (
+            f"{HF_NAMESPACE}/Tenet-Unslop-Preference",
+            f"{HF_NAMESPACE}/Tenet-Benign-SecOps",
+            f"{HF_NAMESPACE}/Tenet-Agentic-Coder-Sample-1K",
+            "tenet-lab/SecGym-Eval",
+        ):
+            status = _refresh_custom_dataset_chrome(
+                api,
+                custom_ds,
+                dry_run=args.dry_run,
+                **citation_kwargs,
+            )
+            print(f"  {custom_ds}: {status}")
 
     if args.refresh_profile:
         print("=== Profile refresh requested (handled by create_profile_readme.py) ===")

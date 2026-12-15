@@ -68,11 +68,25 @@ EARLY_ACCESS_LINE = (
     "[**B2B Custom MoE Compaction (-50% GPU Cost)**]"
     "(https://tenet-lab.org/?early=custom_moe_b2b&utm_source=hf_card#early-access)"
 )
+COMPACT_V4_LINE = (
+    "> 🗜️ **Need `<10 GiB` Compact / Edge v4 GGUFs (4–16 GB GPU / Mac)?** "
+    "[Qwen4-16B-A3B (`10.1 GiB` GPU)](https://huggingface.co/tenet-lab/"
+    "Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF) · "
+    "[Qwen3.6-16B-A3B (`9.7 GiB`)](https://huggingface.co/tenet-lab/"
+    "Tenet-Qwen3.6-16B-A3B-Compact-Terse-Unslop-v4-GGUF) · "
+    "[Gemma-4-14B-A4B (`9.7 GiB`)](https://huggingface.co/tenet-lab/"
+    "Tenet-Gemma-4-14B-A4B-Compact-Terse-Unslop-v4-GGUF) · "
+    "[Gemma-4-E4B (`5.0 GiB`, Apache-2.0)](https://huggingface.co/tenet-lab/"
+    "Tenet-Gemma-4-E4B-Terse-Unslop-v4-GGUF) · "
+    "[Qwen3.5-4B (`2.6 GiB`)](https://huggingface.co/tenet-lab/"
+    "Tenet-Qwen3.5-4B-Terse-Unslop-v4-GGUF)"
+)
 CTA_QWEN4 = (
     "> ⚡ **Auto-tune GPU/CPU PLE split & inspect MoE quant health "
     "(`pip install -U tenet-lab`):** run `tenet llama-args` & `tenet inspect` — "
     f"[**⭐ Star `mrAndreyIsachenko/tenet-lab` on GitHub**]({GITHUB_URL}) for "
     "reproducible `REAP` compaction recipes and air-gapped `tenet audit`.\n"
+    f"{COMPACT_V4_LINE}\n"
     f"{EARLY_ACCESS_LINE}"
 )
 CTA_EDGE = (
@@ -80,6 +94,7 @@ CTA_EDGE = (
     "(`pip install -U tenet-lab`):** run `tenet fit`, `tenet inspect`, & `tenet compact` — "
     f"[**⭐ Star `mrAndreyIsachenko/tenet-lab` on GitHub**]({GITHUB_URL}) for "
     "reproducible `REAP` recipes and air-gapped `tenet audit`.\n"
+    f"{COMPACT_V4_LINE}\n"
     f"{EARLY_ACCESS_LINE}"
 )
 FOOTER_PREFIX = "- **CLI & Source Repository"
@@ -141,10 +156,7 @@ def _insert_badge(body: str) -> str:
     while nxt < len(lines) and not lines[nxt].strip():
         nxt += 1
     if nxt < len(lines) and ("img.shields.io" in lines[nxt] or "[![Open In Colab]" in lines[nxt]):
-        if "img.shields.io/github/stars/mrAndreyIsachenko/tenet-lab" not in lines[nxt]:
-            lines[nxt] = f"{GITHUB_STAR_BADGE} {lines[nxt]}"
-        if "buy=pro_pack" not in lines[nxt]:
-            lines[nxt] = f"{lines[nxt]} {PRO_PACK_BADGE}"
+        lines[nxt] = BADGE_LINE
         return "\n".join(lines)
     if nxt == h1 + 1:
         lines[h1 + 1 : h1 + 1] = ["", BADGE_LINE, ""]

@@ -28,6 +28,11 @@ from sml.adaptation.secgym_agentic import (  # noqa: E402
     generate_secgym_agentic_dpo_pairs,
     generate_secgym_agentic_episodes,
 )
+from sml.adaptation.secgym_go import (  # noqa: E402
+    SECGYM_GO_VULN_FAMILIES,
+    generate_secgym_go_dpo_pairs,
+    generate_secgym_go_episodes,
+)
 from sml.adaptation.secgym_ts import (  # noqa: E402
     generate_secgym_ts_dpo_pairs,
     generate_secgym_ts_episodes,
@@ -62,15 +67,19 @@ def _split_counts(total: int, ts_ratio: float) -> tuple[int, int]:
     return python_count, total - python_count
 
 
-def _mix_counts(total: int, ts_ratio: float, agentic_ratio: float) -> tuple[int, int, int]:
-    """Return `(python, typescript, agentic)` counts summing exactly to `total`."""
-    if agentic_ratio <= 0.0:
+def _mix_counts(
+    total: int, ts_ratio: float, agentic_ratio: float, go_ratio: float = 0.0
+) -> tuple[int, int, int, int]:  # noqa: ARG001
+    """Return `(python, typescript, agentic, go)` counts summing exactly to `total`."""
+    if agentic_ratio <= 0.0 and go_ratio <= 0.0:
         python_count, ts_count = _split_counts(total, ts_ratio)
-        return python_count, ts_count, 0
-    agentic_count = int(round(total * agentic_ratio))
+        return python_count, ts_count, 0, 0
     ts_count = int(round(total * ts_ratio))
-    agentic_count = min(agentic_count, total - ts_count)
-    return total - ts_count - agentic_count, ts_count, agentic_count
+    go_count = int(round(total * go_ratio))
+    agentic_count = int(round(total * agentic_ratio))
+    go_count = min(go_count, total - ts_count)
+    agentic_count = min(agentic_count, total - ts_count - go_count)
+    return total - ts_count - go_count - agentic_count, ts_count, agentic_count, go_count
 
 
 def build_secgym_dataset(
@@ -86,16 +95,19 @@ def build_secgym_dataset(
     agentic_ratio: float = 0.0,
     dpo_out_dir: Path | None = None,
     extra_dpo_paths: Sequence[Path] = (),
+    go_ratio: float = 0.0,
 ) -> dict[str, Any]:
     """Export deterministic SecGym JSONL splits + DPO pairs and verify gold completions."""
-    if ts_ratio < 0.0 or agentic_ratio < 0.0:
-        raise ValueError("ts_ratio and agentic_ratio must be non-negative")
-    if ts_ratio + agentic_ratio > 1.0:
-        raise ValueError("ts_ratio + agentic_ratio must not exceed 1.0")
+    if ts_ratio < 0.0 or agentic_ratio < 0.0 or go_ratio < 0.0:
+        raise ValueError("ts_ratio, agentic_ratio and go_ratio must be non-negative")
+    if ts_ratio + agentic_ratio + go_ratio > 1.0:
+        raise ValueError("ts_ratio + agentic_ratio + go_ratio must not exceed 1.0")
     out_dir.mkdir(parents=True, exist_ok=True)
-    py_train, ts_train, ag_train = _mix_counts(train_count, ts_ratio, agentic_ratio)
-    py_eval, ts_eval, ag_eval = _mix_counts(eval_count, ts_ratio, agentic_ratio)
-    py_dpo, ts_dpo, ag_dpo = _mix_counts(dpo_count, ts_ratio, agentic_ratio)
+    py_train, ts_train, ag_train, go_train = _mix_counts(
+        train_count, ts_ratio, agentic_ratio, go_ratio
+    )
+    py_eval, ts_eval, ag_eval, go_eval = _mix_counts(eval_count, ts_ratio, agentic_ratio, go_ratio)
+    py_dpo, ts_dpo, ag_dpo, go_dpo = _mix_counts(dpo_count, ts_ratio, agentic_ratio, go_ratio)
 
     train_rows = (
         generate_secgym_episodes(
@@ -123,7 +135,13 @@ def build_secgym_dataset(
         eval_rows += generate_secgym_agentic_episodes(
             split="eval", count=ag_eval, base_seed=seed + 500
         )
-    if ts_ratio > 0.0 or agentic_ratio > 0.0:
+    if go_train:
+        train_rows += generate_secgym_go_episodes(
+            split="train", count=go_train, base_seed=seed + 700
+        )
+    if go_eval:
+        eval_rows += generate_secgym_go_episodes(split="eval", count=go_eval, base_seed=seed + 700)
+    if ts_ratio > 0.0 or agentic_ratio > 0.0 or go_ratio > 0.0:
         random.Random(seed).shuffle(train_rows)
         random.Random(seed + 10000).shuffle(eval_rows)
 
@@ -132,7 +150,9 @@ def build_secgym_dataset(
         dpo_rows += generate_secgym_ts_dpo_pairs(count=ts_dpo, base_seed=seed + 1)
     if ag_dpo:
         dpo_rows += generate_secgym_agentic_dpo_pairs(count=ag_dpo, base_seed=seed + 501)
-    if ts_ratio > 0.0 or agentic_ratio > 0.0:
+    if go_dpo:
+        dpo_rows += generate_secgym_go_dpo_pairs(count=go_dpo, base_seed=seed + 501)
+    if ts_ratio > 0.0 or agentic_ratio > 0.0 or go_ratio > 0.0:
         random.Random(seed + 1).shuffle(dpo_rows)
     extra_rows = _load_extra_dpo(extra_dpo_paths)
     dpo_rows = extra_rows + dpo_rows
@@ -150,7 +170,7 @@ def build_secgym_dataset(
     for pair in dpo_rows[: min(8, len(dpo_rows))]:
         raw_prompt = pair.get("prompt")
         if (
-            pair.get("language") == "typescript"
+            pair.get("language") in {"typescript", "go"}
             or not isinstance(raw_prompt, str)
             or ">\n" not in raw_prompt
             or "\n</file>" not in raw_prompt
@@ -190,7 +210,9 @@ def build_secgym_dataset(
     long_train_count = sum(1 for r in train_rows if len(r["vulnerable_source"].splitlines()) >= 250)
 
     schema_version = "0.2.0"
-    if agentic_ratio > 0.0:
+    if go_ratio > 0.0:
+        schema_version = "0.6.0"
+    elif agentic_ratio > 0.0:
         schema_version = "0.5.0"
     elif ts_ratio > 0.0:
         schema_version = "0.4.0"
@@ -215,6 +237,10 @@ def build_secgym_dataset(
         manifest["agentic_families"] = list(SECGYM_AGENTIC_VULN_FAMILIES)
         manifest["agentic_train_count"] = ag_train
         manifest["agentic_eval_count"] = ag_eval
+    if go_ratio > 0.0:
+        manifest["go_families"] = list(SECGYM_GO_VULN_FAMILIES)
+        manifest["go_train_count"] = go_train
+        manifest["go_eval_count"] = go_eval
     (out_dir / "secgym_manifest.json").write_text(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
@@ -237,6 +263,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--verify-gold-sample", type=int, default=16)
     parser.add_argument("--ts-ratio", type=float, default=0.0)
     parser.add_argument("--agentic-ratio", type=float, default=0.0)
+    parser.add_argument("--go-ratio", type=float, default=0.0)
     parser.add_argument("--dpo-out-dir", type=Path, default=None)
     parser.add_argument("--extra-dpo-jsonl", nargs="*", type=Path, default=())
     args = parser.parse_args(argv)
@@ -251,6 +278,7 @@ def main(argv: list[str] | None = None) -> int:
         verify_gold_sample=args.verify_gold_sample,
         ts_ratio=args.ts_ratio,
         agentic_ratio=args.agentic_ratio,
+        go_ratio=args.go_ratio,
         dpo_out_dir=args.dpo_out_dir,
         extra_dpo_paths=tuple(args.extra_dpo_jsonl),
     )

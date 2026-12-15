@@ -76,6 +76,18 @@ def test_ts_false_negative_safe_verdict(episodes: list[dict]) -> None:
     assert result.failure_reason == "false_negative_safe_verdict"
 
 
+def test_ts_holdout_security_mutations_verified(episodes: list[dict]) -> None:
+    vuln = [ep for ep in episodes if ep["is_vulnerable"] is True]
+    assert vuln, "expected vulnerable TS episodes"
+    for ep in vuln:
+        holdout = ep["holdout_security_test_source"]
+        assert isinstance(holdout, str) and holdout.strip(), ep["episode_id"]
+        assert holdout != ep["oracle_security_test_source"], ep["episode_id"]
+        result = evaluate_secgym_completion_detailed(ep, ep["gold_completion"], timeout_sec=8.0)
+        assert result.visible_sandbox_passed is True, (ep["episode_id"], result)
+        assert result.green_holdout_passed is True, (ep["episode_id"], result)
+
+
 def _load_builder():
     spec = importlib.util.spec_from_file_location("build_secgym_dataset", BUILD_SCRIPT)
     assert spec is not None and spec.loader is not None

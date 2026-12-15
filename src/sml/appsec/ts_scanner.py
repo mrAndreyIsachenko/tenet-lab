@@ -423,6 +423,44 @@ def _is_cli_file(rel_path: str, text: str) -> bool:
     return cli_hint and not _MCP_HTTP_RE.search(text)
 
 
+def _ts_producer_trust(
+    rel_path: str,
+    text: str,
+    blocks: list[tuple[int, int, str, str, str, str]],
+    name: str,
+    exposure: str,
+    body: str,
+) -> str:
+    if exposure == "entrypoint":
+        return "untrusted_external"
+    entrypoint_bodies = [b[4] for b in blocks if b[3] == "entrypoint"]
+    call_re = re.compile(rf"(?<![A-Za-z0-9_$]){re.escape(name)}\s*\(")
+    if any(call_re.search(eb) for eb in entrypoint_bodies):
+        return "untrusted_external"
+    boundary_re = re.compile(
+        r"registerTool|setRequestHandler|\b(?:server|app|router|fastify)\.(?:tool|get|post|put|delete|patch|use)\b|"
+        r"\b(?:Request|Response|callbackURL|authorization_endpoint|issuer|WebSocket|Agent)\b|"
+        r"\b(?:req|res|ctx)\b"
+    )
+    server_re = re.compile(
+        r"modelcontextprotocol|registerTool|setRequestHandler|server\.tool|"
+        r"from\s+[\"']express[\"']|require\([\"']express[\"']\)|\bfastify\b|\bkoa\b|"
+        r"\b(?:createServer|http\.Server|WebSocketServer)\b"
+    )
+    if boundary_re.search(text) or boundary_re.search(body) or server_re.search(text):
+        return "untrusted_external"
+    if exposure == "cli":
+        return "trusted_local_or_sdk"
+    fallback_re = re.compile(r"(?:mountPath|mount_path|workdir)\s*(?:\?\?|\|\|)|process\.env\.")
+    if fallback_re.search(body) and not server_re.search(text):
+        return "trusted_local_or_sdk"
+    return "unknown"
+
+
+def _ts_call_re(name: str) -> re.Pattern[str]:
+    return re.compile(rf"(?<![A-Za-z0-9_$]){re.escape(name)}\s*\(")
+
+
 def scan_typescript_sinks(
     target: str | Path,
     *,
@@ -446,7 +484,8 @@ def scan_typescript_sinks(
         for start, end, name, exposure, body, full_snippet in blocks:
             if exposure != "entrypoint":
                 exposure = "cli" if cli_file else "service"
-            if sniper_directory and exposure == "cli":
+            producer_trust = _ts_producer_trust(rel_path, text, blocks, name, exposure, body)
+            if sniper_directory and (exposure == "cli" or producer_trust == "trusted_local_or_sdk"):
                 continue
             for cwe_id, family, conf, summary, sink_line in _detect(body, start):
                 precedent = _extract_ts_repo_precedent(blocks, cwe_id)
@@ -468,6 +507,7 @@ def scan_typescript_sinks(
                         entrypoint_snippet=full_snippet,
                         repo_precedent_snippet=precedent,
                         exposure=exposure,
+                        producer_trust=producer_trust,
                     )
                 )
     conf_rank = {"high": 0, "medium": 1, "low": 2}

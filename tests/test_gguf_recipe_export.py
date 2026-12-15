@@ -135,7 +135,19 @@ def test_render_modelfile_and_quantize_script(tmp_path: Path):
     )
     assert "FROM ./Tenet-Test-v1-cka-q4_k_m.gguf" in modelfile
     assert "PARAMETER temperature" in modelfile
+    assert "PARAMETER repeat_penalty 1.1" not in modelfile
     assert "SYSTEM" in modelfile
+
+    qwen4_modelfile = render_ollama_modelfile(
+        "Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3-GGUF",
+        recipe,
+        gguf_filename="Tenet-Qwen4-35B-A3B-Abliterated-Unslop-v3-Q4_K_M-00001-of-00002.gguf",
+    )
+    assert "PARAMETER temperature 1.0" in qwen4_modelfile
+    assert "PARAMETER top_p 0.95" in qwen4_modelfile
+    assert "PARAMETER top_k 20" in qwen4_modelfile
+    assert "PARAMETER repeat_penalty 1.0" in qwen4_modelfile
+    assert "PARAMETER repeat_penalty 1.1" not in qwen4_modelfile
 
     script = render_quantize_cka_gguf_script("Tenet-Test-v1", recipe)
     script_path = tmp_path / "quantize_cka_gguf.sh"

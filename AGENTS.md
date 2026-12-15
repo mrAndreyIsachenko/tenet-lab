@@ -8,7 +8,7 @@ These rules are **mandatory** for every agent session operating in `/Users/mr_a_
 
 All delegation and pod operations go through `agent-harness` (`/Users/mr_a_i/Developer/personal/Harness`):
 
-- **`/opt/homebrew/bin/harness run` / `harness plan` — delegating all `>150`-LOC code & test work:** Default worker `openrouter/deepseek/deepseek-v4.1-flash-1017` (`max_steps: 16`–`22`), escalating to `openrouter/z-ai/glm-5.3` (`max_steps: 28`, `timeout_seconds: 420`) on failure/timeout; max 1–3 editable files and `<=350` new LOC per batch, exact absolute file paths and symbol names, pre-validated with `harness run --check`. Always review `git diff` and run `pytest` in the main session after the worker exits.
+- **`/opt/homebrew/bin/harness run` / `harness plan` — delegating all `>150`-LOC code & test work:** Default worker `openrouter/deepseek/deepseek-v4.1-flash-1214` (`max_steps: 16`–`22`), escalating to `openrouter/z-ai/glm-5.3` (`max_steps: 28`, `timeout_seconds: 420`) on failure/timeout; max 1–3 editable files and `<=350` new LOC per batch, exact absolute file paths and symbol names, pre-validated with `harness run --check`. Always review `git diff` and run `pytest` in the main session after the worker exits.
 - **`harness pod` — all cloud GPU pod operations** (training, Tenet Foundry, OpenEvals, H18/H19 benchmarks), exposed via Makefile targets:
   - `make pod-preflight POD_HOST=<host>` → `harness pod preflight --host ... --workdir ... --min-free-vram-mib 6144`
   - `make pod-sync-daemon POD_HOST=<host>` → `harness pod sync ... --daemon --interval 60`
@@ -63,7 +63,7 @@ After any environment setup, package install, or script modification on a pod:
 
 ## 3. Coding, Delegation & Context Hygiene Rules
 
-1. **Mandatory `harness` delegation above `150` LOC (`openrouter/deepseek/deepseek-v4.1-flash-1017` → `openrouter/z-ai/glm-5.3`):**
+1. **Mandatory `harness` delegation above `150` LOC (`openrouter/deepseek/deepseek-v4.1-flash-1214` → `openrouter/z-ai/glm-5.3`):**
    - Only compact surgical fixes (`<=150` total lines across `1–3` files) may be applied directly via `edit_file` in the main session.
    - **Every** feature, new module, CLI subcommand, refactor, or test suite exceeding `150` total lines **MUST** be split into `<=350`-LOC batches (`1–3` editable files per batch; separate `>300`-LOC module implementation from its test suite) and executed via `/opt/homebrew/bin/harness run /abs/task.json` (`harness run --check` first) or `/opt/homebrew/bin/harness plan /abs/plan.json` — **never** chain multiple `write_file`/`edit_file` calls in the main session to bypass delegation.
    - Pass exact absolute paths, symbol signatures, `explicit_read_only_files`, and `/Users/mr_a_i/Developer/personal/Small Model Lab/.venv/bin/pytest`; instruct the worker to read/edit only the listed files (no `find`/`glob`).

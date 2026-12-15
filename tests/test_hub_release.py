@@ -689,12 +689,16 @@ def test_tenet_v3_collection_items_and_filtering(monkeypatch) -> None:
     )
     captured: dict[str, list[tuple[str, str]]] = {}
 
-    def fake_upsert(api, *, title, description, items, remove_ids=None):
+    def fake_upsert(api, *, title, description, items, remove_ids=None, namespace=ctc.NAMESPACE):
         if title == ctc.V3_TITLE:
             captured["items"] = [(item_id, item_type) for item_id, item_type, _ in items]
-        return f"https://huggingface.co/collections/{title}"
+        return f"https://huggingface.co/collections/{namespace}/{title}"
 
     monkeypatch.setattr(ctc, "_upsert_collection", fake_upsert)
+
+    assert len(ctc.V4_DESC) <= 150
+    v4_ids = {item_id for item_id, _, _ in ctc.V4_ITEMS}
+    assert "tenet-lab/Tenet-Gemma-4-E4B-Terse-Unslop-v4-GGUF" in v4_ids
 
     ctc.main()  # must not raise even though most optional repos are unpublished
 
@@ -971,10 +975,29 @@ def test_gguf_card_has_cka_vs_bot_section_and_expected_base_model() -> None:
 
 
 def test_solo_lab_support_callout_is_above_the_fold() -> None:
+    from sml.hub.model_card import (
+        apply_unified_tenet_card_chrome,
+        build_tenet_badge_line,
+        infer_tenet_collection_version,
+    )
+
     card = generate_tenet_model_card(MODEL_ID, BASE_MODEL, dict(FULL_METRICS))
-    assert "Independent 1-person research lab" in card
-    assert "follow @mr-andrey-isachenko" in card
-    assert card.index("## External Benchmarks") < card.index(
+    assert "## Model overview" not in card
+    assert "<!-- tenet-github-cta -->" in card
+    assert "Early Access ($0, No Card)" in card
+    assert "Star%20tenet-lab" in card
+    assert "v4_Paper_DOI" in card
+    assert "Systems_Report_DOI" in card
+    assert "AppSec_Pro_Pack" in card
+    assert "https://foundry.tenet-lab.org" in card
+    assert "tenet-lab/Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF" in card
+    assert "tenet-lab/Tenet-Qwen3.6-16B-A3B-Compact-Terse-Unslop-v4-GGUF" in card
+    assert "tenet-lab/Tenet-Gemma-4-E4B-Terse-Unslop-v4-GGUF" in card
+    assert "Independent 1-person research lab" not in card
+    assert "follow @mr-andrey-isachenko" not in card
+    model_ver = infer_tenet_collection_version(MODEL_ID)
+    assert f"HF_Collection-Tenet_{model_ver}" in card
+    assert card.index("https://foundry.tenet-lab.org") < card.index(
         "## Intended Use & Safety Alignment Scope"
     )
 
@@ -983,17 +1006,57 @@ def test_solo_lab_support_callout_is_above_the_fold() -> None:
         "thinkingmachines/Inkling-2-Mini",
         gguf_repo_name="Tenet-Inkling-2-Mini-26B-A3B-Abliterated-Unslop-v3-GGUF",
     )
-    assert "Independent 1-person research lab" in gguf_card
-    assert "follow @tenet-lab" in gguf_card
-    assert "follow @mr-andrey-isachenko" in gguf_card
+    assert "## Model overview" not in gguf_card
+    assert "<!-- tenet-github-cta -->" in gguf_card
+    assert "HF_Collection-Tenet_v3" in gguf_card
     assert "tenet-lab/Tenet-Qwen3.6-16B-A3B-Compact-Terse-Unslop-v4-GGUF" in gguf_card
+    assert "tenet-lab/Tenet-Gemma-4-E4B-Terse-Unslop-v4-GGUF" in gguf_card
     assert "https://tenet-lab.org" in gguf_card
     assert "https://foundry.tenet-lab.org" in gguf_card
     assert (
         "tenet thinkingmachines/Inkling-2-Mini --load-in-4bit --export-lora --lora-format gguf"
         in gguf_card
     )
-    assert gguf_card.index("pip install tenet-lab") < gguf_card.index("## Quant ladder")
+    assert gguf_card.index("pip install -U tenet-lab") < gguf_card.index("## Quant ladder")
+    assert gguf_card.index("<!-- tenet-github-cta -->") < gguf_card.index("## Quant ladder")
+    assert gguf_card.count("Early Access ($0, No Card)") == 1
+
+    # Idempotent normalization of legacy headers, bullets, and badge blocks.
+    legacy = f"""# {MODEL_ID}
+
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://python.org)
+[![CI](https://img.shields.io/badge/CI-passing-brightgreen.svg)](https://github.com/mrAndreyIsachenko/tenet-lab)
+
+---
+
+## Model overview
+
+Intro paragraph.
+
+- ❤️ **Independent 1-person research lab** — click **Like** above.
+- 🗜️ **Need `<10 GiB`** stale links.
+
+<!-- tenet-github-cta -->
+> stale cta
+
+## Intended Use & Safety Alignment Scope
+
+Body.
+"""
+    once = apply_unified_tenet_card_chrome(legacy, repo_or_model_id=MODEL_ID)
+    twice = apply_unified_tenet_card_chrome(once, repo_or_model_id=MODEL_ID)
+    assert once == twice
+    assert "## Model overview" not in once
+    assert "Independent 1-person research lab" not in once
+    assert "License-Apache_2.0" not in once
+    assert "Python-3.10" not in once
+    assert build_tenet_badge_line(model_ver) in once
+    assert once.count("<!-- tenet-github-cta -->") == 1
+    assert "stale cta" not in once
+    assert once.index("<!-- tenet-github-cta -->") < once.index(
+        "## Intended Use & Safety Alignment Scope"
+    )
 
 
 def test_three_way_comparison_unwraps_nested_scores_and_uses_tenet_header() -> None:

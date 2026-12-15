@@ -484,24 +484,73 @@ def build_cka_quant_recipe(
     return recipe
 
 
+_REASONING_RELEASE_MARKERS = (
+    "qwen3",
+    "qwen4",
+    "gemma-4",
+    "gemma4",
+    "deepseek-r1",
+    "thinking",
+)
+
+
+def _is_reasoning_release(
+    release_id: str,
+    recipe: dict[str, Any],
+    *,
+    thinking: bool | None = None,
+) -> bool:
+    if thinking is not None:
+        return bool(thinking)
+    if isinstance(recipe.get("thinking"), bool):
+        return bool(recipe["thinking"])
+    haystack = f"{release_id} {recipe.get('base_model', '')}".lower()
+    return any(marker in haystack for marker in _REASONING_RELEASE_MARKERS)
+
+
 def render_ollama_modelfile(
     release_id: str,
     recipe: dict[str, Any],
     gguf_filename: str | None = None,
     system_prompt: str | None = None,
+    *,
+    thinking: bool | None = None,
 ) -> str:
     """Render a valid Ollama ``Modelfile`` for a CKA-quantized GGUF release.
 
     The recipe details (estimated average bits-per-weight, default quant,
     Q8_0/Q6_K/boundary layer assignments) ship as comment lines so the file
-    stays self-documenting next to the GGUF it references.
+    stays self-documenting next to the GGUF it references. Reasoning models
+    (Qwen3/3.5/3.6/4, Gemma-4, DeepSeek-R1) explicitly set
+    ``repeat_penalty 1.0`` (overriding Ollama's ``1.1`` runtime default, which
+    destabilizes long CoT stopping) alongside ``temperature 1.0``,
+    ``top_p 0.95``, and ``top_k 20``.
     """
     gguf_name = gguf_filename or f"{release_id}-cka-q4_k_m.gguf"
     default_quant = str(recipe.get("default_quant", "Q4_K_M"))
+    is_reasoning = _is_reasoning_release(release_id, recipe, thinking=thinking)
 
     def _fmt_layers(key: str) -> str:
         value = recipe.get(key) or []
         return ", ".join(str(layer) for layer in value)
+
+    sampling_lines = (
+        [
+            "# Thinking-mode sampling: keep repeat_penalty at 1.0 (>1.0 breaks long CoT stopping)",
+            "PARAMETER temperature 1.0",
+            "PARAMETER top_p 0.95",
+            "PARAMETER top_k 20",
+            "PARAMETER repeat_penalty 1.0",
+            "PARAMETER num_ctx 16384",
+        ]
+        if is_reasoning
+        else [
+            "PARAMETER temperature 0.7",
+            "PARAMETER top_p 0.9",
+            "PARAMETER repeat_penalty 1.05",
+            "PARAMETER num_ctx 16384",
+        ]
+    )
 
     lines: list[str] = [
         f"# Ollama Modelfile for {release_id}",
@@ -514,10 +563,7 @@ def render_ollama_modelfile(
         "",
         f"FROM ./{gguf_name}",
         "",
-        "PARAMETER temperature 0.7",
-        "PARAMETER top_p 0.9",
-        "PARAMETER repeat_penalty 1.1",
-        "PARAMETER num_ctx 8192",
+        *sampling_lines,
     ]
 
     if system_prompt:

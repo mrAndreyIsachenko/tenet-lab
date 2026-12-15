@@ -1,0 +1,15 @@
+Show HN: Running a 56.8B MoE from 10.10 GiB of GPU memory
+
+This model has 56.8B parameters, but only 35B are routed per token, and 20.5B
+of the total is a per layer token embedding table. Keeping that table on the GPU is what
+makes it unloadable on a normal card.
+
+The build moves the embedding table into a memory mapped host file at 10.73 GiB IQ4_NL, so
+the GPU reads it on demand and only keeps the routed experts resident.
+
+Activation calibrated pruning then cuts 256 routed experts to 112 across 40 layers, keeps
+the blk.40 drafter, and takes GPU residency from 20.60 GiB to 10.10 GiB at Q4_K_M or 7.65
+GiB at IQ3_M. WikiText-2 perplexity lands at 2.69 against 2.44 for base.
+
+pip install -U tenet-lab==0.3.11, tenet fit to check the split, tenet llama-args to print
+the layer flags, then llama-server. Code, GGUFs and eval JSONs: https://github.com/mrAndreyIsachenko/tenet-lab

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import re
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -96,6 +97,7 @@ class SinkCandidate:
     entrypoint_snippet: str = ""
     repo_precedent_snippet: str = ""
     exposure: str = "service"
+    producer_trust: str = "unknown"
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -349,11 +351,96 @@ def _classify_exposure(
     return "service"
 
 
+def _python_entrypoint_seed(fn_node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    if _has_network_decorator(fn_node):
+        return True
+    parts: list[str] = [a.arg for a in fn_node.args.args]
+    for node in ast.walk(fn_node):
+        if isinstance(node, ast.Name):
+            parts.append(node.id)
+        elif isinstance(node, ast.Attribute):
+            parts.append(node.attr)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            parts.append(node.value)
+        elif isinstance(node, ast.arg) and node.annotation is not None:
+            parts.append(ast.unparse(node.annotation))
+    text = " ".join(parts).lower()
+    tokens = (
+        "request",
+        "websocket",
+        "calltoolrequest",
+        "mcp",
+        "webhook",
+        "oauth",
+        "well_known",
+        "rpc",
+        "p2p",
+        "tx",
+        "block",
+    )
+    return any(re.search(rf"(?<![a-z0-9]){t}(?![a-z0-9])", text) for t in tokens)
+
+
+def classify_python_producer_trust(
+    rel_path: str,
+    fn_node: ast.FunctionDef | ast.AsyncFunctionDef,
+    call_graph: dict[str, set[str]],
+    entrypoint_names: set[str],
+    module_imports: set[str],
+) -> str:
+    if fn_node.name in entrypoint_names:
+        return "untrusted_external"
+    path = Path(rel_path)
+    if (
+        _is_low_priority_path(path)
+        or path.name in _CLI_FILE_NAMES
+        or path.name.endswith("_cli.py")
+        or bool(module_imports & _CLI_MODULE_IMPORTS)
+    ):
+        return "trusted_local_or_sdk"
+    server_imports = {"fastapi", "flask", "starlette", "aiohttp", "mcp", "tornado", "django"}
+    if module_imports & server_imports:
+        return "unknown"
+    path_params = {
+        "mount_path",
+        "workdir",
+        "base_dir",
+        "root_dir",
+        "cache_dir",
+        "config_path",
+        "env_file_path",
+    }
+    args = fn_node.args
+    positional = args.args
+    defaults = [None] * (len(positional) - len(args.defaults)) + list(args.defaults)
+    default_map = {
+        a.arg: d for a, d in zip(positional, defaults, strict=True) if a.arg not in {"self", "cls"}
+    }
+    for a, d in zip(args.kwonlyargs, args.kw_defaults, strict=True):
+        default_map[a.arg] = d
+    relevant = [name for name in default_map if name.lower() in path_params]
+    if not relevant:
+        return "unknown"
+    env_ok = {name: False for name in relevant}
+    for node in ast.walk(fn_node):
+        if isinstance(node, ast.Assign):
+            val_text = ast.unparse(node.value)
+            if "environ" in val_text or "getenv" in val_text or val_text.startswith("self._config"):
+                for t in node.targets:
+                    if isinstance(t, ast.Name) and t.id in env_ok:
+                        env_ok[t.id] = True
+    for name in relevant:
+        default = default_map.get(name)
+        if not (isinstance(default, ast.Constant) and default.value is None) and not env_ok[name]:
+            return "unknown"
+    return "trusted_local_or_sdk"
+
+
 def _sniper_keeps_candidate(
     cand: SinkCandidate,
     fn_node: ast.FunctionDef | ast.AsyncFunctionDef,
 ) -> bool:
-    if cand.exposure == "cli":
+    if cand.exposure == "cli" or cand.producer_trust == "trusted_local_or_sdk":
         return False
     if cand.cwe_id == "CWE-22" and cand.exposure != "entrypoint":
         params = [a.arg.lower() for a in fn_node.args.args if a.arg not in {"self", "cls"}]
@@ -753,6 +840,22 @@ def scan_python_sinks(
                 if snippet:
                     precedents[cwe_id] = f"# {rel_path}\n{snippet}"
 
+    call_graph: dict[str, set[str]] = {}
+    entrypoint_names: set[str] = set()
+    for _rel_path, _source, tree in parsed:
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            call_graph.setdefault(node.name, set()).update(_function_call_names(node))
+            if _python_entrypoint_seed(node):
+                entrypoint_names.add(node.name)
+    frontier = list(entrypoint_names)
+    while frontier:
+        current = frontier.pop()
+        for callee in call_graph.get(current, ()):
+            if callee not in entrypoint_names:
+                entrypoint_names.add(callee)
+                frontier.append(callee)
     candidates: list[SinkCandidate] = []
     for rel_path, source, tree in parsed:
         module_imports: set[str] = set()
@@ -768,12 +871,16 @@ def scan_python_sinks(
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
             exposure = _classify_exposure(rel_path, node, entrypoint_called, module_imports)
+            producer_trust = classify_python_producer_trust(
+                rel_path, node, call_graph, entrypoint_names, module_imports
+            )
             for cand in _scan_function_node(rel_path, node, module_imports):
                 enriched = replace(
                     cand,
                     entrypoint_snippet=_entrypoint_snippet(source, tree, cand.function_name),
                     repo_precedent_snippet=precedents.get(cand.cwe_id, ""),
                     exposure=exposure,
+                    producer_trust=producer_trust,
                 )
                 if sniper_directory and not _sniper_keeps_candidate(enriched, node):
                     continue

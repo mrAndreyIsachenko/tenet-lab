@@ -16,7 +16,7 @@ This skill codifies empirical lessons from live `r/LocalLLaMA`, `r/LocalLLM`, X,
 
 1. **Vet the Target Thread / Channel First:**
    - **Reddit karma/reply threads:** Check post age, vote ratio, existing top comments, and whether `u/stylome-ai-detection` already flagged OP or whether OP's repo reads like LLM-LARP/slop. Never write enthusiastic multi-paragraph praise under an AI-slop post (regulars will assume you are OP's sockpuppet).
-   - **Account velocity guard (`u/mr_andrey_isachenko` == `@mr-andrey-isachenko`):** Never treat the account as an anonymous burner. Cap substantive technical comments at **2–3 per hour** so profile history never resembles an automated repo-summarizer. Never refer to `Tenet` in fake third person — either own authorship in first person (`I calibrated...`) when directly relevant or omit self-mentions completely.
+   - **Account velocity guard (`u/mr_andrey_isachenko` == `@mr-andrey-isachenko`):** Never treat the account as an anonymous burner. Cap substantive technical comments at **2–3 per evening** (spread out, not clustered back-to-back) so profile history never resembles an automated repo-summarizer. Never refer to `Tenet` in fake third person — either own authorship in first person (`I calibrated...`) when directly relevant or omit self-mentions completely.
 2. **Draft Using Channel-Specific Human Constraints (below & [before_after.md](./examples/before_after.md)).**
 3. **Run the Deterministic Linter BEFORE Showing Any Draft to the User:**
    ```bash
@@ -45,6 +45,7 @@ The generated kit ships the chart card, GitHub-first Comment #1 / Reply #1 block
 - **Zero `Title: explanation` Lists:** Never write colon-headed points (`Strong-to-weak distillation: they use...`, `Day-0 runtime plumbing: ...`) — triggers instant `"Thanks Claude"` replies.
 - **Ban the 3-Beat Template:** Never write *Praise Hook → 8-metric README summary → `"Curious if you tried X?"`*. Keep **80% of comments to 1–4 plain sentences (`20–85` words)** making **one** sharp observation, fix, or correction, with natural casual casing (`tbh`, `fwiw`, `yeah`, parentheses) and **no** interview question tacked onto the end.
 - **Ban Smooth Balanced Connectors (`stylome-1.2-large` triggers):** Avoid polished two-clause transitions like `"though in practice"`, `"almost as much as"`, `"changes the feel of"`, `"at the end of the day"`, `"the real takeaway here"`, or `"it is worth noting that"`. If `u/stylome-ai-detection` ever flags a comment, **delete it immediately** — never reply defensively under the bot (the thread pile-downvotes both).
+- **Anti-Pattern / Cross-Profile Diversity (`claudeposting` guard):** Never emit batches of uniform `160–174`-char lowercase comma-spliced snippets with dropped apostrophes (`dont`/`doesnt`) and no trailing period — `r/LocalLLaMA` regulars spot that profile-level fingerprint immediately. Within each **max 2–3 comments/evening** batch, deliberately vary length (`5–12` words vs `1–2` sentences vs short 2-line note), normal capitalization/apostrophes/punctuation, and structure. Always label placement explicitly (`в корень поста` vs `ответом на u/<nick>`).
 - **Zero Outbound URLs** in regular comments unless the user explicitly asks to share a link (`--allow-links`), preventing AutoMod shadow-filtering.
 
 ### 2. Reddit Launch Posts on `r/LocalLLaMA` (`--channel reddit-post`)

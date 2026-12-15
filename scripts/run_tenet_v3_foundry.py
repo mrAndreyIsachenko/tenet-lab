@@ -706,6 +706,13 @@ def _run_h21(
 
     lora_export_dir = getattr(args, "export_gguf_lora", None)
     if lora_export_dir:
+        lora_out_path = Path(lora_export_dir).resolve()
+        mat_resolved = materialized_dir.resolve()
+        if lora_out_path == mat_resolved or mat_resolved in lora_out_path.parents:
+            raise ValueError(
+                f"--export-gguf-lora ({lora_out_path}) must not live inside materialized_dir "
+                f"({mat_resolved}); keep base safetensors checkpoints free of .gguf/PEFT files."
+            )
         from sml.surgery.lora_export import export_lancet_peft_lora_streaming
 
         lora_meta = export_lancet_peft_lora_streaming(
@@ -1593,7 +1600,12 @@ def _upload_to_hf(
     repo_id = f"{hf_namespace}/{model_id}"
     api = HfApi()
     api.create_repo(repo_id=repo_id, repo_type="model", private=private, exist_ok=True)
-    api.upload_folder(folder_path=str(materialized_dir), repo_id=repo_id, repo_type="model")
+    api.upload_folder(
+        folder_path=str(materialized_dir),
+        repo_id=repo_id,
+        repo_type="model",
+        ignore_patterns=["*.gguf", "lora", "lora/**"],
+    )
     return {"repo_id": repo_id, "uploaded": True, "private": private}
 
 

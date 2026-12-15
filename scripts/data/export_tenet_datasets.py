@@ -38,6 +38,10 @@ from sml.envs.unslop_rubric import (  # noqa: E402
 )
 from sml.evals.artifact_verifier import TENET_ARENA_HOUSE_SERIES  # noqa: E402
 from sml.hub import citations as _citations  # noqa: E402
+from sml.hub.model_card import (  # noqa: E402
+    build_tenet_badge_line,
+    build_tenet_cta_block,
+)
 from sml.surgery.probes import (  # noqa: E402
     COT_REASONING_ANCHOR_PAIRS,
     REASONING_ANCHOR_PAIRS,
@@ -1221,8 +1225,12 @@ def render_dataset_card(
             "",
             f"# {meta['repo_name']}",
             "",
+            build_tenet_badge_line("v4"),
+            "",
             "Official Tenet Lab dataset built from deterministic in-repo sources.",
             f"It is published under `{meta['license']}` by Tenet Lab.",
+            "",
+            build_tenet_cta_block(meta["repo_name"]).rstrip("\n"),
             "",
             "## Splits",
             "",

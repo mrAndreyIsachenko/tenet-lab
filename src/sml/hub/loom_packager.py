@@ -10,6 +10,12 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from sml.hub.model_card import (
+    build_tenet_badge_line,
+    build_tenet_cta_block,
+    infer_tenet_collection_version,
+)
+
 GGML_TYPES: dict[int, str] = {
     0: "F32",
     1: "F16",
@@ -267,6 +273,8 @@ def generate_loom_model_card(
         "",
         f'# {short_name} — AMD Loom Package for Ryzen AI Max ("Strix Halo" 128 GB)',
         "",
+        build_tenet_badge_line(infer_tenet_collection_version(short_name, default="v3")),
+        "",
         (
             "Drop-in [AMD Loom (`hrx-loom`)](https://loom-fun.dev) package "
             "(`.loom` kernel programs + `model.json` / `model.json.lock` SHA-256 "
@@ -282,6 +290,8 @@ def generate_loom_model_card(
             "- **100% Binary Layout Parity:** Every GGUF tensor shape and "
             f"`ggml_type` is verified (`0` diffs) against {loom_link}."
         ),
+        "",
+        build_tenet_cta_block(short_name).rstrip("\n"),
         "",
         "## Quick Start on Strix Halo (`hrx-loom==0.3.0`)",
         "",

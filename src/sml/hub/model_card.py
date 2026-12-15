@@ -7,6 +7,7 @@ as provider-ready FP8 checkpoints for vLLM and OpenRouter providers.
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import re
 from collections.abc import Sequence
@@ -354,7 +355,9 @@ def generate_tenet_model_card(
     community_gguf = _community_gguf_section(model_id, hf_namespace)
     basalt_section = _basalt_inference_section(model_id)
     gguf_callout = _gguf_callout_section(model_id, hf_namespace)
-    support_callout = _solo_lab_support_callout(hf_namespace, base_model=base_model)
+    support_callout = _solo_lab_support_callout(
+        hf_namespace, base_model=base_model, repo_or_model_id=model_id
+    )
 
     tags = "\n".join(f"- {tag}" for tag in tag_list)
     recipe_details = _recipe_reconstruction_details(recipe_metadata)
@@ -406,7 +409,7 @@ tags:
 
 # {model_id}
 
-## Model overview
+{build_tenet_badge_line(infer_tenet_collection_version(model_id, default="v1"))}
 
 **{model_id}** restores de-refusal and de-slop behaviour without the
 reasoning damage of naive abliteration: a Tenet fine-tune of
@@ -1841,38 +1844,281 @@ def _hf_url(repo_id: str) -> str:
     return f"https://huggingface.co/{repo_id}"
 
 
+TENET_COLLECTION_URLS: dict[str, str] = {
+    "v4": (
+        "https://huggingface.co/collections/tenet-lab/"
+        "tenet-v4-compact-moe-edge-cka-gguf-and-air-gapped-appsec-6b19215fdd229aa9a132f55c"
+    ),
+    "v3": (
+        "https://huggingface.co/collections/mr-andrey-isachenko/"
+        "tenet-v3-strata-and-tier-aware-moe-lancet-h21-h22-6b095c687e525659415bd6f1"
+    ),
+    "v2": (
+        "https://huggingface.co/collections/mr-andrey-isachenko/"
+        "tenet-v2-thinking-safe-tri-anchor-unslop-and-domain-cka-gguf-6b00aec98d01429c224654d4"
+    ),
+    "v1": (
+        "https://huggingface.co/collections/mr-andrey-isachenko/"
+        "tenet-v1-bi-projected-unslop-and-fp8-safe-llm-family-6afed2048ba13a74fb7e0fac"
+    ),
+}
+
+TENET_CTA_MARKER = "<!-- tenet-github-cta -->"
+
+_TENET_BADGE_GITHUB = (
+    "[![GitHub Stars](https://img.shields.io/github/stars/mrAndreyIsachenko/tenet-lab"
+    "?style=social&label=Star%20tenet-lab)]"
+    "(https://github.com/mrAndreyIsachenko/tenet-lab)"
+)
+_TENET_BADGE_COLAB = (
+    "[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)]"
+    "(https://colab.research.google.com/github/mrAndreyIsachenko/tenet-lab/blob/main/"
+    "notebooks/tenet_1click_colab_t4.ipynb)"
+)
+_TENET_BADGE_PYPI = (
+    "[![PyPI](https://img.shields.io/pypi/v/tenet-lab.svg)](https://pypi.org/project/tenet-lab/)"
+)
+_TENET_BADGE_PAPER = (
+    "[![v4 Paper DOI](https://img.shields.io/badge/v4_Paper_DOI-10.5281%2Fzenodo.24945467-007ec6.svg)]"
+    "(https://doi.org/10.5281/zenodo.24945467)"
+)
+_TENET_BADGE_REPORT = (
+    "[![Systems Report DOI](https://img.shields.io/badge/Systems_Report_DOI-10.5281%2Fzenodo.24845085-475569.svg)]"
+    "(https://doi.org/10.5281/zenodo.24845085)"
+)
+_TENET_BADGE_WEBSITE = (
+    "[![Website](https://img.shields.io/badge/Website-tenet--lab.org-0F172A.svg)]"
+    "(https://tenet-lab.org)"
+)
+_TENET_BADGE_PRO_PACK = (
+    "[![AppSec Pro Pack](https://img.shields.io/badge/AppSec_Pro_Pack-%2449_All_4_Models-1a365d.svg)]"
+    "(https://tenet-lab.org/?buy=pro_pack&utm_source=hf_card#pricing)"
+)
+_TENET_COMPACT_V4_LINE = (
+    "> 🗜️ **Need `<10 GiB` Compact / Edge v4 GGUFs (4–16 GB GPU / Mac)?** "
+    "[Qwen4-16B-A3B (`10.1 GiB` GPU)](https://huggingface.co/tenet-lab/"
+    "Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF) · "
+    "[Qwen3.6-16B-A3B (`9.7 GiB`)](https://huggingface.co/tenet-lab/"
+    "Tenet-Qwen3.6-16B-A3B-Compact-Terse-Unslop-v4-GGUF) · "
+    "[Gemma-4-14B-A4B (`9.7 GiB`)](https://huggingface.co/tenet-lab/"
+    "Tenet-Gemma-4-14B-A4B-Compact-Terse-Unslop-v4-GGUF) · "
+    "[Gemma-4-E4B (`5.0 GiB`, Apache-2.0)](https://huggingface.co/tenet-lab/"
+    "Tenet-Gemma-4-E4B-Terse-Unslop-v4-GGUF) · "
+    "[Qwen3.5-4B (`2.6 GiB`)](https://huggingface.co/tenet-lab/"
+    "Tenet-Qwen3.5-4B-Terse-Unslop-v4-GGUF)"
+)
+_TENET_EARLY_ACCESS_LINE = (
+    "> 🎁 **Early Access ($0, No Card):** "
+    "[**Claim $15 Free Foundry GPU Credits & Vote Next 16–24GB MoE**]"
+    "(https://tenet-lab.org/?early=foundry_credits_15&utm_source=hf_card#early-access) · "
+    "[**Free Sandbox-Verified Repo Security Audit (11 GHSAs)**]"
+    "(https://tenet-lab.org/?early=free_repo_audit&utm_source=hf_card#early-access) · "
+    "[**B2B Custom MoE Compaction (-50% GPU Cost)**]"
+    "(https://tenet-lab.org/?early=custom_moe_b2b&utm_source=hf_card#early-access)"
+)
+
+
+def infer_tenet_collection_version(repo_or_model_id: str, *, default: str = "v4") -> str:
+    """Infer the Tenet collection version (``v1``-``v4``) from a repo/model id."""
+    match = re.search(r"-v([1-4])(?:\.|\b|-|$)", repo_or_model_id or "")
+    return f"v{match.group(1)}" if match else default
+
+
+def build_tenet_badge_line(collection_version: str = "v4") -> str:
+    """Return the canonical 8-badge Tenet header bar for one collection version."""
+    ver = collection_version if collection_version in TENET_COLLECTION_URLS else "v4"
+    collection_badge = (
+        f"[![HF Collection](https://img.shields.io/badge/HF_Collection-Tenet_{ver}-FFD21E.svg)]"
+        f"({TENET_COLLECTION_URLS[ver]})"
+    )
+    return " ".join(
+        (
+            _TENET_BADGE_GITHUB,
+            _TENET_BADGE_COLAB,
+            _TENET_BADGE_PYPI,
+            _TENET_BADGE_PAPER,
+            _TENET_BADGE_REPORT,
+            _TENET_BADGE_WEBSITE,
+            collection_badge,
+            _TENET_BADGE_PRO_PACK,
+        )
+    )
+
+
+def _v4_successor_callout_line(repo_or_model_id: str) -> str | None:
+    """Return a `> 🆕` pointer to the direct `@tenet-lab` v4 successor for v1-v3 cards."""
+    low = (repo_or_model_id or "").lower()
+    if not low or "-v4" in low or low.startswith("tenet-lab/"):
+        return None
+    if "qwen4" in low:
+        return (
+            "> 🆕 **Newer Tenet v4 builds in `@tenet-lab`:** "
+            "[Tenet-Qwen4-35B-A3B-Terse-Unslop-v4-GGUF]"
+            "(https://huggingface.co/tenet-lab/Tenet-Qwen4-35B-A3B-Terse-Unslop-v4-GGUF) "
+            "(GPU Backbone + CPU PLE/Engram split for 16–24 GB VRAM) · "
+            "[Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF]"
+            "(https://huggingface.co/tenet-lab/Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF) "
+            "(`10.1 GiB` GPU REAP Compact MoE)"
+        )
+    if "qwen3.6" in low:
+        return (
+            "> 🆕 **Newer `<10 GiB` Tenet v4 Compact release in `@tenet-lab`:** "
+            "[Tenet-Qwen3.6-16B-A3B-Compact-Terse-Unslop-v4-GGUF]"
+            "(https://huggingface.co/tenet-lab/Tenet-Qwen3.6-16B-A3B-Compact-Terse-Unslop-v4-GGUF) "
+            "(`256 -> 112` REAP Compact MoE, `9.74 GiB` `CKA-Q4_K_M` / `7.23 GiB` `CKA-IQ3_M`, "
+            "`96.5%` coding & math retention)"
+        )
+    if "gemma4" in low or "gemma-4" in low:
+        return (
+            "> 🆕 **Newer `<10 GiB` Tenet v4 releases in `@tenet-lab` (`Apache-2.0`):** "
+            "[Tenet-Gemma-4-14B-A4B-Compact-Terse-Unslop-v4-GGUF]"
+            "(https://huggingface.co/tenet-lab/Tenet-Gemma-4-14B-A4B-Compact-Terse-Unslop-v4-GGUF) "
+            "(`9.66 GiB` `CKA-Q4_K_M` Compact MoE) · "
+            "[Tenet-Gemma-4-E4B-Terse-Unslop-v4-GGUF]"
+            "(https://huggingface.co/tenet-lab/Tenet-Gemma-4-E4B-Terse-Unslop-v4-GGUF) "
+            "(`4.97 GiB` Edge VLM)"
+        )
+    if "-4b-qwen3" in low or "qwen3-4b" in low:
+        return (
+            "> 🆕 **Newer Tenet v4 Edge release in `@tenet-lab`:** "
+            "[Tenet-Qwen3.5-4B-Terse-Unslop-v4-GGUF]"
+            "(https://huggingface.co/tenet-lab/Tenet-Qwen3.5-4B-Terse-Unslop-v4-GGUF) "
+            "(`2.44–4.29 GiB` CKA-GGUF, `20.6`-word terse `<think>`, `AppSec-Pro v4` ready)"
+        )
+    return None
+
+
+def build_tenet_cta_block(
+    repo_or_model_id: str = "",
+    *,
+    include_compact_v4_links: bool = True,
+) -> str:
+    """Render the canonical above-the-fold Tenet CTA block."""
+    github_url = "https://github.com/mrAndreyIsachenko/tenet-lab"
+    if "qwen4" in (repo_or_model_id or "").lower():
+        line1 = (
+            "> ⚡ **Auto-tune GPU/CPU PLE split & inspect MoE quant health "
+            "(`pip install -U tenet-lab`):** run `tenet llama-args` & `tenet inspect` — "
+            f"[**⭐ Star `mrAndreyIsachenko/tenet-lab` on GitHub**]({github_url}) · "
+            "[**Foundry**](https://foundry.tenet-lab.org) for reproducible `REAP` "
+            "compaction recipes and air-gapped `tenet audit`."
+        )
+    else:
+        line1 = (
+            "> ⚡ **Size VRAM, inspect MoE quant health, or prune checkpoints locally "
+            "(`pip install -U tenet-lab`):** run `tenet fit`, `tenet inspect`, & "
+            f"`tenet compact` — [**⭐ Star `mrAndreyIsachenko/tenet-lab` on GitHub**]"
+            f"({github_url}) · [**Foundry**](https://foundry.tenet-lab.org) for "
+            "reproducible `REAP` recipes and air-gapped `tenet audit`."
+        )
+    lines = [TENET_CTA_MARKER]
+    successor = _v4_successor_callout_line(repo_or_model_id)
+    if successor:
+        lines.append(successor)
+    lines.append(line1)
+    if include_compact_v4_links:
+        lines.append(_TENET_COMPACT_V4_LINE)
+    lines.append(_TENET_EARLY_ACCESS_LINE)
+    return "\n".join(lines) + "\n\n"
+
+
+_LEGACY_LAB_BLOCK_RE = re.compile(
+    r"(?:>|-)\s*❤️ \*\*Independent 1-person research lab[^\n]*"
+    r"(?:\n(?:>|-)\s*(?:🗜️|⚡)[^\n]*)*\n*"
+)
+_LEGACY_SPRINT_BADGES_RE = re.compile(
+    r"(?:^\[!\[(?:License: Apache-2\.0|Python 3\.12|CI|Hypotheses H1)[^\n]*\n)+"
+    r"(?:\n*---\n+)?",
+    re.MULTILINE,
+)
+_CTA_BLOCK_RE = re.compile(r"<!-- tenet-github-cta -->\n(?:>[^\n]*\n)*\n*")
+
+
+def apply_unified_tenet_card_chrome(
+    body: str,
+    *,
+    repo_or_model_id: str,
+    collection_version: str | None = None,
+    inject_cta: bool = True,
+    include_compact_v4_links: bool = True,
+) -> str:
+    """Idempotently normalize any Tenet model-card body to the v4 header chrome."""
+    ver = collection_version or infer_tenet_collection_version(repo_or_model_id)
+    badge_line = build_tenet_badge_line(ver)
+
+    lines = body.split("\n")
+    h1 = next((i for i, line in enumerate(lines) if line.startswith("# ")), None)
+    if h1 is None:
+        return body
+
+    head = lines[: h1 + 1]
+    idx = h1 + 1
+    while idx < len(lines) and not lines[idx].strip():
+        idx += 1
+    removed_badges = False
+    while idx < len(lines):
+        stripped = lines[idx].strip()
+        if stripped and (stripped.startswith("[![") or "img.shields.io" in stripped):
+            idx += 1
+            removed_badges = True
+            continue
+        break
+    while idx < len(lines) and not lines[idx].strip():
+        idx += 1
+    if removed_badges and idx < len(lines) and lines[idx].strip() == "---":
+        idx += 1
+        while idx < len(lines) and not lines[idx].strip():
+            idx += 1
+    tail = lines[idx:]
+    if tail and tail[0].strip() == "## Model overview":
+        tail = tail[1:]
+        while tail and not tail[0].strip():
+            tail.pop(0)
+
+    body = "\n".join(head + ["", badge_line, ""] + tail)
+    body = _LEGACY_SPRINT_BADGES_RE.sub("", body)
+    body = _LEGACY_LAB_BLOCK_RE.sub("", body)
+    body = _CTA_BLOCK_RE.sub("", body)
+    body = re.sub(r"\n{3,}", "\n\n", body)
+
+    if inject_cta:
+        cta = build_tenet_cta_block(
+            repo_or_model_id, include_compact_v4_links=include_compact_v4_links
+        ).rstrip("\n")
+        cta_lines = body.split("\n")
+        h1 = next((i for i, line in enumerate(cta_lines) if line.startswith("# ")), None)
+        anchor = None
+        if h1 is not None:
+            for i in range(h1 + 1, len(cta_lines)):
+                line = cta_lines[i]
+                if (
+                    line.startswith("> **Official GGUF")
+                    or line.startswith("> **Running on CUDA")
+                    or line.startswith("## ")
+                    or line.strip() == "---"
+                ):
+                    anchor = i
+                    break
+        if anchor is None:
+            body = f"{body.rstrip()}\n\n{cta}\n"
+        else:
+            before = "\n".join(cta_lines[:anchor]).rstrip("\n")
+            after = "\n".join(cta_lines[anchor:])
+            body = f"{before}\n\n{cta}\n\n{after}"
+    return body
+
+
 def _solo_lab_support_callout(
     hf_namespace: str = DEFAULT_HF_NAMESPACE,
     *,
     base_model: str | None = None,
+    repo_or_model_id: str = "",
 ) -> str:
-    """Compact 3-bullet above-the-fold Like/Follow + <10 GiB Compact + CLI CTA."""
-    _ = base_model
-    colab_url = (
-        "https://colab.research.google.com/github/mrAndreyIsachenko/"
-        "tenet-lab/blob/main/notebooks/tenet_1click_colab_t4.ipynb"
-    )
-    follow_cta = (
-        f"[follow @tenet-lab](https://huggingface.co/tenet-lab) & "
-        f"[follow @{hf_namespace}]({_hf_url(hf_namespace)})"
-        if hf_namespace != "tenet-lab"
-        else "[follow @tenet-lab](https://huggingface.co/tenet-lab)"
-    )
-    return (
-        f"- ❤️ **Independent 1-person research lab** — click **Like** above, {follow_cta}\n"
-        f"- 🗜️ **Need `<10 GiB` for 12–16 GB GPU / 16 GB Mac?** "
-        f"[Qwen3.6-16B-A3B (`9.7 GiB`)]"
-        f"(https://huggingface.co/tenet-lab/Tenet-Qwen3.6-16B-A3B-Compact-Terse-Unslop-v4-GGUF)"
-        f" · [Gemma-4-14B-A4B (`9.7 GiB`)]"
-        f"(https://huggingface.co/tenet-lab/Tenet-Gemma-4-14B-A4B-Compact-Terse-Unslop-v4-GGUF)"
-        f" · [Qwen3.5-4B (`2.6 GiB`)]"
-        f"(https://huggingface.co/tenet-lab/Tenet-Qwen3.5-4B-Terse-Unslop-v4-GGUF)\n"
-        f"- ⚡ **CLI & Offline AppSec (`pip install tenet-lab`):** "
-        f"[⭐ GitHub](https://github.com/mrAndreyIsachenko/tenet-lab) · "
-        f"[tenet-lab.org](https://tenet-lab.org) · "
-        f"[Foundry](https://foundry.tenet-lab.org) · "
-        f"[PyPI](https://pypi.org/project/tenet-lab/) · "
-        f"[Colab]({colab_url})\n\n"
+    """Return the canonical above-the-fold Tenet CTA block."""
+    _ = hf_namespace
+    return build_tenet_cta_block(
+        repo_or_model_id or (base_model or ""),
+        include_compact_v4_links=True,
     )
 
 
@@ -2132,8 +2378,10 @@ def generate_tenet_gguf_model_card(
         open_evals_section = f"""
 ## OpenEvals summary
 
-Scores measured on the parent FP8 checkpoint (`{parent_repo}`); the CKA-quant
-ladder below retains these within measurement noise:
+Scores measured on the parent BF16 checkpoint (`{parent_repo}`, 0-shot chat on
+IFEval `n=541` & MATH-500 `n=500`, 5-shot GSM8K `n=1,319`, 0-shot GPQA Diamond
+`n=198`, 5-shot MMLU-Pro `n=1,008`); the CKA-quant ladder below retains these
+within measurement noise:
 
 | Benchmark | Score |
 | --- | --- |
@@ -2192,7 +2440,9 @@ ladder below retains these within measurement noise:
 > Older runtimes will fail to load these GGUF files.
 """
 
-    support_callout = _solo_lab_support_callout(hf_namespace, base_model=resolved_base_model)
+    support_callout = _solo_lab_support_callout(
+        hf_namespace, base_model=resolved_base_model, repo_or_model_id=resolved_repo
+    )
     pipeline_tag = "image-text-to-text" if has_mmproj else "text-generation"
     multimodal_quickstart = ""
     if has_mmproj:
@@ -2203,6 +2453,22 @@ Multimodal (vision) inference with the projector:
 llama-mtmd-cli -m ./{file_stem}-Q4_K_M.gguf \\
     --mmproj ./{mmproj_filename} -ngl 99 -c 16384 -cnv
 ```
+"""
+    is_reasoning_family = any(
+        marker in f"{parent_model_id} {resolved_base_model} {resolved_repo}".lower()
+        for marker in ("qwen3", "qwen4", "gemma-4", "gemma4", "deepseek-r1")
+    )
+    sampling_note = ""
+    if is_reasoning_family:
+        sampling_note = """
+### Recommended Sampling (Important for Reasoning / CoT)
+
+- **Thinking ON (`--reasoning on`):** `temperature = 1.0`, `top_p = 0.95`, `top_k = 20`,
+  **`repeat_penalty = 1.0` (`--repeat-penalty 1.0`)**. Do **not** set `repeat_penalty > 1.0`
+  (e.g. Ollama/llama.cpp legacy `1.1`) — penalizing repeated symbols and option tokens
+  destabilizes long-CoT self-verification and causes runaway 64k-token loops on GPQA / MMLU-Pro.
+- **Thinking OFF (`--reasoning off`):** `temperature = 0.7`, `top_p = 0.8`, `top_k = 20`,
+  `repeat_penalty = 1.0`.
 """
     datasets_block = _datasets_frontmatter_block(hf_namespace)
     return f"""---
@@ -2219,6 +2485,8 @@ quantized_by: {hf_namespace}
 ---
 
 # {resolved_repo}
+
+{build_tenet_badge_line(infer_tenet_collection_version(resolved_repo, default="v2"))}
 
 Official llama.cpp GGUF quantizations of
 **[{parent_model_id}]({_hf_url(parent_repo)})** — the Tenet
@@ -2249,9 +2517,9 @@ ollama run hf.co/{gguf_repo_id}:Q4_K_M
 ```
 
 ```bash
-llama-cli -hf {gguf_repo_id}:Q4_K_M -ngl 99 -c 16384 -cnv
+llama-cli -hf {gguf_repo_id}:Q4_K_M -ngl 99 -c 16384 --repeat-penalty 1.0 -cnv
 ```
-{multimodal_quickstart}
+{multimodal_quickstart}{sampling_note}
 LM Studio: search for **{resolved_repo}** and pick the quantization that
 fits your VRAM budget.
 {mlx_note}{inkling_note}
@@ -2363,7 +2631,9 @@ def generate_tenet_mlx_model_card(
 
     model_index_block = render_model_index_yaml(resolved_repo, metrics) if metrics else ""
     model_index_frontmatter = f"{model_index_block}\n" if model_index_block else ""
-    support_callout = _solo_lab_support_callout(hf_namespace, base_model=resolved_base_model)
+    support_callout = _solo_lab_support_callout(
+        hf_namespace, base_model=resolved_base_model, repo_or_model_id=resolved_repo
+    )
 
     if vlm_flag:
         quickstart_block = f"""### MLX VLM (Apple Silicon)
@@ -2471,6 +2741,8 @@ quantized_by: {hf_namespace}
 ---
 
 # {resolved_repo}
+
+{build_tenet_badge_line(infer_tenet_collection_version(resolved_repo, default="v2"))}
 
 Official MLX 4-bit conversion of
 **[{parent_model_id}]({_hf_url(parent_repo)})** — the Tenet *Lancet*-engine
@@ -2840,3 +3112,24 @@ tenet {base_model} --preset {preset} --export-lora --lora-format {lora_format}
 {citation_block}"""
 
     return frontmatter + "---\n\n" + body
+
+
+def _with_unified_card_chrome(fn: Any) -> Any:
+    """Wrap a card generator so it always emits the canonical v4 header chrome."""
+
+    @functools.wraps(fn)
+    def wrapper(*args: Any, **kwargs: Any) -> str:
+        body = fn(*args, **kwargs)
+        repo_or_model_id = (
+            args[0] if args else kwargs.get("model_id") or kwargs.get("parent_model_id") or ""
+        )
+        return apply_unified_tenet_card_chrome(body, repo_or_model_id=str(repo_or_model_id))
+
+    return wrapper
+
+
+generate_tenet_model_card = _with_unified_card_chrome(generate_tenet_model_card)
+generate_tenet_gguf_model_card = _with_unified_card_chrome(generate_tenet_gguf_model_card)
+generate_tenet_mlx_model_card = _with_unified_card_chrome(generate_tenet_mlx_model_card)
+generate_community_tenet_model_card = _with_unified_card_chrome(generate_community_tenet_model_card)
+generate_community_tenet_lora_card = _with_unified_card_chrome(generate_community_tenet_lora_card)
