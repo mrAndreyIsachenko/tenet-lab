@@ -2835,6 +2835,13 @@ def generate_community_tenet_model_card(
             "weights are left untouched by the surgery — only attention/MLP surgical "
             "layers are modified, so frozen routers behave exactly as in the base model."
         )
+        capability_notes.append(
+            "**Kernel Hub MoE acceleration (`CUDA` / `Metal`):** speed up `transformers` "
+            "decode and prefill on compacted or non-power-of-2 MoEs with "
+            "[`tenet-lab/compact-moe`](https://huggingface.co/kernels/tenet-lab/compact-moe) "
+            '(`pip install "tenet-lab[kernels]"` -> '
+            "`from sml.kernels import kernelize_compact_moe; kernelize_compact_moe(model)`)."
+        )
     if has_mtp:
         capability_notes.append(
             "**MTP co-projection:** the multi-token-prediction drafter heads were "

@@ -1,0 +1,47 @@
+name: Build Hub Kernels
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel:
+        description: 'Kernel package to build and upload'
+        type: choice
+        default: 'all'
+        options: ['all', 'quant_snap_lancet', 'compact_moe']
+      flavor:
+        description: 'HF Jobs CPU flavor'
+        type: choice
+        default: 'cpu-xl'
+        options: ['cpu-upgrade', 'cpu-xl']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: huggingface/kernel-builder-job@main
+        with:
+          token: ${{ secrets.HF_TOKEN }}
+          namespace: tenet-lab
+          flavor: ${{ inputs.flavor || 'cpu-xl' }}
+          timeout: "21600"
+          script: |
+            set +x
+            set -euo pipefail
+            export HF_TOKEN="${{ secrets.HF_TOKEN }}"
+            export GIT_LFS_SKIP_SMUDGE=1
+            git clone "${{ github.server_url }}/${{ github.repository }}" repo
+            cd repo
+            git checkout "${{ github.sha }}"
+            if [ "${{ inputs.kernel }}" = "all" ]; then
+              kernels=(quant_snap_lancet compact_moe)
+            else
+              kernels=("${{ inputs.kernel }}")
+            fi
+            for k in "${kernels[@]}"; do
+              pushd "kernels/$k"
+              kernel-builder build-and-upload --max-jobs 4 --cores 8
+              popd
+            done

@@ -2,8 +2,10 @@
 
 from sml.kernels.hub_ops import (
     COMPACT_MOE_REPO_ID,
+    COMPACT_MOE_REVISION,
     COMPACT_MOE_VERSION,
     HUB_KERNEL_REPO_ID,
+    HUB_KERNEL_REVISION,
     HUB_KERNEL_VERSION,
     compact_moe_forward,
     fused_moe_quant_snap_lancet_inplace,
@@ -34,8 +36,10 @@ __all__ = [
     "TritonRMSNormFunction",
     "TritonSwiGLUFunction",
     "HUB_KERNEL_REPO_ID",
+    "HUB_KERNEL_REVISION",
     "HUB_KERNEL_VERSION",
     "COMPACT_MOE_REPO_ID",
+    "COMPACT_MOE_REVISION",
     "COMPACT_MOE_VERSION",
     "compact_moe_forward",
     "fused_moe_quant_snap_lancet_inplace",

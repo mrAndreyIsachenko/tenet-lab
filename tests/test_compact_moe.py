@@ -587,3 +587,60 @@ def test_kernelize_is_idempotent_on_explicit_backend() -> None:
     info = kernelize_compact_moe(model, prefer_hub=False)
     assert info["patched_modules"] == 0
     assert info["expert_counts"] == [13]
+
+
+# ---------------------------------------------------------------------------
+# Kernel Hub workflow, revision pinning, opt-out and model-card documentation
+# ---------------------------------------------------------------------------
+def test_build_kernels_workflow_contract() -> None:
+    import yaml
+
+    workflow_path = REPO_ROOT / ".github" / "workflows" / "build-kernels.yml"
+    raw = workflow_path.read_text()
+    workflow = yaml.safe_load(raw)
+    job = workflow["jobs"]["build"]
+    step = job["steps"][0]
+    assert step["uses"] == "huggingface/kernel-builder-job@main"
+    assert step["with"]["namespace"] == "tenet-lab"
+    script = step["with"]["script"]
+    assert script.index("set +x") < script.index("HF_TOKEN")
+
+
+def test_hub_kernel_revisions_are_pinned_commit_shas() -> None:
+    import re
+
+    from sml.kernels import COMPACT_MOE_REVISION, HUB_KERNEL_REVISION
+
+    for revision in (HUB_KERNEL_REVISION, COMPACT_MOE_REVISION):
+        assert re.fullmatch(r"[0-9a-f]{40}", revision), revision
+
+
+def test_trust_remote_kernels_opt_out_skips_hub(monkeypatch: pytest.MonkeyPatch) -> None:
+    called: list[tuple[Any, ...]] = []
+
+    def fake_get_kernel(*args: Any, **kwargs: Any) -> Any:
+        called.append((args, kwargs))
+        return object()
+
+    fake_mod = type(sys)("kernels")
+    fake_mod.get_kernel = fake_get_kernel  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "kernels", fake_mod)
+    monkeypatch.setenv("TENET_TRUST_REMOTE_KERNELS", "0")
+    load_compact_moe_kernel(prefer_hub=True)
+    assert called == []
+
+
+def test_community_model_card_documents_compact_moe_kernel() -> None:
+    from sml.hub.model_card import generate_community_tenet_model_card
+
+    moe_card = generate_community_tenet_model_card(
+        "tenet-lab/demo-compact-moe", "Qwen/Qwen3.6-35B-A3B", is_moe=True
+    )
+    assert "https://huggingface.co/kernels/tenet-lab/compact-moe" in moe_card
+    assert "kernelize_compact_moe(model)" in moe_card
+
+    dense_card = generate_community_tenet_model_card(
+        "tenet-lab/demo-dense", "Qwen/Qwen3.6-35B-A3B", is_moe=False
+    )
+    assert "kernelize_compact_moe(model)" not in dense_card
+    assert "kernels/tenet-lab/compact-moe" not in dense_card

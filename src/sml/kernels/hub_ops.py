@@ -15,6 +15,7 @@ import torch
 
 HUB_KERNEL_REPO_ID = "tenet-lab/quant-snap-lancet"
 HUB_KERNEL_VERSION = 1
+HUB_KERNEL_REVISION = "91c9d03f4c952eac5893920dce71df311ac9c42a"
 
 _SNAP_THRESHOLDS = (0.25, 0.75, 1.25, 1.75, 2.5, 3.5, 5.0)
 _SNAP_STEPS = (0.5, 0.5, 0.5, 0.5, 1.0, 1.0, 2.0)
@@ -111,17 +112,26 @@ def _repo_checkout_path() -> Path:
     )
 
 
+def _remote_kernels_allowed() -> bool:
+    """Return whether remote Hub kernel code may be fetched and executed."""
+    if os.environ.get("HF_HUB_OFFLINE", "").strip().lower() in ("1", "true", "yes"):
+        return False
+    return os.environ.get("TENET_TRUST_REMOTE_KERNELS", "1").strip().lower() not in (
+        "0",
+        "false",
+        "no",
+    )
+
+
 @functools.lru_cache(maxsize=2)
-def load_quant_snap_lancet_kernel(*, prefer_hub: bool = True) -> Any:
-    """Load the quant-snap-lancet kernel (Hub -> repo checkout -> fallback)."""
-    offline = os.environ.get("HF_HUB_OFFLINE", "").strip().lower() in ("1", "true", "yes")
-    if prefer_hub and not offline:
+def _load_quant_snap_cached(allow_hub: bool) -> Any:
+    if allow_hub:
         try:
             import kernels as hub_kernels  # type: ignore[import-not-found]
 
             return hub_kernels.get_kernel(
                 HUB_KERNEL_REPO_ID,
-                version=HUB_KERNEL_VERSION,
+                revision=HUB_KERNEL_REVISION,
                 trust_remote_code=[HUB_KERNEL_REPO_ID],
             )
         except Exception:
@@ -135,6 +145,12 @@ def load_quant_snap_lancet_kernel(*, prefer_hub: bool = True) -> Any:
             spec.loader.exec_module(module)
             return module
     return _FALLBACK_MODULE
+
+
+def load_quant_snap_lancet_kernel(*, prefer_hub: bool = True) -> Any:
+    """Load the quant-snap-lancet kernel (Hub -> repo checkout -> fallback)."""
+    allow_hub = bool(prefer_hub) and _remote_kernels_allowed()
+    return _load_quant_snap_cached(allow_hub)
 
 
 def orthonormalize_directions_matrix(
@@ -230,6 +246,7 @@ def fused_moe_quant_snap_lancet_inplace(
 # ---------------------------------------------------------------------------
 COMPACT_MOE_REPO_ID = "tenet-lab/compact-moe"
 COMPACT_MOE_VERSION = 1
+COMPACT_MOE_REVISION = "7bc9f86d92a60c6822acb2510900bb42f3c38720"
 
 
 def _fallback_act(x: torch.Tensor, act_kind: str) -> torch.Tensor:
@@ -325,16 +342,14 @@ def _compact_moe_checkout_path() -> Path:
 
 
 @functools.lru_cache(maxsize=2)
-def load_compact_moe_kernel(*, prefer_hub: bool = True) -> Any:
-    """Load the compact MoE kernel (Hub -> repo checkout -> pure-torch fallback)."""
-    offline = os.environ.get("HF_HUB_OFFLINE", "").strip().lower() in ("1", "true", "yes")
-    if prefer_hub and not offline:
+def _load_compact_moe_cached(allow_hub: bool) -> Any:
+    if allow_hub:
         try:
             import kernels as hub_kernels  # type: ignore[import-not-found]
 
             return hub_kernels.get_kernel(
                 COMPACT_MOE_REPO_ID,
-                version=COMPACT_MOE_VERSION,
+                revision=COMPACT_MOE_REVISION,
                 trust_remote_code=[COMPACT_MOE_REPO_ID],
             )
         except Exception:
@@ -351,6 +366,12 @@ def load_compact_moe_kernel(*, prefer_hub: bool = True) -> Any:
         except Exception:
             pass
     return _FALLBACK_COMPACT_MOE_MODULE
+
+
+def load_compact_moe_kernel(*, prefer_hub: bool = True) -> Any:
+    """Load the compact MoE kernel (Hub -> repo checkout -> pure-torch fallback)."""
+    allow_hub = bool(prefer_hub) and _remote_kernels_allowed()
+    return _load_compact_moe_cached(allow_hub)
 
 
 def compact_moe_forward(
