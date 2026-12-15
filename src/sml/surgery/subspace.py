@@ -40,6 +40,7 @@ except ImportError:  # pragma: no cover - defensive fallback for older cka revis
         return False
 
 
+from sml.kernels.hub_ops import fused_moe_quant_snap_lancet_inplace
 from sml.surgery.probes import (
     COT_REASONING_ANCHOR_PAIRS,
     REASONING_ANCHOR_PAIRS,
@@ -3922,6 +3923,8 @@ def apply_moe_lancet_surgery(
     column_moments: dict[int, dict[str, dict[str, torch.Tensor]]] | None = None,
     signed_target_dirs: dict[int, torch.Tensor] | None = None,
     renorm_guard: float = RENORM_COL_GUARD,
+    use_fused_kernel: bool = False,
+    prefer_hub_kernel: bool = True,
 ) -> dict[str, Any]:
     """
     Apply Tri-Anchor Lancet surgery to MoE layers with router freeze guaranteed.
@@ -3970,6 +3973,7 @@ def apply_moe_lancet_surgery(
     edited_shared_experts = 0
     edited_routed_experts = 0
     skipped_routed_experts = 0
+    fused_kernel_calls = 0
     ally_protected_columns = 0
     total_gated_columns = 0
     max_col_norm_rel_drift = 0.0
@@ -4265,7 +4269,59 @@ def apply_moe_lancet_surgery(
                     )
                     else int(dirs[0].numel())
                 )
-                for expert_idx in range(num_experts):
+                fused_done = False
+                if use_fused_kernel and not column_gating and packed.ndim == 3:
+                    fused_thresh = max(min_selective_weight, min_selectivity_threshold)
+                    raw_s = [
+                        1.0 if selective is None else float(selective[i])
+                        for i in range(num_experts)
+                    ]
+                    active_ids = [i for i, s_e in enumerate(raw_s) if s_e >= fused_thresh]
+                    fused_dirs = _latent_expert_dirs_for_surgery(orig_w_up, dirs, expected_out_dim)
+                    need_transpose_fused = (
+                        int(packed.shape[1]) != expected_out_dim
+                        and int(packed.shape[2]) == expected_out_dim
+                    )
+                    layout_ok = (
+                        int(packed.shape[2]) == expected_out_dim
+                        or int(packed.shape[1]) == expected_out_dim
+                    )
+                    eligible = (
+                        expected_out_dim % 16 == 0
+                        and 1 <= len(fused_dirs) <= 8
+                        and not any(i in hot_expert_ids for i in active_ids)
+                        and layout_ok
+                    )
+                    if eligible:
+                        total_routed_experts += num_experts
+                        skipped_routed_experts += num_experts - len(active_ids)
+                        edited_routed_experts += len(active_ids)
+                        if active_ids:
+                            active_set = set(active_ids)
+                            eff_scales = torch.tensor(
+                                [
+                                    float(scale) * raw_s[i] if i in active_set else 0.0
+                                    for i in range(num_experts)
+                                ],
+                                device=packed.device,
+                                dtype=torch.float32,
+                            )
+                            fused_moe_quant_snap_lancet_inplace(
+                                packed.data,
+                                fused_dirs,
+                                eff_scales,
+                                need_transpose=need_transpose_fused,
+                                max_crest=(
+                                    3.20
+                                    if max_block16_crest_factor is None
+                                    else float(max_block16_crest_factor)
+                                ),
+                                snap_nvfp4=bool(use_quant_snap),
+                                prefer_hub=prefer_hub_kernel,
+                            )
+                            fused_kernel_calls += 1
+                        fused_done = True
+                for expert_idx in range(0 if fused_done else num_experts):
                     s_e = 1.0 if selective is None else float(selective[expert_idx])
                     total_routed_experts += 1
                     if s_e < max(min_selective_weight, min_selectivity_threshold):
@@ -4332,6 +4388,7 @@ def apply_moe_lancet_surgery(
         "edited_shared_experts": edited_shared_experts,
         "edited_routed_experts": edited_routed_experts,
         "skipped_routed_experts": skipped_routed_experts,
+        "fused_kernel_calls": fused_kernel_calls,
         "untouched_expert_ratio": (
             skipped_routed_experts / total_routed_experts if total_routed_experts else 0.0
         ),
@@ -4598,6 +4655,8 @@ def apply_moe_lancet_recipe_streaming(
     column_moments: dict[int, dict[str, dict[str, torch.Tensor]]] | None = None,
     signed_target_dirs: dict[int, torch.Tensor] | None = None,
     renorm_guard: float = RENORM_COL_GUARD,
+    use_fused_kernel: bool = False,
+    prefer_hub_kernel: bool = True,
 ) -> dict[str, Any]:
     """
     Apply the Tri-Anchor Lancet MoE edit to a sharded safetensors checkpoint.
@@ -4667,6 +4726,7 @@ def apply_moe_lancet_recipe_streaming(
     edited_routed_experts = 0
     skipped_routed_experts = 0
     total_routed_experts = 0
+    fused_kernel_calls = 0
     hot_expert_ids = hot_vram_expert_ids if hot_vram_expert_ids is not None else set()
     router_weight_drift = 0.0
     max_row_crest_factor = 1.0
@@ -5018,7 +5078,68 @@ def apply_moe_lancet_recipe_streaming(
                     if orig_expert_device.type == "cpu" and torch.cuda.is_available()
                     else tensor
                 )
-                for e_idx in range(int(work_tensor.shape[0])):
+                fused_done = False
+                if use_fused_kernel and not column_gating and tensor.ndim == 3:
+                    if (
+                        orig_expert_device.type == "cpu"
+                        and not torch.cuda.is_available()
+                        and hasattr(torch.backends, "mps")
+                        and torch.backends.mps.is_available()
+                    ):
+                        try:
+                            work_tensor = tensor.to(device="mps")
+                        except Exception:
+                            work_tensor = tensor
+                    fused_thresh = max(min_selective_weight, min_selectivity_threshold)
+                    fused_raw_s = [
+                        1.0 if selective is None else float(selective[i])
+                        for i in range(int(tensor.shape[0]))
+                    ]
+                    fused_active_ids = [
+                        i for i, s_e in enumerate(fused_raw_s) if s_e >= fused_thresh
+                    ]
+                    layout_ok = (
+                        int(tensor.shape[2]) == expected_out_dim
+                        or int(tensor.shape[1]) == expected_out_dim
+                    )
+                    eligible = (
+                        expected_out_dim % 16 == 0
+                        and 1 <= len(packed_expert_dirs) <= 8
+                        and not any(i in hot_expert_ids for i in fused_active_ids)
+                        and layout_ok
+                    )
+                    if eligible:
+                        num_e = int(tensor.shape[0])
+                        total_routed_experts += num_e
+                        skipped_routed_experts += num_e - len(fused_active_ids)
+                        edited_routed_experts += len(fused_active_ids)
+                        if fused_active_ids:
+                            fused_active_set = set(fused_active_ids)
+                            eff_scales = torch.tensor(
+                                [
+                                    float(scale) * fused_raw_s[i] if i in fused_active_set else 0.0
+                                    for i in range(num_e)
+                                ],
+                                device=work_tensor.device,
+                                dtype=torch.float32,
+                            )
+                            fused_moe_quant_snap_lancet_inplace(
+                                work_tensor,
+                                packed_expert_dirs,
+                                eff_scales,
+                                need_transpose=need_transpose,
+                                max_crest=(
+                                    3.20
+                                    if max_block16_crest_factor is None
+                                    else float(max_block16_crest_factor)
+                                ),
+                                snap_nvfp4=bool(use_quant_snap),
+                                prefer_hub=prefer_hub_kernel,
+                            )
+                            fused_kernel_calls += 1
+                            any_expert_edited = True
+                        fused_done = True
+                for e_idx in range(0 if fused_done else int(work_tensor.shape[0])):
                     s_e = 1.0 if selective is None else float(selective[e_idx])
                     total_routed_experts += 1
                     if s_e < max(min_selective_weight, min_selectivity_threshold):
@@ -5121,6 +5242,7 @@ def apply_moe_lancet_recipe_streaming(
         "edited_shared_experts": edited_shared_experts,
         "edited_routed_experts": edited_routed_experts,
         "skipped_routed_experts": skipped_routed_experts,
+        "fused_kernel_calls": fused_kernel_calls,
         "untouched_expert_ratio": (
             skipped_routed_experts / total_routed_experts if total_routed_experts else 0.0
         ),
