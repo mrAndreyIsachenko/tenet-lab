@@ -6,6 +6,7 @@ without a GPU because every heavy dependency is imported inside GPU functions.
 
 from __future__ import annotations
 
+import contextlib
 import gc
 import hashlib
 import json
@@ -283,22 +284,40 @@ def _comp_token_acc(model: Any, tokenizer: Any, n_gsm: int, n_hum: int) -> tuple
     return (gsm_hits / max(1, gsm_tot), hum_hits / max(1, hum_tot))
 
 
+def resolve_dissociation_eval_limits(*, smoke: bool, limit: int) -> dict[str, int]:
+    """Resolve full pre-registered eval counts instead of the legacy n=6 cap."""
+    return {
+        "mmlu_n": 2 if smoke else (limit or 1008),
+        "gsm_tok_n": 2 if smoke else (limit or 200),
+        "hum_tok_n": 2 if smoke else (limit or 164),
+        "gsm_gen_n": 1 if smoke else (limit or 1319),
+        "hum_gen_n": 1 if smoke else (limit or 164),
+        "max_new_tokens": 96 if smoke else 384,
+    }
+
+
 def _score_mem_and_comp(
     model: Any, tokenizer: Any, bpb_wiki: float, bpb_code: float, smoke: bool, limit: int
-) -> dict[str, float]:
-    mmlu = _mmlu(model, tokenizer, 2 if smoke else (limit or 560))
-    gsm_tok, hum_tok = _comp_token_acc(
-        model, tokenizer, 2 if smoke else (limit or 200), 2 if smoke else (limit or 164)
-    )
-    n_gen, max_new = (1 if smoke else min(limit or 6, 6)), (96 if smoke else 160)
-    gsm8k = _code_acc(model, tokenizer, "gsm8k", n_gen, max_new)
-    human = _code_acc(model, tokenizer, "humaneval", n_gen, max_new)
+) -> dict[str, Any]:
+    study = _study()
+    lim = resolve_dissociation_eval_limits(smoke=smoke, limit=limit)
+    mmlu = _mmlu(model, tokenizer, lim["mmlu_n"])
+    gsm_tok, hum_tok = _comp_token_acc(model, tokenizer, lim["gsm_tok_n"], lim["hum_tok_n"])
+    gsm8k = _code_acc(model, tokenizer, "gsm8k", lim["gsm_gen_n"], lim["max_new_tokens"])
+    human = _code_acc(model, tokenizer, "humaneval", lim["hum_gen_n"], lim["max_new_tokens"])
     return {
         "mmlu_acc": float(mmlu),
         "gsm_tok_acc": float(gsm_tok),
         "hum_tok_acc": float(hum_tok),
         "gsm8k_acc": float(gsm8k),
         "humaneval_acc": float(human),
+        "mmlu_ci95": study.bootstrap_binomial_ci95(int(round(mmlu * lim["mmlu_n"])), lim["mmlu_n"]),
+        "gsm8k_ci95": study.bootstrap_binomial_ci95(
+            int(round(gsm8k * lim["gsm_gen_n"])), lim["gsm_gen_n"]
+        ),
+        "humaneval_ci95": study.bootstrap_binomial_ci95(
+            int(round(human * lim["hum_gen_n"])), lim["hum_gen_n"]
+        ),
         "bpb_wiki": float(bpb_wiki),
         "bpb_code": float(bpb_code),
         "mem_score": float(0.80 * mmlu + 0.20 * math.exp(-max(0.0, bpb_wiki))),
@@ -578,7 +597,11 @@ def _server(binary: Path, model: Path, port: int) -> subprocess.Popen[str]:
 
 
 def _run_systems(
-    paths: dict[str, Path], output_dir: Path, llama_dir: Path, smoke: bool
+    paths: dict[str, Path],
+    output_dir: Path,
+    llama_dir: Path,
+    smoke: bool,
+    unsanitized_compact_gguf: str = "",
 ) -> dict[str, Any]:
     study = _study()
     results: dict[str, Any] = {"alpha_mtp_ratio": 0.0}
@@ -625,6 +648,23 @@ def _run_systems(
         )
     else:
         results["delta_bpb_32k"] = float("inf")
+    unsanitized_path = Path(unsanitized_compact_gguf) if unsanitized_compact_gguf else None
+    if unsanitized_path is not None and unsanitized_path.is_file():
+        bpb_unsan = _llama_bpb(
+            llama_dir,
+            unsanitized_path,
+            corpus,
+            contexts,
+            total_ctx_tokens,
+            tok_per_byte,
+        )
+        results["long_ctx_bpb_unsanitized"] = {str(k): v for k, v in bpb_unsan.items()}
+        if contexts and contexts[0] in bpb_unsan and contexts[-1] in bpb_unsan:
+            results["delta_bpb_32k_unsanitized"] = float(
+                bpb_unsan[contexts[-1]] - bpb_unsan[contexts[0]]
+            )
+        else:
+            results["delta_bpb_32k_unsanitized"] = float("inf")
 
     dirs = [paths["gguf_35b"], paths["gguf_16b"], paths["gguf_12b"]]
     shard1s = [s for s in (_shard(d, 1) for d in dirs) if s is not None][:3]
@@ -675,14 +715,37 @@ def _run_systems(
                 servers.append(_server(binary, pool_shards[index], 8091 + index))
             for index in range(3):
                 _wait_ready(8091 + index)
+
+            def _slice_for(index: int, width: int = 1536) -> str:
+                if index == 0 or len(text) <= width + 512:
+                    return text[:width]
+                stride = max(width, (len(text) - width) // 4)
+                start = min(index * stride, max(0, len(text) - width))
+                return text[start : start + width]
+
+            latencies_ms: list[float] = []
+
+            def _timed_request(port: int, prompt: str) -> float:
+                started = time.perf_counter()
+                value = _request(port, prompt, n_predict)
+                latencies_ms.append((time.perf_counter() - started) * 1000.0)
+                return value
+
             with ThreadPoolExecutor(max_workers=3) as executor:
                 futures = [
-                    executor.submit(_request, 8091 + index, text[:1536], n_predict)
+                    executor.submit(_timed_request, 8091 + index, _slice_for(index + 1))
                     for index in range(3)
                 ]
                 per_stream = sum(future.result() for future in futures) / 3.0
                 results["tok_per_s_concurrent_per_stream"] = float(per_stream)
                 results["tok_per_s_concurrent_aggregate"] = float(per_stream * 3.0)
+            ordered = sorted(latencies_ms)
+            if ordered:
+                p50_idx = min(len(ordered) - 1, int(0.50 * (len(ordered) - 1)))
+                p99_idx = min(len(ordered) - 1, int(math.ceil(0.99 * (len(ordered) - 1))))
+                results["latency_p50_ms"] = float(ordered[p50_idx])
+                results["latency_p99_ms"] = float(ordered[p99_idx])
+                results["request_latencies_ms"] = [float(x) for x in ordered]
             tok_s[3] = _request(8091, text[512:1536], n_predict)
             pss_snapshots = [
                 Path(f"/proc/{process.pid}/smaps").read_text(encoding="utf-8", errors="ignore")
@@ -709,6 +772,36 @@ def _run_systems(
     return results
 
 
+def _eval_reference_family_bpb(
+    model_dir: str, mixed: str, wiki: str, code: str, smoke: bool
+) -> dict[str, float]:
+    """Evaluate a BF16 reference family directly on corpus/wiki/code BPB."""
+    path = Path(model_dir)
+    if not model_dir or not path.is_dir():
+        return {}
+    from sml.surgery.qwen4_compact import offload_qwen4_ple_to_cpu
+
+    tokenizer, model = _load_model(path)
+    with contextlib.suppress(Exception):
+        offload_qwen4_ple_to_cpu(model)
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            _move_non_ple_to_device(model, "cuda")
+    except Exception:
+        pass
+    max_win = 2 if smoke else 128
+    try:
+        return {
+            "corpus": float(_bpb(model, tokenizer, mixed, max_win)),
+            "wiki": float(_bpb(model, tokenizer, wiki, max_win)),
+            "code": float(_bpb(model, tokenizer, code, max_win)),
+        }
+    finally:
+        _free(model)
+
+
 def run_engram_v5_gpu_pipeline(
     *,
     output_dir: Path,
@@ -725,6 +818,9 @@ def run_engram_v5_gpu_pipeline(
     mint_12b: bool,
     baseline_metrics: dict[str, Any],
     qwen36_eval: dict[str, Any] | None,
+    qwen36_bf16_dir: str = "",
+    gemma4_bf16_dir: str = "",
+    unsanitized_compact_gguf: str = "",
 ) -> dict[str, Any]:
     """Run the H24-H26 GPU gates; every step resumes from its JSON artifact."""
     import torch
@@ -762,6 +858,8 @@ def run_engram_v5_gpu_pipeline(
 
     step_bpb = _read_json(step_bpb_path) or {}
     step_dd = _read_json(step_dd_path) or {}
+    step_pareto_path = output_dir / "step_pareto.json"
+    pareto = _read_json(step_pareto_path) or {"qwen4": {}, "qwen36": {}}
 
     if "bpb" in steps:
         skip_bpb = bool(
@@ -814,6 +912,13 @@ def run_engram_v5_gpu_pipeline(
                 },
                 profile_path,
             )
+            qwen36_bf16 = _eval_reference_family_bpb(qwen36_bf16_dir, mixed, wiki, code, smoke)
+            if qwen36_bf16:
+                qwen36_payload: Any = qwen36_bf16
+                pareto["qwen36_eval_mode"] = "bf16_direct"
+            else:
+                qwen36_payload = _qwen36_bpb(qwen36_eval, wiki, tokenizer)
+                pareto["qwen36_eval_mode"] = "q4_extrapolated"
             step_bpb = {
                 "qwen4_256": {
                     "corpus": bpb_256_corpus,
@@ -821,9 +926,14 @@ def run_engram_v5_gpu_pipeline(
                     "code": bpb_256_code,
                 },
                 "qwen4_ple0": {"wiki": bpb_ple0_wiki, "code": bpb_ple0_code},
-                "qwen36": _qwen36_bpb(qwen36_eval, wiki, tokenizer),
+                "qwen36": qwen36_payload,
             }
+            if Path(gemma4_bf16_dir).is_dir():
+                gemma4_bpb = _eval_reference_family_bpb(gemma4_bf16_dir, mixed, wiki, code, smoke)
+                if gemma4_bpb:
+                    step_bpb["gemma4_26b"] = gemma4_bpb
             _save_json(step_bpb_path, step_bpb)
+            _save_json(step_pareto_path, pareto)
             if need_dissociation and not step_dd:
                 print(
                     "[engram_v5] starting step dissociation (2x2 base/ple0/static-112)", flush=True
@@ -845,6 +955,12 @@ def run_engram_v5_gpu_pipeline(
                 route_scores = _score_mem_and_comp(
                     model, tokenizer, bpb_route_wiki, bpb_route_code, smoke, limit
                 )
+                with study.zero_qwen4_ple_gates(model):
+                    bpb_crossed_wiki = _bpb(model, tokenizer, wiki, max_win)
+                    bpb_crossed_code = _bpb(model, tokenizer, code, max_win)
+                    crossed_scores = _score_mem_and_comp(
+                        model, tokenizer, bpb_crossed_wiki, bpb_crossed_code, smoke, limit
+                    )
                 assert ple_scores is not None
                 dd = study.compute_double_dissociation(
                     base_mem=base_scores["mem_score"],
@@ -854,18 +970,46 @@ def run_engram_v5_gpu_pipeline(
                     ple_ablation_mem=ple_scores["mem_score"],
                     ple_ablation_comp=ple_scores["comp_score"],
                 )
+                factorial_2x2: dict[str, Any] = {
+                    "base_ple_on_256": base_scores,
+                    "ple_off_256": ple_scores,
+                    "static_norm_112_ple_on": route_scores,
+                    "static_norm_112_ple_off": crossed_scores,
+                }
+                if paths["mat_16b"].exists():
+                    kd_tok, kd_model = _load_model(paths["mat_16b"])
+                    offload_qwen4_ple_to_cpu(kd_model)
+                    if torch.cuda.is_available():
+                        _move_non_ple_to_device(kd_model, "cuda")
+                    bpb_kd_on_wiki = _bpb(kd_model, kd_tok, wiki, max_win)
+                    bpb_kd_on_code = _bpb(kd_model, kd_tok, code, max_win)
+                    kd_ple_on = _score_mem_and_comp(
+                        kd_model, kd_tok, bpb_kd_on_wiki, bpb_kd_on_code, smoke, limit
+                    )
+                    with study.zero_qwen4_ple_gates(kd_model):
+                        bpb_kd_off_wiki = _bpb(kd_model, kd_tok, wiki, max_win)
+                        bpb_kd_off_code = _bpb(kd_model, kd_tok, code, max_win)
+                        kd_ple_off = _score_mem_and_comp(
+                            kd_model, kd_tok, bpb_kd_off_wiki, bpb_kd_off_code, smoke, limit
+                        )
+                    _free(kd_model)
+                    factorial_2x2["reap_kd_112_ple_on"] = kd_ple_on
+                    factorial_2x2["reap_kd_112_ple_off"] = kd_ple_off
                 step_dd = {
+                    "base": base_scores,
+                    "route_ablation": route_scores,
+                    "ple_ablation": ple_scores,
+                    "dd": dd,
                     "base_scores": base_scores,
                     "ple_scores": ple_scores,
                     "route_scores": route_scores,
                     "bpb_route": {"wiki": bpb_route_wiki, "code": bpb_route_code},
                     "double_dissociation": dd,
+                    "factorial_2x2": factorial_2x2,
                 }
                 _save_json(step_dd_path, step_dd)
             _free(model)
 
-    step_pareto_path = output_dir / "step_pareto.json"
-    pareto = _read_json(step_pareto_path) or {"qwen4": {}, "qwen36": {}}
     if "pareto" in steps:
         wiki, code = _load_eval_corpora(smoke)
         mixed = _load_mixed_corpus(paths, wiki, code)
@@ -952,13 +1096,30 @@ def run_engram_v5_gpu_pipeline(
                 else:
                     _free(model)
             _save_json(step_pareto_path, pareto)
-        qwen36_map = {int(kk): float(vv) for kk, vv in (step_bpb.get("qwen36") or {}).items()}
+        qwen36_raw = step_bpb.get("qwen36") or {}
+        if not pareto.get("qwen36_eval_mode"):
+            has_direct = any(isinstance(v, dict) for v in qwen36_raw.values())
+            pareto["qwen36_eval_mode"] = "bf16_direct" if has_direct else "q4_extrapolated"
+            _save_json(step_pareto_path, pareto)
+        qwen36_map: dict[int, float] = {}
+        for kk, vv in qwen36_raw.items():
+            try:
+                key = int(kk)
+            except (TypeError, ValueError):
+                continue
+            entry = vv if isinstance(vv, dict) else {"wiki": vv}
+            qwen36_map[key] = float(entry.get("corpus", entry.get("wiki", float("nan"))))
         qwen4_map: dict[int, float] = {}
+        qwen4_wiki_map: dict[int, float] = {}
         for kk, vv in (pareto.get("qwen4") or {}).items():
             entry = vv if isinstance(vv, dict) else {"wiki": vv}
             qwen4_map[int(kk)] = float(entry.get("corpus", entry.get("wiki", float("nan"))))
+            qwen4_wiki_map[int(kk)] = float(entry.get("wiki", float("nan")))
         baseline = qwen4_map.get(256) or 1e-9
         summary["qwen4_knee"] = study.select_pareto_knee(qwen4_map, baseline, epsilon=epsilon)
+        summary["qwen4_wiki_knee"] = study.select_pareto_knee(
+            qwen4_wiki_map, qwen4_wiki_map.get(256) or baseline, epsilon=epsilon
+        )
         summary["qwen36_knee"] = (
             study.select_pareto_knee(qwen36_map, qwen36_map.get(256) or 1e-9, epsilon=epsilon)
             if qwen36_map
@@ -971,7 +1132,13 @@ def run_engram_v5_gpu_pipeline(
         print(
             "[engram_v5] starting step systems (H25 mtp.0 + 32k ctx + H26 K=1..3 PSS)", flush=True
         )
-        systems = _run_systems(paths, output_dir, Path(llama_dir), smoke)
+        systems = _run_systems(
+            paths,
+            output_dir,
+            Path(llama_dir),
+            smoke,
+            unsanitized_compact_gguf=unsanitized_compact_gguf,
+        )
         _save_json(step_systems_path, systems)
 
     dd = (step_dd or {}).get("double_dissociation") or {}
@@ -991,6 +1158,7 @@ def run_engram_v5_gpu_pipeline(
         "pareto": str(step_pareto_path),
         "systems": str(step_systems_path),
     }
+    summary["qwen36_eval_mode"] = str(pareto.get("qwen36_eval_mode", ""))
     summary["verdict"] = study.evaluate_v5_hypotheses(summary)
     _save_json(output_dir / "summary.json", summary)
     return summary

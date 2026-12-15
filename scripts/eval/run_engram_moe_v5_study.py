@@ -19,6 +19,7 @@ import argparse
 import contextlib
 import json
 import math
+import random
 import re
 import sys
 from collections.abc import Iterator, Mapping, Sequence
@@ -65,6 +66,29 @@ def compute_bits_per_byte(ppl: float, num_tokens: int, num_utf8_bytes: int) -> f
     if num_utf8_bytes <= 0:
         raise ValueError(f"num_utf8_bytes must be > 0, got {num_utf8_bytes!r}")
     return (num_tokens / (num_utf8_bytes * math.log(2.0))) * math.log(ppl)
+
+
+def bootstrap_binomial_ci95(
+    successes: int,
+    total: int,
+    *,
+    n_boot: int = 1000,
+    seed: int = 42,
+) -> tuple[float, float]:
+    """Return a deterministic bootstrap 95% CI for a binomial proportion."""
+    if total <= 0:
+        return (0.0, 0.0)
+    p = min(1.0, max(0.0, float(successes) / float(total)))
+    rng = random.Random(seed)
+    samples = sorted(
+        sum(1 for _ in range(total) if rng.random() < p) / float(total)
+        for _ in range(max(1, int(n_boot)))
+    )
+    lo_idx = max(0, int(0.025 * (len(samples) - 1)))
+    hi_idx = min(len(samples) - 1, int(math.ceil(0.975 * (len(samples) - 1))))
+    low = min(p, max(0.0, samples[lo_idx]))
+    high = max(p, min(1.0, samples[hi_idx]))
+    return (float(low), float(high))
 
 
 # ---------------------------------------------------------------------------
@@ -239,6 +263,8 @@ def evaluate_engram_pss_sharing(
         "epsilon_gib": float(epsilon_gib),
         "ram_saved_gib": float(ram_saved_gib),
         "h26_pss_pass": bool(epsilon_gib <= H26_EPSILON_GIB_THRESHOLD),
+        "working_set_stressed": bool(total_rss_gib >= engram_gib),
+        "rss_to_engram_ratio": float(total_rss_gib / max(engram_gib, 1e-9)),
     }
 
 
@@ -420,6 +446,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--steps", default=DEFAULT_STEPS)
     parser.add_argument("--qwen4-wave-summary", default=DEFAULT_QWEN4_WAVE_SUMMARY)
     parser.add_argument("--qwen36-eval-summary", default=DEFAULT_QWEN36_EVAL_SUMMARY)
+    parser.add_argument("--qwen36-bf16-dir", default="")
+    parser.add_argument("--gemma4-bf16-dir", default="")
+    parser.add_argument("--unsanitized-compact-gguf", default="")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--work-root", default="/mnt/nvme/tenet-lab")
@@ -503,6 +532,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             mint_12b=bool(args.mint_12b),
             baseline_metrics=baseline_metrics,
             qwen36_eval=qwen36_eval,
+            qwen36_bf16_dir=args.qwen36_bf16_dir,
+            gemma4_bf16_dir=args.gemma4_bf16_dir,
+            unsanitized_compact_gguf=args.unsanitized_compact_gguf,
         )
         summary_path = output_dir / "summary.json"
         summary_path.write_text(

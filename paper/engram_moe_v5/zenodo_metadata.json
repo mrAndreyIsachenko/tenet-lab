@@ -1,0 +1,58 @@
+{
+  "metadata": {
+    "title": "Compute-Memory Dissociation in Engram-MoE Language Models: Functional Specialization, Leftward Pareto Pruning Shift, and Zero-Copy Disaggregated Serving",
+    "upload_type": "publication",
+    "publication_type": "preprint",
+    "publication_date": "2026-12-14",
+    "creators": [
+      {
+        "name": "Isachenko, Andrey",
+        "affiliation": "Tenet Lab",
+        "orcid": "0009-0008-0461-4954"
+      }
+    ],
+    "access_right": "open",
+    "license": "cc-by-4.0",
+    "language": "eng",
+    "description": "Frontier language models increasingly move associative FFN capacity out of the routed expert bank and into an external sparse lookup table, yet post-training MoE compression laws still treat routed SwiGLU experts as the joint carrier of factual memory and algorithmic reasoning. Exploiting a natural quasi-controlled pair matched in 40-layer hybrid GatedDeltaNet/attention depth, 256-expert routing (3B active parameters per token), and a blk.40 NextN speculative head — Qwen/Qwen3.6-35B-A3B (0 external lookup parameters) versus Qwen/Qwen4-35B-A3B (+20.50B per-layer n-gram lookup table, 128 x 160,003,584) — we evaluate three pre-registered hypotheses on an NVIDIA H200 (141 GB). First (H24a, confirmed), externalized lookup capacity shifts the epsilon = 0.20 bits-per-byte Pareto pruning knee leftward from |S*| = 112 (+15.58% relative BPB degradation; +20.33% at 96) to |S*| = 80 (+16.42% relative BPB degradation; +23.86% at 64), unlocking a 68.75%-pruned 80-expert GPU backbone (7.77 GiB Q4_K_M / 5.95 GiB IQ3_M) that retains 86.7% GSM8K and 88.3% HumanEval Pass@1 (91.5% macro retention). Second (H24b, hierarchical coupling), zeroing the lookup residual selectively collapses 10-way MMLU-Pro recall from 42.9% to the 9.1% random-chance floor while preserving 78.1% relative Python code-body token accuracy (+29.5 pp selectivity contrast), whereas uncalibrated static weight-norm pruning degrades downstream lookup-readout routers alongside multi-step math (Delta_DD = +4.83 pp <= 10 pp symmetric gate), establishing why activation-calibrated REAP selection and Top-64 Forward-KL distillation are necessary. Third (H25-H26, confirmed), independent mtp.0 calibration preserves 0.9205 draft cosine fidelity (versus 0.3657 under layer-39 index copying) with 0.0000 32k context BPB drift, and bit-identical IQ4_NL lookup shards (10.73 GiB, SHA-256 419b9385...8dc4b4) share a single host page-cache allocation across K = 3 heterogeneous co-resident servers (epsilon_3 = 0.00 GiB overhead, 0.0% batch-size-1 decode throughput loss at 178.0 tok/s).",
+    "keywords": [
+      "Mixture-of-Experts",
+      "Engram-MoE",
+      "Expert Pruning",
+      "Per-Layer Lookup Table",
+      "Compute-Memory Dissociation",
+      "GatedDeltaNet",
+      "Speculative Decoding",
+      "Quantization",
+      "Disaggregated Serving",
+      "GGUF"
+    ],
+    "related_identifiers": [
+      {
+        "identifier": "10.5281/zenodo.24845085",
+        "relation": "isSupplementedBy",
+        "resource_type": "publication-preprint",
+        "scheme": "doi"
+      },
+      {
+        "identifier": "10.5281/zenodo.24945467",
+        "relation": "isSupplementedBy",
+        "resource_type": "publication-preprint",
+        "scheme": "doi"
+      },
+      {
+        "identifier": "10.5281/zenodo.24705522",
+        "relation": "references",
+        "resource_type": "publication-preprint",
+        "scheme": "doi"
+      },
+      {
+        "identifier": "https://github.com/mrAndreyIsachenko/tenet-lab",
+        "relation": "isSupplementedBy",
+        "resource_type": "software",
+        "scheme": "url"
+      }
+    ],
+    "notes": "Compatible with Zenodo REST Deposit API (/api/deposit/depositions) and HAL open-archive metadata import."
+  }
+}

@@ -419,3 +419,112 @@ def test_engram_v5_gpu_module_has_no_top_level_torch_import() -> None:
             torch_imports.append(node.module)
 
     assert torch_imports == []
+
+
+# ---------------------------------------------------------------------------
+# 8. Bootstrap CI, pre-registered limits, H26 stress field, new CLI flags
+# ---------------------------------------------------------------------------
+
+
+def test_bootstrap_binomial_ci95_edge_cases() -> None:
+    assert STUDY.bootstrap_binomial_ci95(0, 0) == (0.0, 0.0)
+    assert STUDY.bootstrap_binomial_ci95(0, 50) == (0.0, 0.0)
+    assert STUDY.bootstrap_binomial_ci95(50, 50) == (1.0, 1.0)
+
+
+def test_bootstrap_binomial_ci95_nominal_80_of_100() -> None:
+    low, high = STUDY.bootstrap_binomial_ci95(80, 100, n_boot=1000, seed=42)
+    assert low <= 0.80 <= high
+    assert 0.02 < (high - low) < 0.20
+
+
+def test_resolve_dissociation_eval_limits_full_smoke_and_custom() -> None:
+    import sml.evals.engram_v5_gpu as gpu_module
+
+    full = gpu_module.resolve_dissociation_eval_limits(smoke=False, limit=0)
+    assert full["mmlu_n"] == 1008
+    assert full["gsm_gen_n"] == 1319
+    assert full["hum_gen_n"] == 164
+    assert full["gsm_tok_n"] == 200
+    assert full["hum_tok_n"] == 164
+    assert full["max_new_tokens"] == 384
+
+    smoke = gpu_module.resolve_dissociation_eval_limits(smoke=True, limit=0)
+    assert smoke["mmlu_n"] == 2
+    assert smoke["gsm_gen_n"] == 1
+    assert smoke["hum_gen_n"] == 1
+    assert smoke["max_new_tokens"] == 96
+
+    custom = gpu_module.resolve_dissociation_eval_limits(smoke=False, limit=50)
+    assert custom["mmlu_n"] == 50
+    assert custom["gsm_gen_n"] == 50
+    assert custom["hum_gen_n"] == 50
+    assert custom["gsm_tok_n"] == 50
+    assert custom["hum_tok_n"] == 50
+    assert custom["max_new_tokens"] == 384
+
+
+def test_evaluate_engram_pss_sharing_working_set_stressed_field() -> None:
+    kib_per_gib = 1024 * 1024
+    unshared = STUDY.evaluate_engram_pss_sharing(
+        [_smaps(int(1.10 * kib_per_gib), int(1.10 * kib_per_gib))],
+        engram_gib=10.73,
+    )
+    assert unshared["working_set_stressed"] is False
+    assert unshared["total_rss_gib"] == pytest.approx(1.10, abs=0.01)
+
+    pss_each_kib = round(10.73 * kib_per_gib / 3)
+    rss_each_kib = int(9.0 * kib_per_gib)
+    stressed = STUDY.evaluate_engram_pss_sharing(
+        [_smaps(pss_each_kib, rss_each_kib) for _ in range(3)],
+        engram_gib=10.73,
+    )
+    assert stressed["working_set_stressed"] is True
+    assert stressed["total_rss_gib"] == pytest.approx(27.0, abs=0.01)
+    assert stressed["total_pss_file_gib"] == pytest.approx(10.73, abs=0.02)
+    assert stressed["epsilon_gib"] <= 0.25
+
+
+def test_parser_parses_and_forwards_new_bf16_and_unsanitized_flags(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sml.evals.engram_v5_gpu as gpu_module
+
+    parser = STUDY.build_parser()
+    parsed = parser.parse_args(
+        [
+            "--qwen36-bf16-dir",
+            "/models/qwen36-bf16",
+            "--gemma4-bf16-dir",
+            "/models/gemma4-bf16",
+            "--unsanitized-compact-gguf",
+            "/models/compact.gguf",
+        ]
+    )
+    assert parsed.qwen36_bf16_dir == "/models/qwen36-bf16"
+    assert parsed.gemma4_bf16_dir == "/models/gemma4-bf16"
+    assert parsed.unsanitized_compact_gguf == "/models/compact.gguf"
+
+    captured: dict[str, object] = {}
+
+    def _fake_pipeline(**kwargs: object) -> dict[str, object]:
+        captured.update(kwargs)
+        return {"artifacts": {}, "verdict": {"all_pass": True}}
+
+    monkeypatch.setattr(gpu_module, "run_engram_v5_gpu_pipeline", _fake_pipeline)
+    exit_code = STUDY.main(
+        [
+            "--output-dir",
+            str(tmp_path),
+            "--qwen36-bf16-dir",
+            "/models/qwen36-bf16",
+            "--gemma4-bf16-dir",
+            "/models/gemma4-bf16",
+            "--unsanitized-compact-gguf",
+            "/models/compact.gguf",
+        ]
+    )
+    assert exit_code == 0
+    assert captured["qwen36_bf16_dir"] == "/models/qwen36-bf16"
+    assert captured["gemma4_bf16_dir"] == "/models/gemma4-bf16"
+    assert captured["unsanitized_compact_gguf"] == "/models/compact.gguf"
