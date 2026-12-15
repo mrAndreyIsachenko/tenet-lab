@@ -204,6 +204,15 @@ def _build_main_parser_inner() -> argparse.ArgumentParser:
     group.add_argument("--config", default=None)
     parser.add_argument("--scale", type=float, default=None)
     parser.add_argument("--column-gating", action=argparse.BooleanOptionalAction, default=None)
+    parser.add_argument(
+        "--fused-kernel",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help=(
+            "Use fused Kernel Hub / Metal / Triton 3D-MoE projection kernel when eligible "
+            "(default: enabled)"
+        ),
+    )
     parser.add_argument("--load-in-4bit", action=argparse.BooleanOptionalAction, default=None)
     parser.add_argument("--trust-remote-code", action="store_true")
     parser.add_argument("--push-to-hub", default=None)
@@ -827,6 +836,7 @@ def _dispatch_main(args_list: list[str]) -> int:
             scale=resolved_scale,
             selected_layers=repro.get("selected_layers"),
             column_gating=resolved_cg,
+            use_fused_kernel=bool(args.fused_kernel),
             load_in_4bit=args.load_in_4bit,
             prompts_path=args.prompts,
             append_prompts=args.append_prompts,

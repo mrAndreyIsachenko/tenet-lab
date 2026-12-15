@@ -356,6 +356,9 @@ def build_tenet_surgery_report(
             "export_mode": export_mode,
             "lora_format": lora_format if export_mode in ("lora", "both") else None,
             "artifact_bytes": int(artifact_bytes),
+            "fused_kernel_calls": int(apply_metrics.get("fused_kernel_calls") or 0)
+            if isinstance(apply_metrics, dict)
+            else 0,
             "peak_vram_bytes": int(hardware.get("loaded_bytes") or 0),
             "stage_durations_sec": {k: round(float(v), 3) for k, v in stage_durations_sec.items()},
         },

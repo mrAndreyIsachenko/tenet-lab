@@ -540,6 +540,7 @@ def run_tenet_surgery(
     max_prompts_per_group: int = 24,
     quant_snap: bool = False,
     column_gating: bool | None = None,
+    use_fused_kernel: bool = True,
     export_mode: str | None = None,
     export_lora: bool = False,
     lora_dir: str | Path | None = None,
@@ -929,6 +930,7 @@ def run_tenet_surgery(
                 min_selectivity_threshold=float(preset_cfg["min_selectivity_threshold"]),
                 shared_expert_damping=float(preset_cfg["shared_expert_damping"]),
                 quant_snap=quant_snap,
+                use_fused_kernel=bool(use_fused_kernel),
                 **cg_kwargs,
             )
         else:
