@@ -284,28 +284,26 @@ class _MetaResolver:
         self.model = meta_model
         self.modules: dict[str, torch.nn.Module] = {}
         self._conv_rules: Any = None
+        self._legacy_conv_map: Any = None
         if meta_model is not None:
             self.modules = dict(meta_model.named_modules())
+            self._legacy_conv_map = getattr(meta_model, "_checkpoint_conversion_mapping", None)
             try:
                 from transformers.conversion_mapping import get_model_conversion_mapping
 
                 self._conv_rules = get_model_conversion_mapping(meta_model)
             except Exception:
                 self._conv_rules = None
-            if not self._conv_rules:
-                self._conv_rules = getattr(meta_model, "_checkpoint_conversion_mapping", None)
 
     def _apply_conv_mapping(self, raw_mod: str) -> str | None:
-        if not self._conv_rules:
+        if not self._conv_rules and not self._legacy_conv_map:
             return None
         key = raw_mod if raw_mod.endswith(".weight") else f"{raw_mod}.weight"
+        mapped = key
         if isinstance(self._conv_rules, Mapping):
-            mapped = key
             for pat, repl in self._conv_rules.items():
                 mapped = re.sub(str(pat), str(repl), mapped)
-            return _module_path(mapped) if mapped != key else None
-        if isinstance(self._conv_rules, Sequence):
-            mapped = key
+        elif isinstance(self._conv_rules, Sequence):
             for rule in self._conv_rules:
                 rename_fn = getattr(rule, "rename_source_key", None)
                 if callable(rename_fn):
@@ -316,8 +314,10 @@ class _MetaResolver:
                             mapped = cand
                     except Exception:
                         continue
-            return _module_path(mapped) if mapped != key else None
-        return None
+        if isinstance(self._legacy_conv_map, Mapping):
+            for pat, repl in self._legacy_conv_map.items():
+                mapped = re.sub(str(pat), str(repl), mapped)
+        return _module_path(mapped) if mapped != key else None
 
     def resolve(self, mod: str, *, raw_mod: str | None = None) -> str:
         if not self.modules:
