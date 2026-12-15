@@ -1,0 +1,31 @@
+[general]
+name = "compact_moe"
+version = 1
+edition = 6
+license = "Apache-2.0"
+backends = [
+  "cuda",
+  "metal",
+]
+
+[general.hub]
+repo-id = "tenet-lab/compact-moe"
+
+[torch]
+src = [
+  "torch-ext/torch_binding.cpp",
+  "torch-ext/torch_binding.h",
+]
+
+[kernel.compact_moe_cuda]
+language = "cpp-cuda"
+depends = ["torch"]
+src = ["compact_moe_cuda/compact_moe.cu"]
+
+[kernel.compact_moe_metal]
+language = "cpp-metal"
+depends = ["torch"]
+src = [
+  "compact_moe_metal/compact_moe.mm",
+  "compact_moe_metal/compact_moe.metal",
+]

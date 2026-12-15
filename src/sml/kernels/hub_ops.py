@@ -6,6 +6,7 @@ import functools
 import importlib.util
 import os
 import sys
+import types
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -222,3 +223,218 @@ def fused_moe_quant_snap_lancet_inplace(
     if active.numel() > 0:
         packed_weights[active] = work[active].transpose(1, 2)
     return cf
+
+
+# ---------------------------------------------------------------------------
+# Compact MoE (hub kernel: tenet-lab/compact-moe)
+# ---------------------------------------------------------------------------
+COMPACT_MOE_REPO_ID = "tenet-lab/compact-moe"
+COMPACT_MOE_VERSION = 1
+
+
+def _fallback_act(x: torch.Tensor, act_kind: str) -> torch.Tensor:
+    kind = str(act_kind).lower()
+    if kind in ("gelu", "gelu_pytorch_tanh", "gelu_new"):
+        return 0.5 * x * (1.0 + torch.tanh(0.7978845608028654 * (x + 0.044715 * x**3)))
+    if kind in ("gelu_exact", "gelu_true"):
+        return 0.5 * x * (1.0 + torch.erf(x * 0.7071067811865476))
+    if kind == "relu":
+        return torch.relu(x)
+    return x * torch.sigmoid(x)
+
+
+def _fallback_ref_compact_moe_forward(
+    hidden_states: torch.Tensor,
+    gate_up_proj: torch.Tensor,
+    down_proj: torch.Tensor,
+    top_k_index: torch.Tensor,
+    top_k_weights: torch.Tensor,
+    *,
+    act_kind: str = "silu",
+    is_transposed: bool = False,
+) -> torch.Tensor:
+    """Plain ``torch`` grouped-MoE forward used when no fused kernel is available."""
+    orig_shape = hidden_states.shape
+    hidden = hidden_states.reshape(-1, orig_shape[-1])
+    device = gate_up_proj.device
+    num_experts = int(gate_up_proj.shape[0])
+    x = hidden.to(device=device, dtype=torch.float32)
+    tokens, hidden_dim = x.shape
+    top_k = int(top_k_index.shape[-1])
+    inter_dim = gate_up_proj.shape[2] // 2 if is_transposed else gate_up_proj.shape[1] // 2
+
+    expert_ids = top_k_index.reshape(-1).to(torch.int64)
+    weights = top_k_weights.reshape(-1).to(device=device, dtype=torch.float32)
+    owner = torch.arange(tokens, device=device).repeat_interleave(top_k)
+    valid = (expert_ids >= 0) & (expert_ids < num_experts)
+    out = torch.zeros((tokens, hidden_dim), dtype=torch.float32, device=device)
+
+    if bool(valid.any()):
+        for expert in torch.unique(expert_ids[valid]).tolist():
+            sel = valid & (expert_ids == expert)
+            rows = owner[sel]
+            x_rows = x[rows]
+            gate_up = gate_up_proj[expert].to(device=device, dtype=torch.float32)
+            down = down_proj[expert].to(device=device, dtype=torch.float32)
+            if is_transposed:
+                gate = x_rows @ gate_up[:, :inter_dim]
+                up = x_rows @ gate_up[:, inter_dim:]
+                proj = (_fallback_act(gate, act_kind) * up) @ down
+            else:
+                gate = x_rows @ gate_up[:inter_dim].transpose(0, 1)
+                up = x_rows @ gate_up[inter_dim:].transpose(0, 1)
+                proj = (_fallback_act(gate, act_kind) * up) @ down.transpose(0, 1)
+            out.index_add_(0, rows, proj * weights[sel].unsqueeze(1))
+
+    return out.reshape(orig_shape).to(device=hidden_states.device, dtype=hidden_states.dtype)
+
+
+def _fallback_compact_moe_experts_forward(
+    experts_module: torch.nn.Module,
+    hidden_states: torch.Tensor,
+    top_k_index: torch.Tensor,
+    top_k_weights: torch.Tensor,
+) -> torch.Tensor:
+    return _fallback_ref_compact_moe_forward(
+        hidden_states,
+        experts_module.gate_up_proj,
+        experts_module.down_proj,
+        top_k_index,
+        top_k_weights,
+        act_kind=getattr(experts_module, "act_kind", "silu"),
+        is_transposed=bool(getattr(experts_module, "is_transposed", False)),
+    )
+
+
+_FALLBACK_COMPACT_MOE_MODULE = SimpleNamespace(
+    compact_moe_forward=_fallback_ref_compact_moe_forward,
+    compact_moe_experts_forward=_fallback_compact_moe_experts_forward,
+    ref_compact_moe_forward=_fallback_ref_compact_moe_forward,
+)
+
+
+def _compact_moe_checkout_path() -> Path:
+    return (
+        Path(__file__).resolve().parents[3]
+        / "kernels"
+        / "compact_moe"
+        / "torch-ext"
+        / "compact_moe"
+        / "__init__.py"
+    )
+
+
+@functools.lru_cache(maxsize=2)
+def load_compact_moe_kernel(*, prefer_hub: bool = True) -> Any:
+    """Load the compact MoE kernel (Hub -> repo checkout -> pure-torch fallback)."""
+    offline = os.environ.get("HF_HUB_OFFLINE", "").strip().lower() in ("1", "true", "yes")
+    if prefer_hub and not offline:
+        try:
+            import kernels as hub_kernels  # type: ignore[import-not-found]
+
+            return hub_kernels.get_kernel(
+                COMPACT_MOE_REPO_ID,
+                version=COMPACT_MOE_VERSION,
+                trust_remote_code=[COMPACT_MOE_REPO_ID],
+            )
+        except Exception:
+            pass
+    checkout = _compact_moe_checkout_path()
+    if checkout.exists():
+        try:
+            spec = importlib.util.spec_from_file_location("sml_hub_compact_moe", checkout)
+            if spec is not None and spec.loader is not None:
+                module = importlib.util.module_from_spec(spec)
+                sys.modules[spec.name] = module
+                spec.loader.exec_module(module)
+                return module
+        except Exception:
+            pass
+    return _FALLBACK_COMPACT_MOE_MODULE
+
+
+def compact_moe_forward(
+    hidden_states: torch.Tensor,
+    gate_up_proj: torch.Tensor,
+    down_proj: torch.Tensor,
+    top_k_index: torch.Tensor,
+    top_k_weights: torch.Tensor,
+    *,
+    act_kind: str = "silu",
+    is_transposed: bool = False,
+    prefer_hub: bool = True,
+) -> torch.Tensor:
+    """Run the fused compact grouped-MoE forward over packed expert weights."""
+    kmod = load_compact_moe_kernel(prefer_hub=prefer_hub)
+    return kmod.compact_moe_forward(
+        hidden_states,
+        gate_up_proj,
+        down_proj,
+        top_k_index,
+        top_k_weights,
+        act_kind=act_kind,
+        is_transposed=bool(is_transposed),
+    )
+
+
+def _patch_config_backend(config: Any, backend_name: str) -> bool:
+    if config is None:
+        return False
+    try:
+        config._experts_implementation = backend_name
+        return True
+    except Exception:
+        return False
+
+
+def kernelize_compact_moe(
+    model: torch.nn.Module,
+    *,
+    prefer_hub: bool = True,
+    backend_name: str = "tenet_compact_moe",
+) -> dict[str, Any]:
+    """Route a ``transformers`` MoE model's experts through the compact MoE kernel."""
+    kmod = load_compact_moe_kernel(prefer_hub=prefer_hub)
+    experts_forward = kmod.compact_moe_experts_forward
+
+    configured = 0
+    try:
+        from transformers.integrations.moe import ALL_EXPERTS_FUNCTIONS  # type: ignore
+
+        try:
+            ALL_EXPERTS_FUNCTIONS.register(backend_name, experts_forward)
+        except Exception:
+            ALL_EXPERTS_FUNCTIONS[backend_name] = experts_forward
+        configured += 1
+    except Exception:
+        pass
+
+    root_config = getattr(model, "config", None)
+    if _patch_config_backend(root_config, backend_name):
+        configured += 1
+    for attr in ("text_config", "language_config"):
+        nested = getattr(root_config, attr, None)
+        if nested is not None and _patch_config_backend(nested, backend_name):
+            configured += 1
+
+    patched_modules = 0
+    expert_counts: set[int] = set()
+    for _, module in model.named_modules():
+        gate_up = getattr(module, "gate_up_proj", None)
+        down = getattr(module, "down_proj", None)
+        if not (isinstance(gate_up, torch.Tensor) and isinstance(down, torch.Tensor)):
+            continue
+        if gate_up.ndim != 3:
+            continue
+        expert_counts.add(int(gate_up.shape[0]))
+        _patch_config_backend(getattr(module, "config", None), backend_name)
+        if getattr(module, "is_transposed", None) is None:
+            module.forward = types.MethodType(experts_forward, module)  # type: ignore[method-assign]
+            patched_modules += 1
+
+    return {
+        "patched_modules": patched_modules,
+        "expert_counts": sorted(expert_counts),
+        "backend": backend_name,
+        "configs": configured,
+    }

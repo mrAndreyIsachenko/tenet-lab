@@ -1,9 +1,14 @@
 """Custom GPU kernels (@triton.jit) and hardware-aware dispatchers for SML."""
 
 from sml.kernels.hub_ops import (
+    COMPACT_MOE_REPO_ID,
+    COMPACT_MOE_VERSION,
     HUB_KERNEL_REPO_ID,
     HUB_KERNEL_VERSION,
+    compact_moe_forward,
     fused_moe_quant_snap_lancet_inplace,
+    kernelize_compact_moe,
+    load_compact_moe_kernel,
     load_quant_snap_lancet_kernel,
     orthonormalize_directions_matrix,
 )
@@ -30,7 +35,12 @@ __all__ = [
     "TritonSwiGLUFunction",
     "HUB_KERNEL_REPO_ID",
     "HUB_KERNEL_VERSION",
+    "COMPACT_MOE_REPO_ID",
+    "COMPACT_MOE_VERSION",
+    "compact_moe_forward",
     "fused_moe_quant_snap_lancet_inplace",
+    "kernelize_compact_moe",
+    "load_compact_moe_kernel",
     "load_quant_snap_lancet_kernel",
     "orthonormalize_directions_matrix",
     "compute_rmsnorm_hbm_bytes",
