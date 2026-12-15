@@ -291,6 +291,8 @@ class _MetaResolver:
 
                 self._conv_rules = get_model_conversion_mapping(meta_model)
             except Exception:
+                self._conv_rules = None
+            if not self._conv_rules:
                 self._conv_rules = getattr(meta_model, "_checkpoint_conversion_mapping", None)
 
     def _apply_conv_mapping(self, raw_mod: str) -> str | None:
