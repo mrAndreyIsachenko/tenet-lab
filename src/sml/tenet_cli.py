@@ -532,6 +532,7 @@ def _run_fit(argv: Sequence[str]) -> int:
             quant=args.quant,
             ctx_size=args.ctx_size,
             kv_quant=args.kv_quant,
+            concurrency=args.concurrency,
             revision=args.revision,
         )
     except (FileNotFoundError, ValueError, OSError) as exc:

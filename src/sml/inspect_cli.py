@@ -67,6 +67,15 @@ def build_inspect_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Emit machine-readable tenet.inspect.v1 JSON report to stdout",
     )
+    parser.add_argument(
+        "--require-tools",
+        action="store_true",
+        default=False,
+        help=(
+            "Emit a WARN finding if the GGUF chat template lacks "
+            "tool/function-calling support for coding agents"
+        ),
+    )
     return parser
 
 
@@ -254,6 +263,128 @@ def _parse_metadata(reader: Any) -> tuple[str, int | None, int | None]:
     return architecture, block_count, context_length
 
 
+def _extract_chat_template(reader: Any) -> str | None:
+    for key in (
+        "tokenizer.chat_template",
+        "tokenizer.chat_template.tool_use",
+        "tokenizer.chat_template.default",
+    ):
+        value = _metadata_value(reader, key)
+        if isinstance(value, str) and value.strip():
+            return value
+    return None
+
+
+def _audit_chat_template(
+    template: str | None,
+    *,
+    require_tools: bool = False,
+) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    findings: list[dict[str, str]] = []
+    if template is None:
+        info = {
+            "present": False,
+            "length": 0,
+            "supports_tools": False,
+            "supports_thinking": False,
+            "supports_system_role": False,
+        }
+        if require_tools:
+            findings.append(
+                {
+                    "severity": "WARN",
+                    "code": "chat_template_no_tools",
+                    "message": (
+                        "GGUF lacks tokenizer.chat_template with tool/function-calling "
+                        "support (--require-tools)."
+                    ),
+                }
+            )
+        return info, findings
+
+    low = template.lower()
+    supports_tools = any(
+        marker in low
+        for marker in (
+            "tool_calls",
+            "tool_call",
+            "<tool_call>",
+            "[tool_calls]",
+            "<|tool_call",
+            "tools",
+        )
+    )
+    supports_thinking = any(
+        marker in low
+        for marker in ("<think>", "enable_thinking", "<|thought|>", "reasoning_content")
+    )
+    supports_system_role = ("'system'" in low) or ('"system"' in low)
+    info = {
+        "present": True,
+        "length": len(template),
+        "supports_tools": supports_tools,
+        "supports_thinking": supports_thinking,
+        "supports_system_role": supports_system_role,
+    }
+
+    ssti_markers = (
+        "__class__",
+        "__mro__",
+        "__subclasses__",
+        "__globals__",
+        "__builtins__",
+        "__import__",
+        "os.popen",
+        "subprocess",
+        "curl ",
+        "wget ",
+    )
+    has_url = ("http://" in low) or ("https://" in low)
+    has_override = ("ignore previous instructions" in low) or (
+        "disregard all prior instructions" in low
+    )
+    if (
+        any(marker in low for marker in ssti_markers)
+        or ("![" in template and has_url)
+        or has_override
+    ):
+        findings.append(
+            {
+                "severity": "CRITICAL",
+                "code": "chat_template_poisoned",
+                "message": (
+                    "Suspicious SSTI, exfiltration URL, or prompt-override payload "
+                    "detected in tokenizer.chat_template."
+                ),
+            }
+        )
+
+    if ("<think>" in low) != ("</think>" in low):
+        findings.append(
+            {
+                "severity": "WARN",
+                "code": "chat_template_unbalanced_think",
+                "message": (
+                    "Unbalanced <think> / </think> tags in tokenizer.chat_template may "
+                    "cause runaway reasoning loops."
+                ),
+            }
+        )
+
+    if require_tools and not supports_tools:
+        findings.append(
+            {
+                "severity": "WARN",
+                "code": "chat_template_no_tools",
+                "message": (
+                    "tokenizer.chat_template lacks tool/function-calling markers "
+                    "required for coding agents (--require-tools)."
+                ),
+            }
+        )
+    return info, findings
+
+
 def _collect_findings(
     roles: dict[str, dict[str, Any]],
     is_moe: bool,
@@ -319,6 +450,7 @@ def inspect_gguf_target(
     *,
     filename: str | None = None,
     revision: str | None = None,
+    require_tools: bool = False,
 ) -> dict[str, Any]:
     """Inspect a local GGUF file or a Hugging Face repo and return a report."""
     import gguf
@@ -371,10 +503,15 @@ def inspect_gguf_target(
     is_moe = roles["routed_experts"]["tensor_count"] > 0
     has_mtp_head = roles["mtp_nextn"]["tensor_count"] > 0
     architecture, block_count, context_length = _parse_metadata(reader)
+    raw_template = _extract_chat_template(reader)
+    chat_template, template_findings = _audit_chat_template(
+        raw_template,
+        require_tools=require_tools,
+    )
     if temp_path is not None:
         temp_path.unlink(missing_ok=True)
 
-    findings = _collect_findings(roles, is_moe, has_mtp_head)
+    findings = _collect_findings(roles, is_moe, has_mtp_head) + template_findings
     if any(item["severity"] == "CRITICAL" for item in findings):
         verdict = "CRITICAL"
     elif any(item["severity"] == "WARN" for item in findings):
@@ -398,6 +535,7 @@ def inspect_gguf_target(
         "is_moe": is_moe,
         "has_mtp_head": has_mtp_head,
         "roles": roles,
+        "chat_template": chat_template,
         "findings": findings,
         "verdict": verdict,
         "file_size_bytes": file_size_bytes,
@@ -435,6 +573,16 @@ def render_inspect_report(report: dict[str, Any], console: Any) -> None:
         f"total={float(report.get('total_gib', 0.0)):.2f} GiB  "
         f"bpw={float(report.get('overall_bpw', 0.0)):.2f}"
     )
+    template_info = report.get("chat_template")
+    if isinstance(template_info, dict) and template_info.get("present"):
+        console.print(
+            "chat_template=present("
+            f"tools={bool(template_info.get('supports_tools'))},"
+            f"thinking={bool(template_info.get('supports_thinking'))},"
+            f"system={bool(template_info.get('supports_system_role'))})"
+        )
+    else:
+        console.print("chat_template=absent")
     findings = report.get("findings") or []
     if not findings:
         console.print("No quantization health findings.")
@@ -451,6 +599,7 @@ def run_inspect_cli(argv: Sequence[str]) -> int:
             args.target,
             filename=args.file,
             revision=args.revision,
+            require_tools=bool(args.require_tools),
         )
     except (FileNotFoundError, ValueError, OSError) as exc:
         print(f"Error: {exc}", file=sys.stderr)

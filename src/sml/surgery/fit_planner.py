@@ -118,6 +118,17 @@ def build_fit_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--revision", default=None, help="Optional HF revision when fetching config"
     )
+    parser.add_argument(
+        "--concurrency",
+        "--slots",
+        dest="concurrency",
+        type=int,
+        default=1,
+        help=(
+            "Parallel request/agent slots for KV-cache sizing "
+            "(llama-server -np / vLLM max_num_seqs; default: 1)"
+        ),
+    )
     parser.add_argument("--json", action="store_true", help="Emit the plan as JSON")
     return parser
 
@@ -281,6 +292,7 @@ def plan_hardware_fit(
     quant: str = "Q4_K_M",
     ctx_size: int = 16384,
     kv_quant: str = "q8_0",
+    concurrency: int = 1,
     revision: str | None = None,
 ) -> dict[str, Any]:
     """Build a deterministic ``tenet.fit.v1`` VRAM fit plan."""
@@ -296,6 +308,9 @@ def plan_hardware_fit(
         raise ValueError("ctx_size must be positive")
     if kv_quant not in KV_BYTES_PER_ELEM:
         raise ValueError(f"unsupported kv_quant {kv_quant!r}")
+    slots = int(concurrency)
+    if slots < 1:
+        raise ValueError("concurrency must be >= 1")
 
     raw_cfg, model_label = load_model_config_zero_download(model_or_path, revision=revision)
     try:
@@ -393,7 +408,7 @@ def plan_hardware_fit(
     else:
         kv_layer_ratio = 1.0
 
-    kv_cache_gib = (
+    kv_cache_per_slot_gib = (
         2.0
         * float(num_layers)
         * kv_layer_ratio
@@ -402,6 +417,7 @@ def plan_hardware_fit(
         * float(ctx_size)
         * KV_BYTES_PER_ELEM[kv_quant]
     ) / _GIB
+    kv_cache_gib = kv_cache_per_slot_gib * float(slots)
 
     norm_quant = quant.strip().upper()
     budget = eff_vram - kv_cache_gib - RUNTIME_OVERHEAD_GIB
@@ -494,6 +510,10 @@ def plan_hardware_fit(
     recommended_commands.append(
         f"tenet llama-args {model_or_path} --vram {round(eff_vram, 2)} --quant {norm_quant}"
     )
+    if slots > 1:
+        recommended_commands.append(
+            f"# Parallel slots: add -np {slots} -c {ctx_size * slots} in llama-server"
+        )
 
     return {
         "schema": "tenet.fit.v1",
@@ -506,7 +526,9 @@ def plan_hardware_fit(
         "primary_quant": norm_quant,
         "ctx_size": ctx_size,
         "kv_quant": kv_quant,
+        "concurrency": slots,
         "kv_cache_gib": round(kv_cache_gib, 2),
+        "kv_cache_per_slot_gib": round(kv_cache_per_slot_gib, 2),
         "runtime_overhead_gib": RUNTIME_OVERHEAD_GIB,
         "has_ple_engram": ple_params > 0,
         "ple_params_b": round(ple_params / 1e9, 2),
@@ -534,21 +556,26 @@ def render_fit_plan_table(plan: dict[str, Any], console: Any) -> None:
     from rich.table import Table
 
     backend_tag = str(plan.get("backend", "auto")).upper()
+    slots = int(plan.get("concurrency", 1) or 1)
     vram_note = f"{plan.get('vram_gib', 0):.2f} GiB {backend_tag}"
+    kv_desc = (
+        f"KV ctx={plan.get('ctx_size')} ({plan.get('kv_quant')}, slots={slots}): "
+        f"{plan.get('kv_cache_gib', 0):.2f} GiB"
+    )
+    if slots > 1:
+        per_slot = plan.get("kv_cache_per_slot_gib", 0.0)
+        kv_desc += f" ({per_slot:.2f} GiB/slot)"
     if plan.get("is_moe"):
         caption = (
             f"MoE experts: {plan.get('num_experts')} -> {plan.get('recommended_experts')} "
             f"({plan.get('params_before_b', 0):.2f}B -> "
             f"{plan.get('params_after_b', 0):.2f}B params) "
-            f"| KV ctx={plan.get('ctx_size')} ({plan.get('kv_quant')}): "
-            f"{plan.get('kv_cache_gib', 0):.2f} GiB"
+            f"| {kv_desc}"
         )
     else:
-        caption = (
-            f"Dense {plan.get('params_before_b', 0):.2f}B params | "
-            f"KV ctx={plan.get('ctx_size')} ({plan.get('kv_quant')}): "
-            f"{plan.get('kv_cache_gib', 0):.2f} GiB"
-        )
+        caption = f"Dense {plan.get('params_before_b', 0):.2f}B params | {kv_desc}"
+    if slots > 1:
+        caption += f" | llama-server: -np {slots} -c {int(plan.get('ctx_size', 0)) * slots}"
     if plan.get("has_ple_engram"):
         caption += (
             f" | CPU PLE (-ot per_layer_token_embd=CPU): +{plan['ple_host_ram_gib']:.2f} GiB RAM"

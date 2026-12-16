@@ -2,25 +2,13 @@
 
 **Customize open-weight models locally and see what changed, with a reproducible report (`tenet_report.json`, `tenet.inspector.v1`) — plus quantization-safe `CKA-GGUF` / `MLX` / `FP8` export, zero-torch dataset linting (`tenet lint`), and air-gapped white-box vulnerability patching (`tenet audit`, `Apache-2.0`). Trim verbose `<think>` loops and sycophantic filler on Dense, Sparse MoE, and Looped MoE models (`3B`–`125B`) or export a `~4–35 MB` native `llama.cpp` `.gguf` LoRA in `~60s` while preserving task accuracy and safety boundaries.**
 
-[![Website](https://img.shields.io/badge/Website-tenet--lab.org-0F172A.svg)](https://tenet-lab.org)
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![v4 Paper DOI](https://img.shields.io/badge/v4_Paper_DOI-10.5281%2Fzenodo.24945467-007ec6.svg)](https://doi.org/10.5281/zenodo.24945467)
-[![v4 HAL Preprint](https://img.shields.io/badge/HAL-hal--05898766-1f4e79.svg)](https://hal.science/hal-05898766)
-[![Preprint DOI](https://img.shields.io/badge/Systems_Report_DOI-10.5281%2Fzenodo.24845085-475569.svg)](https://doi.org/10.5281/zenodo.24845085)
-[![HAL Preprint](https://img.shields.io/badge/HAL-hal--05889094-1f4e79.svg)](https://hal.science/hal-05889094)
-[![ORCID](https://img.shields.io/badge/ORCID-0009--0008--0461--4954-a6ce39.svg)](https://orcid.org/0009-0008-0461-4954)
-[![Software DOI](https://img.shields.io/badge/Software_DOI-10.5281%2Fzenodo.24705522-007ec6.svg)](https://doi.org/10.5281/zenodo.24705522)
 [![PyPI](https://img.shields.io/pypi/v/tenet-lab.svg)](https://pypi.org/project/tenet-lab/)
-[![GitHub Marketplace](https://img.shields.io/badge/Marketplace-Tenet_Audit_SARIF_Action-2088FF.svg?logo=github-actions&logoColor=white)](https://github.com/marketplace/actions/tenet-audit-python-mcp-security-scanner)
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/mrAndreyIsachenko/tenet-lab/blob/main/notebooks/tenet_1click_colab_t4.ipynb)
-[![Tenet Foundry](https://img.shields.io/badge/Tenet_Foundry-Dataset_Linter_%26_SFT%2FDPO-DF7C59)](https://foundry.tenet-lab.org)
-[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](pyproject.toml)
 [![CI](https://github.com/mrAndreyIsachenko/tenet-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/mrAndreyIsachenko/tenet-lab/actions/workflows/ci.yml)
-[![Hypotheses H1–H19](https://img.shields.io/badge/Hypotheses_H1--H19-18%2F19_Verified-success.svg)](reports/sprint1/summary.md)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Hugging Face Org](https://img.shields.io/badge/HF_Org-tenet--lab-orange.svg)](https://huggingface.co/tenet-lab)
-[![Tenet v4 Compact-16B](https://img.shields.io/badge/Tenet_v4-Qwen3.6_Compact_16B_(9.74_GiB)-2563EB.svg)](https://huggingface.co/tenet-lab/Tenet-Qwen3.6-16B-A3B-Compact-Terse-Unslop-v4-GGUF)
-[![Tenet v4 Gemma4-14B](https://img.shields.io/badge/Tenet_v4-Gemma_4_Compact_14B_(9.66_GiB)-0F766E.svg)](https://huggingface.co/tenet-lab/Tenet-Gemma-4-14B-A4B-Compact-Terse-Unslop-v4-GGUF)
-[![Model Fight Card 16](https://img.shields.io/badge/Model_Fight_Card_16-Majors_(8B)_%26_Minors_(3B)_Champions-f5c542.svg)](https://onlymodels.gg/cards/2026-11-20.html)
+[![GitHub Marketplace](https://img.shields.io/badge/Marketplace-Tenet_Audit_SARIF_Action-2088FF.svg?logo=github-actions&logoColor=white)](https://github.com/marketplace/actions/tenet-audit-python-mcp-security-scanner)
+[![v4 Paper DOI](https://img.shields.io/badge/v4_Paper_DOI-10.5281%2Fzenodo.24945467-007ec6.svg)](https://doi.org/10.5281/zenodo.24945467)
+[![Website](https://img.shields.io/badge/Website-tenet--lab.org-0F172A.svg)](https://tenet-lab.org)
 
 <p align="center">
   <strong>Jump to:</strong>
@@ -32,6 +20,21 @@
 <p align="center">
   <img src="https://raw.githubusercontent.com/mrAndreyIsachenko/tenet-lab/main/assets/tenet-square.svg" alt="Tenet Sator Square (G = Gᵀ) & Live CLI Preview" width="880" />
 </p>
+
+## 10-Second Zero-GPU Preflight (`uvx` — No PyTorch Download)
+
+```bash
+# 0 GB weights downloaded: MoE router/shared-expert/MTP bpw + chat_template tool-call & poisoning X-ray (<1s)
+uvx --from tenet-lab tenet inspect tenet-lab/Tenet-Gemma-4-14B-A4B-Compact-Terse-Unslop-v4-GGUF --require-tools
+
+# Size weights + 4 parallel coding-agent KV-cache slots for llama-server -np 4 / vLLM
+uvx --from tenet-lab tenet fit Qwen/Qwen3.6-35B-A3B --vram 24 --concurrency 4 --ctx-size 16384
+
+# <1s zero-torch Python/SQL/MCP CWE sink scan
+uvx --from tenet-lab tenet audit ./src --scan-only --json
+```
+
+> **Agent skill:** install [`skills/tenet/SKILL.md`](skills/tenet/SKILL.md) into Claude Code (`~/.claude/skills/tenet/SKILL.md`), OpenCode (`~/.config/opencode/skills/tenet/SKILL.md`), or Codex to give coding agents these zero-torch preflight checks automatically.
 
 ---
 
@@ -387,6 +390,21 @@ GPU_PROFILE=rtx4090 MAX_DOCS=50000 MAX_STEPS=2000 ./scripts/remote/run_m4_m5_gpu
 ---
 
 ## Architecture & Decisions
+
+### Research, Preprints & Archival Badges
+
+[![v4 HAL Preprint](https://img.shields.io/badge/HAL-hal--05898766-1f4e79.svg)](https://hal.science/hal-05898766)
+[![Preprint DOI](https://img.shields.io/badge/Systems_Report_DOI-10.5281%2Fzenodo.24845085-475569.svg)](https://doi.org/10.5281/zenodo.24845085)
+[![HAL Preprint](https://img.shields.io/badge/HAL-hal--05889094-1f4e79.svg)](https://hal.science/hal-05889094)
+[![ORCID](https://img.shields.io/badge/ORCID-0009--0008--0461--4954-a6ce39.svg)](https://orcid.org/0009-0008-0461-4954)
+[![Software DOI](https://img.shields.io/badge/Software_DOI-10.5281%2Fzenodo.24705522-007ec6.svg)](https://doi.org/10.5281/zenodo.24705522)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/mrAndreyIsachenko/tenet-lab/blob/main/notebooks/tenet_1click_colab_t4.ipynb)
+[![Tenet Foundry](https://img.shields.io/badge/Tenet_Foundry-Dataset_Linter_%26_SFT%2FDPO-DF7C59)](https://foundry.tenet-lab.org)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](pyproject.toml)
+[![Hypotheses H1–H19](https://img.shields.io/badge/Hypotheses_H1--H19-18%2F19_Verified-success.svg)](reports/sprint1/summary.md)
+[![Tenet v4 Compact-16B](https://img.shields.io/badge/Tenet_v4-Qwen3.6_Compact_16B_(9.74_GiB)-2563EB.svg)](https://huggingface.co/tenet-lab/Tenet-Qwen3.6-16B-A3B-Compact-Terse-Unslop-v4-GGUF)
+[![Tenet v4 Gemma4-14B](https://img.shields.io/badge/Tenet_v4-Gemma_4_Compact_14B_(9.66_GiB)-0F766E.svg)](https://huggingface.co/tenet-lab/Tenet-Gemma-4-14B-A4B-Compact-Terse-Unslop-v4-GGUF)
+[![Model Fight Card 16](https://img.shields.io/badge/Model_Fight_Card_16-Majors_(8B)_%26_Minors_(3B)_Champions-f5c542.svg)](https://onlymodels.gg/cards/2026-11-20.html)
 
 * [Tenet Lab Technical Report (`H1–H12` & `Tenet` Family Post-Mortem)](reports/tenet_technical_report.md)
 * [Master Roadmap & Sprint Specifications](docs/roadmap.md)

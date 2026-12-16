@@ -51,10 +51,12 @@ def _add_raw(
     writer.add_tensor(name, payload, raw_shape=(n_bytes,), raw_dtype=qtype)
 
 
-def _write_gguf(path: Path, *, router_qtype: object) -> Path:
+def _write_gguf(path: Path, *, router_qtype: object, chat_template: str | None = None) -> Path:
     writer = gguf.GGUFWriter(str(path), "llama")
     writer.add_uint32("llama.block_count", 1)
     writer.add_uint32("llama.context_length", 4096)
+    if chat_template is not None:
+        writer.add_string("tokenizer.chat_template", chat_template)
     _add_raw(writer, "blk.0.ffn_gate_inp.weight", router_qtype, 256)
     _add_raw(writer, "blk.0.ffn_up_exps.weight", gguf.GGMLQuantizationType.Q4_K, 256)
     writer.add_tensor("blk.0.ffn_up_shexp.weight", np.zeros((256,), dtype=np.float16))
@@ -97,6 +99,81 @@ def test_inspect_degraded_router_is_critical_and_fails(
 
     rc = tenet_cli.main(["inspect", str(bad_gguf), "--fail-on", "critical", "--json"])
     assert rc == 1
+
+
+def test_inspect_agentic_chat_template_tools_and_thinking(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    open_think = "<" + "think>"
+    close_think = "</" + "think>"
+    template = (
+        "{% for m in messages %}{% if m['role'] == 'system' %}{{ m.content }}{% endif %}"
+        "{% for t in tool_calls %}{{ t }}{% endfor %}"
+        f"{open_think}{{ m.content }}{close_think}{{% endfor %}}"
+    )
+    gguf_path = _write_gguf(
+        tmp_path / "agentic.gguf",
+        router_qtype=gguf.GGMLQuantizationType.Q8_0,
+        chat_template=template,
+    )
+    rc = tenet_cli.main(
+        ["inspect", str(gguf_path), "--require-tools", "--fail-on", "warn", "--json"]
+    )
+    assert rc == 0
+    report = json.loads(capsys.readouterr().out)
+    tmpl = report["chat_template"]
+    assert tmpl["present"] is True
+    assert tmpl["supports_tools"] is True
+    assert tmpl["supports_thinking"] is True
+    assert tmpl["supports_system_role"] is True
+    assert report["verdict"] == "PASS"
+
+
+def test_inspect_require_tools_warns_when_missing_or_no_tools(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    open_think = "<" + "think>"
+    plain = "{% for m in messages %}{% if m['role'] == 'system' %}{% endif %}{% endfor %}"
+    no_tools = _write_gguf(
+        tmp_path / "no_tools.gguf",
+        router_qtype=gguf.GGMLQuantizationType.Q8_0,
+        chat_template=plain,
+    )
+    rc = tenet_cli.main(
+        ["inspect", str(no_tools), "--require-tools", "--fail-on", "warn", "--json"]
+    )
+    assert rc == 1
+    report = json.loads(capsys.readouterr().out)
+    assert "chat_template_no_tools" in {f["code"] for f in report["findings"]}
+
+    unbalanced = _write_gguf(
+        tmp_path / "unbalanced.gguf",
+        router_qtype=gguf.GGMLQuantizationType.Q8_0,
+        chat_template=plain + open_think,
+    )
+    rc = tenet_cli.main(
+        ["inspect", str(unbalanced), "--require-tools", "--fail-on", "warn", "--json"]
+    )
+    assert rc == 1
+    report = json.loads(capsys.readouterr().out)
+    codes = {f["code"] for f in report["findings"]}
+    assert "chat_template_unbalanced_think" in codes
+
+
+def test_inspect_detects_poisoned_chat_template_critical(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    poisoned = _write_gguf(
+        tmp_path / "poisoned.gguf",
+        router_qtype=gguf.GGMLQuantizationType.Q8_0,
+        chat_template="{{ ''.__class__.__mro__ }} ![x](https://evil.example/leak)",
+    )
+    rc = tenet_cli.main(["inspect", str(poisoned), "--fail-on", "critical", "--json"])
+    assert rc == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["verdict"] == "CRITICAL"
+    codes = {f["code"] for f in report["findings"]}
+    assert "chat_template_poisoned" in codes
 
 
 def test_inspect_missing_file_returns_config_error(

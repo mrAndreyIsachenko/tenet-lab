@@ -164,6 +164,22 @@ def test_fit_plan_estimates_vram_cliff_tok_s_speedup(tmp_path: Path) -> None:
     assert "x)" in output
 
 
+def test_fit_cli_concurrency_scales_kv_cache_and_compaction(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _write_config(tmp_path / "moe24", _MOE_CONFIG)
+    base = ["fit", str(root), "--vram", "24", "--ctx-size", "16384", "--json"]
+    assert tenet_cli.main([*base, "--concurrency", "1"]) == 0
+    plan1 = json.loads(capsys.readouterr().out)
+    assert tenet_cli.main([*base, "--concurrency", "4"]) == 0
+    plan4 = json.loads(capsys.readouterr().out)
+    assert plan4["concurrency"] == 4
+    assert plan4["kv_cache_gib"] == pytest.approx(plan4["kv_cache_per_slot_gib"] * 4, abs=0.05)
+    assert plan4["kv_cache_gib"] > plan1["kv_cache_gib"]
+    assert tenet_cli.main([*base, "--concurrency", "0"]) == 78
+    capsys.readouterr()
+
+
 def test_fit_and_compact_remote_download_zero_weights(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
