@@ -25,6 +25,7 @@ from typing import Any
 SCHEMA_VERSION = "tenet.inspect.v1"
 EX_CONFIG = 78
 RANGE_LIMIT = 16 * 1024 * 1024
+SECONDARY_RANGE_LIMIT = 4 * 1024 * 1024
 
 ROLE_ORDER = (
     "router",
@@ -33,6 +34,7 @@ ROLE_ORDER = (
     "dense_ffn",
     "attention",
     "embeddings_output",
+    "engram_ple",
     "mtp_nextn",
     "other",
 )
@@ -82,6 +84,15 @@ def build_inspect_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--vram-gib",
+        type=float,
+        default=None,
+        help=(
+            "GPU VRAM budget in GiB; adds fits_full_gpu / "
+            "fits_with_engram_cpu_offload verdicts to memory_fit"
+        ),
+    )
+    parser.add_argument(
         "--fix-template",
         action="store_true",
         help="Repair known tokenizer.chat_template bugs in a local .gguf file",
@@ -127,9 +138,88 @@ def _classify_role(name: str) -> str:
         return "dense_ffn"
     if "attn_" in name or "ssm_" in name:
         return "attention"
+    if (
+        "per_layer_token_embd" in lower
+        or "engram" in lower
+        or "ngram" in lower
+        or lower.startswith("ple.")
+        or ".ple_" in lower
+    ):
+        return "engram_ple"
     if "token_embd" in name or name == "output.weight":
         return "embeddings_output"
     return "other"
+
+
+_HF_SCHEME = "hf://"
+_HF_HTTP_PREFIXES = ("https://huggingface.co/", "http://huggingface.co/")
+
+
+def _looks_like_hf_uri(target: str) -> bool:
+    """True when ``target`` is an ``hf://`` or huggingface.co HTTP URI."""
+    raw = str(target)
+    return raw.startswith(_HF_SCHEME) or raw.startswith(_HF_HTTP_PREFIXES)
+
+
+def normalize_hf_target(
+    target: str,
+    filename: str | None = None,
+    revision: str | None = None,
+) -> tuple[str, str | None, str | None] | None:
+    """Normalize flexible HF URIs into ``(repo_id, filename, revision)``.
+
+    Returns ``None`` when ``target`` is not a recognized HF reference.
+    Explicit ``filename``/``revision`` arguments win over URL-inferred values.
+    """
+    raw = str(target).strip()
+    if not raw:
+        return None
+
+    if raw.startswith(_HF_SCHEME):
+        rest = raw[len(_HF_SCHEME) :].strip("/")
+        segments = [seg for seg in rest.split("/") if seg]
+        if len(segments) < 2:
+            return None
+        owner = segments[0]
+        repo_seg = segments[1]
+        revision_from_url = None
+        if "@" in repo_seg:
+            repo_name, revision_from_url = repo_seg.split("@", 1)
+            if not repo_name or not revision_from_url:
+                return None
+        else:
+            repo_name = repo_seg
+        if not owner or not repo_name or "@" in owner:
+            return None
+        repo_id = f"{owner}/{repo_name}"
+        path = "/".join(segments[2:]) if len(segments) > 2 else None
+        rev = revision if revision is not None else revision_from_url
+        fname = filename if filename is not None else path
+        return repo_id, fname, rev
+
+    for prefix in _HF_HTTP_PREFIXES:
+        if raw.startswith(prefix):
+            rest = raw[len(prefix) :]
+            segments = [seg for seg in rest.split("/") if seg]
+            if len(segments) < 2 or not segments[0] or not segments[1]:
+                return None
+            repo_id = f"{segments[0]}/{segments[1]}"
+            revision_from_url: str | None = None
+            path: str | None = None
+            if len(segments) >= 4 and segments[2] in ("tree", "blob", "resolve"):
+                revision_from_url = segments[3]
+                if len(segments) > 4:
+                    path = "/".join(segments[4:])
+            elif len(segments) > 2:
+                path = "/".join(segments[2:])
+            rev = revision if revision is not None else revision_from_url
+            fname = filename if filename is not None else path
+            return repo_id, fname, rev
+
+    parts = raw.split("/")
+    if len(parts) == 2 and parts[0] and parts[1] and not raw.startswith((".", "/")):
+        return raw, filename, revision
+    return None
 
 
 def _quant_label(tensor_type: Any, gguf_mod: Any) -> str:
@@ -266,11 +356,40 @@ def _sibling_value(sibling: Any, key: str, default: Any = None) -> Any:
     return getattr(sibling, key, default)
 
 
+SHARD_NAME_RE = re.compile(r"^(.*)-(\d+)-of-(\d+)\.gguf$", re.IGNORECASE)
+
+
+def _shard_group_filenames(primary_name: str, candidate_names: Sequence[str]) -> list[str]:
+    """Return the full multi-shard group for ``primary_name`` (index-sorted).
+
+    When ``primary_name`` is not a ``<prefix>-<idx>-of-<total>.gguf`` shard (or
+    no sibling shards are present), returns ``[primary_name]`` unchanged.
+    """
+    match = SHARD_NAME_RE.match(primary_name)
+    if match is None:
+        return [primary_name]
+    prefix, _idx, total = match.group(1), match.group(2), match.group(3)
+    pattern = re.compile(
+        rf"^{re.escape(prefix)}-(\d+)-of-{re.escape(total)}\.gguf$",
+        re.IGNORECASE,
+    )
+    found: dict[int, str] = {}
+    for candidate in candidate_names:
+        candidate_match = pattern.match(str(candidate))
+        if candidate_match is None:
+            continue
+        found.setdefault(int(candidate_match.group(1)), str(candidate))
+    if not found:
+        return [primary_name]
+    return [found[idx] for idx in sorted(found)]
+
+
 def _download_hf_prefix(
     repo_id: str,
     filename: str,
     revision: str | None,
     expected_size: int | None = None,
+    range_limit: int = RANGE_LIMIT,
 ) -> Path:
     import huggingface_hub
 
@@ -282,11 +401,11 @@ def _download_hf_prefix(
         revision=revision,
     )
     request = urllib.request.Request(url)
-    request.add_header("Range", f"bytes=0-{RANGE_LIMIT - 1}")
+    request.add_header("Range", f"bytes=0-{range_limit - 1}")
     if token:
         request.add_header("Authorization", f"Bearer {token}")
     with urllib.request.urlopen(request) as response:
-        payload = response.read(RANGE_LIMIT)
+        payload = response.read(range_limit)
     with tempfile.NamedTemporaryFile(suffix=".gguf", delete=False) as handle:
         handle.write(payload)
         handle.flush()
@@ -390,19 +509,98 @@ def _select_hf_sibling(siblings: list[Any], filename: str | None) -> tuple[str, 
     return str(_sibling_value(chosen, "rfilename", "")), int(size) if size else None
 
 
+def _merge_readers(readers: list[Any]) -> Any:
+    """Combine tensors across shard readers, deduplicating by tensor name."""
+    if len(readers) == 1:
+        return readers[0]
+    seen: set[str] = set()
+    tensors: list[Any] = []
+    for reader in readers:
+        for tensor in getattr(reader, "tensors", None) or []:
+            name = str(tensor.name)
+            if name in seen:
+                continue
+            seen.add(name)
+            tensors.append(tensor)
+    primary = readers[0]
+    for candidate in readers:
+        if (
+            _metadata_value(candidate, "general.architecture") is not None
+            or _extract_chat_template(candidate) is not None
+        ):
+            primary = candidate
+            break
+    merged = types.SimpleNamespace(tensors=tensors)
+    for attr in ("fields", "get_field", "data"):
+        if hasattr(primary, attr):
+            setattr(merged, attr, getattr(primary, attr))
+    return merged
+
+
 def _resolve_hf(
     target: str,
     filename: str | None,
     revision: str | None,
-) -> tuple[Any, Path, str, int | None]:
+) -> tuple[Any, list[Path], list[str], int | None]:
     import gguf
     import huggingface_hub
 
     api = huggingface_hub.HfApi()
     info = api.model_info(target, revision=revision, files_metadata=True)
-    resolved_name, size = _select_hf_sibling(list(info.siblings or []), filename)
-    local_path = _download_hf_prefix(target, resolved_name, revision, expected_size=size)
-    return _read_gguf(local_path, gguf), local_path, resolved_name, size
+    siblings = list(info.siblings or [])
+    resolved_name, size = _select_hf_sibling(siblings, filename)
+    all_names = [str(_sibling_value(s, "rfilename", "")) for s in siblings]
+    sizes: dict[str, int] = {}
+    for sibling in siblings:
+        sibling_size = _sibling_value(sibling, "size")
+        if sibling_size:
+            sizes[str(_sibling_value(sibling, "rfilename", ""))] = int(sibling_size)
+    group = _shard_group_filenames(resolved_name, all_names)
+    temp_paths: list[Path] = []
+    readers: list[Any] = []
+    known_sizes = True
+    total_size = 0
+    for name in group:
+        expected = sizes.get(name)
+        if _is_secondary_shard(name):
+            local = _download_hf_prefix(
+                target,
+                name,
+                revision,
+                expected_size=expected,
+                range_limit=SECONDARY_RANGE_LIMIT,
+            )
+            try:
+                shard_reader = _read_gguf(local, gguf)
+            except Exception:
+                local.unlink(missing_ok=True)
+                local = _download_hf_prefix(
+                    target,
+                    name,
+                    revision,
+                    expected_size=expected,
+                    range_limit=RANGE_LIMIT,
+                )
+                shard_reader = _read_gguf(local, gguf)
+        else:
+            local = _download_hf_prefix(target, name, revision, expected_size=expected)
+            shard_reader = _read_gguf(local, gguf)
+        temp_paths.append(local)
+        readers.append(shard_reader)
+        if expected is not None:
+            total_size += expected
+        else:
+            known_sizes = False
+            total_size += local.stat().st_size
+    if not known_sizes:
+        total_size = None if size is None else total_size
+    reader = _merge_readers(readers)
+    return (
+        reader,
+        temp_paths,
+        group,
+        (total_size if known_sizes else (size if size is not None else None)),
+    )
 
 
 def _parse_metadata(reader: Any) -> tuple[str, int | None, int | None]:
@@ -771,6 +969,8 @@ def _collect_findings(
     roles: dict[str, dict[str, Any]],
     is_moe: bool,
     has_mtp_head: bool,
+    *,
+    resolved_file: str = "",
 ) -> list[dict[str, str]]:
     findings: list[dict[str, str]] = []
     router = roles["router"]
@@ -824,6 +1024,45 @@ def _collect_findings(
                 ),
             }
         )
+    engram = roles.get("engram_ple") or {}
+    if int(engram.get("tensor_count", 0)) > 0:
+        engram_bpw = float(engram.get("min_bpw", 0.0))
+        if engram_bpw < 4.25:
+            findings.append(
+                {
+                    "severity": "CRITICAL",
+                    "code": "engram_ple_overquantized",
+                    "message": (
+                        f"Engram/PLE n-gram tensors quantized to {engram_bpw:.2f} bpw; "
+                        "keep per-layer token embeddings at Q8_0 or higher to avoid "
+                        "recall degradation."
+                    ),
+                }
+            )
+        elif engram_bpw < 7.8:
+            findings.append(
+                {
+                    "severity": "WARN",
+                    "code": "engram_ple_sub_q8",
+                    "message": (
+                        f"Engram/PLE n-gram tensors below Q8_0 ({engram_bpw:.2f} bpw); "
+                        "prefer Q8_0 or offload to CPU with -ot."
+                    ),
+                }
+            )
+    if resolved_file and "q8_k" in resolved_file.lower():
+        has_q8_k = any("Q8_K" in (role.get("quant_types") or []) for role in roles.values())
+        if not has_q8_k:
+            findings.append(
+                {
+                    "severity": "WARN",
+                    "code": "filename_quant_mismatch",
+                    "message": (
+                        "Filename advertises Q8_K but no Q8_K tensors were found; "
+                        "verify the quantization matches the name."
+                    ),
+                }
+            )
     return findings
 
 
@@ -1230,42 +1469,64 @@ def inspect_gguf_target(
     revision: str | None = None,
     require_tools: bool = False,
     ollama_dir: str | Path | None = None,
+    vram_gib: float | None = None,
 ) -> dict[str, Any]:
     """Inspect a local GGUF file or a Hugging Face repo and return a report."""
     import gguf
 
     path = Path(target)
-    resolved_file: str
+    resolved_files: list[str]
     source_kind: str
     file_size_bytes: int | None = None
-    temp_path: Path | None = None
+    temp_paths: list[Path] = []
     ollama_info: dict[str, Any] | None = None
     ollama_findings: list[dict[str, str]] = []
 
-    ollama_manifest = resolve_ollama_manifest(str(target), ollama_dir=ollama_dir)
-    if ollama_manifest is not None:
-        clean_tag, manifest_path, root = ollama_manifest
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        ollama_info, ollama_findings, model_blob = _audit_ollama_layers(manifest, root / "blobs")
-        ollama_info["tag"] = clean_tag
-        ollama_info["manifest_path"] = str(manifest_path)
-        reader = _read_gguf(model_blob, gguf)
-        resolved_file = str(manifest_path)
-        source_kind = "ollama_manifest"
-        file_size_bytes = model_blob.stat().st_size
-    elif path.is_file():
-        reader = _read_gguf(path, gguf)
-        resolved_file = str(path)
-        source_kind = "local_gguf"
-        file_size_bytes = path.stat().st_size
-    elif isinstance(target, str) and "/" in target and not path.exists():
-        reader, temp_path, resolved_file, size = _resolve_hf(target, filename, revision)
+    if isinstance(target, str) and _looks_like_hf_uri(str(target)):
+        normalized = normalize_hf_target(str(target), filename, revision)
+        if normalized is None:
+            raise FileNotFoundError(f"Invalid Hugging Face URI: {target}")
+        repo_id, file_arg, rev_arg = normalized
+        reader, temp_paths, resolved_files, size = _resolve_hf(repo_id, file_arg, rev_arg)
         source_kind = "hf_repo"
         file_size_bytes = size
-        if file_size_bytes is None:
-            file_size_bytes = temp_path.stat().st_size
+        if file_size_bytes is None and temp_paths:
+            file_size_bytes = sum(p.stat().st_size for p in temp_paths)
     else:
-        raise FileNotFoundError(f"GGUF file or HF repo not found: {target}")
+        ollama_manifest = resolve_ollama_manifest(str(target), ollama_dir=ollama_dir)
+        if ollama_manifest is not None:
+            clean_tag, manifest_path, root = ollama_manifest
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            ollama_info, ollama_findings, model_blob = _audit_ollama_layers(
+                manifest, root / "blobs"
+            )
+            ollama_info["tag"] = clean_tag
+            ollama_info["manifest_path"] = str(manifest_path)
+            reader = _read_gguf(model_blob, gguf)
+            resolved_files = [str(manifest_path)]
+            source_kind = "ollama_manifest"
+            file_size_bytes = model_blob.stat().st_size
+        elif path.is_file():
+            sibling_names = [entry.name for entry in path.parent.iterdir()]
+            group_names = _shard_group_filenames(path.name, sibling_names)
+            group_paths = [
+                path.parent / name for name in group_names if (path.parent / name).is_file()
+            ]
+            if not group_paths:
+                group_paths = [path]
+            readers = [_read_gguf(group_path, gguf) for group_path in group_paths]
+            reader = _merge_readers(readers)
+            resolved_files = [str(group_path) for group_path in group_paths]
+            source_kind = "local_gguf"
+            file_size_bytes = sum(group_path.stat().st_size for group_path in group_paths)
+        elif isinstance(target, str) and "/" in target and not path.exists():
+            reader, temp_paths, resolved_files, size = _resolve_hf(target, filename, revision)
+            source_kind = "hf_repo"
+            file_size_bytes = size
+            if file_size_bytes is None and temp_paths:
+                file_size_bytes = sum(p.stat().st_size for p in temp_paths)
+        else:
+            raise FileNotFoundError(f"GGUF file or HF repo not found: {target}")
 
     role_tensors: dict[str, list[dict[str, Any]]] = {role: [] for role in ROLE_ORDER}
     total_bytes = 0
@@ -1300,10 +1561,14 @@ def inspect_gguf_target(
         raw_template,
         require_tools=require_tools,
     )
-    if temp_path is not None:
+    for temp_path in temp_paths:
         temp_path.unlink(missing_ok=True)
 
-    findings = ollama_findings + _collect_findings(roles, is_moe, has_mtp_head) + template_findings
+    findings = (
+        ollama_findings
+        + _collect_findings(roles, is_moe, has_mtp_head, resolved_file=resolved_files[0])
+        + template_findings
+    )
     if any(item["severity"] == "CRITICAL" for item in findings):
         verdict = "CRITICAL"
     elif any(item["severity"] == "WARN" for item in findings):
@@ -1311,11 +1576,37 @@ def inspect_gguf_target(
     else:
         verdict = "PASS"
 
+    has_engram_ple = roles["engram_ple"]["tensor_count"] > 0
+    engram_tensor_bytes = roles["engram_ple"]["tensor_bytes"]
+    memory_fit: dict[str, Any] = {
+        "total_weights_gib": round(total_bytes / (1024.0**3), 3),
+        "gpu_backbone_gib": round((total_bytes - engram_tensor_bytes) / (1024.0**3), 3),
+        "cpu_offloadable_engram_gib": roles["engram_ple"]["total_gib"],
+        "recommended_ot_flag": None,
+    }
+    if has_engram_ple:
+        if any(
+            "per_layer_token_embd" in str(item["name"])
+            for item in role_tensors.get("engram_ple", [])
+        ):
+            memory_fit["recommended_ot_flag"] = '-ot "per_layer_token_embd\\.weight=CPU"'
+        else:
+            memory_fit["recommended_ot_flag"] = '-ot "(engram|ngram|ple).*=CPU"'
+    if vram_gib is not None:
+        memory_fit["vram_budget_gib"] = float(vram_gib)
+        memory_fit["kv_overhead_gib"] = 1.5
+        memory_fit["fits_full_gpu"] = memory_fit["total_weights_gib"] + 1.5 <= float(vram_gib)
+        memory_fit["fits_with_engram_cpu_offload"] = memory_fit["gpu_backbone_gib"] + 1.5 <= float(
+            vram_gib
+        )
+
     overall_bpw = (float(total_bytes) * 8.0) / max(total_elements, 1)
     report = {
         "schema_version": SCHEMA_VERSION,
         "target": str(target),
-        "resolved_file": resolved_file,
+        "resolved_file": resolved_files[0],
+        "resolved_files": resolved_files,
+        "shard_count": len(resolved_files),
         "source_kind": source_kind,
         "architecture": architecture,
         "block_count": block_count,
@@ -1326,7 +1617,9 @@ def inspect_gguf_target(
         "overall_bpw": round(overall_bpw, 3),
         "is_moe": is_moe,
         "has_mtp_head": has_mtp_head,
+        "has_engram_ple": has_engram_ple,
         "roles": roles,
+        "memory_fit": memory_fit,
         "chat_template": chat_template,
         "findings": findings,
         "verdict": verdict,
@@ -1378,6 +1671,26 @@ def render_inspect_report(report: dict[str, Any], console: Any) -> None:
         )
     else:
         console.print("chat_template=absent")
+    memory_fit = report.get("memory_fit")
+    if isinstance(memory_fit, dict) and (
+        report.get("has_engram_ple") or "vram_budget_gib" in memory_fit
+    ):
+        parts = [
+            f"total={memory_fit.get('total_weights_gib', 0.0):.2f} GiB",
+            f"gpu_backbone={memory_fit.get('gpu_backbone_gib', 0.0):.2f} GiB",
+            f"cpu_offloadable={memory_fit.get('cpu_offloadable_engram_gib', 0.0):.2f} GiB",
+        ]
+        if "vram_budget_gib" in memory_fit:
+            parts.append(f"vram={memory_fit.get('vram_budget_gib', 0.0):.2f} GiB")
+            parts.append(f"fits_full_gpu={bool(memory_fit.get('fits_full_gpu'))}")
+            parts.append(
+                "fits_with_engram_cpu_offload="
+                f"{bool(memory_fit.get('fits_with_engram_cpu_offload'))}"
+            )
+        ot_flag = memory_fit.get("recommended_ot_flag")
+        if ot_flag:
+            parts.append(f"ot={ot_flag}")
+        console.print("memory_fit=" + "  ".join(parts))
     try:
         from rich.markup import escape as _rich_escape
     except Exception:  # pragma: no cover - rich is a CLI dependency
@@ -1452,6 +1765,7 @@ def run_inspect_cli(argv: Sequence[str]) -> int:
             revision=args.revision,
             require_tools=bool(args.require_tools),
             ollama_dir=args.ollama_dir,
+            vram_gib=args.vram_gib,
         )
         if repair_info is not None:
             report["template_repair"] = repair_info
