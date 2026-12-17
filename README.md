@@ -27,12 +27,12 @@
 # 0 GB weights downloaded: MoE router/shared-expert/MTP bpw + chat_template tool-call & poisoning X-ray (<1s)
 uvx --from tenet-lab tenet inspect unsloth/Qwen3.6-35B-A3B-GGUF --require-tools
 
-# Repair broken Qwen3.6 / Gemma-4 agentic chat_template in a local .gguf header in <1s (0 weight re-quantization)
+# Repair broken Qwen3.6 / Gemma-4 agentic chat_template in a local 20 GB .gguf header in <5 ms in-place (0 weight re-quantization)
 uvx --from tenet-lab tenet inspect ./Qwen3.6-35B-A3B-UD-Q4_K_M.gguf --fix-template --in-place
 
 # Size weights + emit safe OpenCode / Claude Code llama-server flags (--kv-unified, Metal f16 KV, safe MTP, CPU PLE)
 uvx --from tenet-lab tenet fit Qwen/Qwen4-35B-A3B --vram 24 --concurrency 4 --ctx-size 16384
-uvx --from tenet-lab tenet llama-args qwen4-16b --vram 16 --agent opencode --concurrency 4
+uvx --from tenet-lab tenet llama-args qwen4-16b --vram 16 --agent opencode --concurrency 4 --mtp safe
 
 # <1s zero-torch Python/SQL/MCP CWE sink scan
 uvx --from tenet-lab tenet audit ./src --scan-only --json

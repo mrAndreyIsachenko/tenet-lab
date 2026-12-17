@@ -27,7 +27,7 @@
   <circle cx="22" cy="19" r="5.5" fill="#E06C75"/>
   <circle cx="40" cy="19" r="5.5" fill="#DF7C59"/>
   <circle cx="58" cy="19" r="5.5" fill="#98C379"/>
-  <text x="460" y="24" fill="#A1A1AA" font-size="13" text-anchor="middle">zsh — tenet-lab v0.3.1 (Apple M-Series / CUDA)</text>
+  <text x="460" y="24" fill="#A1A1AA" font-size="13" text-anchor="middle">zsh — tenet-lab v0.3.14 (In-Place GGUF Header Fix, Zero PyTorch)</text>
   <text x="34" y="70" fill="#8E8E98" font-size="13"><tspan fill="#A1A1AA" font-weight="700">WEIGHTS, AGENTS &amp; METAL</tspan>  ·  Symmetric 5×5 Tooling Square (G = Gᵀ)</text>
   <text x="58" y="104" fill="#A1A1AA" font-weight="500" class="d0">R</text>
   <text x="84" y="104" fill="#52525B" font-weight="500" class="d1">E</text>
@@ -66,9 +66,9 @@
   <text x="162" y="224" fill="#A1A1AA" font-weight="500" class="d0">R</text>
   <text x="224" y="224" fill="#A1A1AA" font-weight="400" class="lock">meter-scan</text>
   <text x="348" y="224" fill="#8E8E98" class="lock">· Agent web readiness &amp; DOM protocol scanner</text>
-  <text x="34" y="280" fill="#DF7C59" font-weight="700" class="cmd">❯ <tspan fill="#F4F4F5">tenet </tspan><tspan fill="#88C0DD" font-weight="500">Qwen/Qwen3.6-35B-A3B --export-lora --lora-format gguf --pareto</tspan></text>
-  <text x="34" y="308" fill="#8E8E98" class="out0">[1/2] Post-&lt;/think&gt; Tri-Anchor router scan: 256 experts × 40 layers (4-bit stream)</text>
-  <text x="34" y="333" fill="#DF7C59" class="out1">  ✓ Cold math/code experts untouched : 90.14% at exact 0.0 bit drift (router F16)</text>
-  <text x="34" y="358" fill="#88C0DD" class="out2">  ✓ Pareto winner [balanced s=0.88]  : MMLU-Pro 74.60% (+10.71 vs uniform) | KL 0.019</text>
-  <text x="34" y="383" fill="#F4F4F5" class="out3">  ✓ Exported 42 MB native GGUF LoRA  : ./Qwen3.6-35B-A3B-Tenet.gguf (llama-server --lora)</text>
+  <text x="34" y="280" fill="#DF7C59" font-weight="700" class="cmd">❯ <tspan fill="#F4F4F5">uvx </tspan><tspan fill="#88C0DD" font-weight="500">--from tenet-lab tenet inspect ./Qwen3.6-35B-A3B-UD-Q4_K_M.gguf --fix-template --in-place</tspan></text>
+  <text x="34" y="308" fill="#DF7C59" class="out0">[WARN] python_bool_null_args (True/None) + drops_midturn_system (Qwen3.6 #33)</text>
+  <text x="34" y="333" fill="#88C0DD" class="out1">template_repair=patched=True in_place_fast_path=True (20.60 GiB tensors untouched)</text>
+  <text x="34" y="358" fill="#A1A1AA" class="out2">$ tenet llama-args Qwen3.6-35B-A3B-UD-Q4_K_M.gguf --agent opencode --slots 4 --mtp safe</text>
+  <text x="34" y="383" fill="#F4F4F5" class="out3">llama-server -m Qwen3.6-35B-A3B-UD-Q4_K_M.gguf -ngl 99 -np 4 --kv-unified --jinja --draft-max 1</text>
 </svg>
