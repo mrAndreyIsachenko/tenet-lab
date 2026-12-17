@@ -25,10 +25,14 @@
 
 ```bash
 # 0 GB weights downloaded: MoE router/shared-expert/MTP bpw + chat_template tool-call & poisoning X-ray (<1s)
-uvx --from tenet-lab tenet inspect tenet-lab/Tenet-Gemma-4-14B-A4B-Compact-Terse-Unslop-v4-GGUF --require-tools
+uvx --from tenet-lab tenet inspect unsloth/Qwen3.6-35B-A3B-GGUF --require-tools
 
-# Size weights + 4 parallel coding-agent KV-cache slots for llama-server -np 4 / vLLM
-uvx --from tenet-lab tenet fit Qwen/Qwen3.6-35B-A3B --vram 24 --concurrency 4 --ctx-size 16384
+# Repair broken Qwen3.6 / Gemma-4 agentic chat_template in a local .gguf header in <1s (0 weight re-quantization)
+uvx --from tenet-lab tenet inspect ./Qwen3.6-35B-A3B-UD-Q4_K_M.gguf --fix-template --in-place
+
+# Size weights + emit safe OpenCode / Claude Code llama-server flags (--kv-unified, Metal f16 KV, safe MTP, CPU PLE)
+uvx --from tenet-lab tenet fit Qwen/Qwen4-35B-A3B --vram 24 --concurrency 4 --ctx-size 16384
+uvx --from tenet-lab tenet llama-args qwen4-16b --vram 16 --agent opencode --concurrency 4
 
 # <1s zero-torch Python/SQL/MCP CWE sink scan
 uvx --from tenet-lab tenet audit ./src --scan-only --json
@@ -103,7 +107,7 @@ jobs:
 
       - name: Run Tenet Audit & emit SARIF 2.1.0
         id: audit
-        uses: mrAndreyIsachenko/tenet-lab@v0.3.13
+        uses: mrAndreyIsachenko/tenet-lab@v0.3.14
         with:
           path: "."
           scan-only: "true"          # Free <1s zero-torch AST sink triage

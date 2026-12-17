@@ -309,6 +309,8 @@ class LlamaOffloadPlan:
     server_argv: list[str]
     shell_command: str
     warnings: list[str]
+    concurrency: int = 1
+    agent: str = "none"
 
     def to_dict(self) -> dict[str, Any]:
         used_vram = self.fixed_vram_bytes + self.kv_cache_bytes + self.hot_expert_vram_bytes
@@ -339,6 +341,8 @@ class LlamaOffloadPlan:
             "argv": list(self.server_argv),
             "command": self.shell_command,
             "warnings": list(self.warnings),
+            "concurrency": self.concurrency,
+            "agent": self.agent,
         }
 
 
@@ -711,12 +715,21 @@ def build_llama_offload_plan(
     backend: str = "auto",
     host: str = "127.0.0.1",
     port: int = 8080,
+    concurrency: int = 1,
+    agent: str = "none",
+    mtp: str = "off",
+    draft_max: int | None = None,
 ) -> LlamaOffloadPlan:
     """Compute a deterministic VRAM/RAM hybrid offload plan and CLI command."""
     auto_vram, resolved_backend = detect_local_vram_gib(backend)
     eff_vram = float(vram_gib) if vram_gib is not None else auto_vram
     if eff_vram <= 0:
         raise ValueError(f"vram_gib must be > 0 (got {eff_vram})")
+
+    slots = int(concurrency)
+    if slots < 1:
+        raise ValueError("concurrency must be >= 1")
+    norm_agent = (agent or "none").strip().lower()
 
     norm_quant = quant.strip().upper()
     bpw = _BPW_BY_QUANT.get(norm_quant, 4.85)
@@ -841,23 +854,36 @@ def build_llama_offload_plan(
         else:
             per_layer_expert_bytes = {}
 
+    kv_layers = max(1, math.ceil(num_layers * kv_ratio))
+    total_ctx_tokens = eff_ctx * slots
+    reserve_bytes = (1536 * _MIB) if resolved_backend in ("metal", "mlx") else (768 * _MIB)
+    usable_bytes = max(256 * _MIB, int(eff_vram * _GIB) - reserve_bytes)
+    total_model_vram_bytes = fixed_vram_bytes + sum(per_layer_expert_bytes.values())
+
     norm_kv = (kv_quant or "auto").strip().lower()
     if norm_kv == "auto":
         profile_kv = str(profile_defaults.get("kv_cache_type") or "").lower()
         if profile_kv in _KV_BYTES_PER_ELEM:
             norm_kv = profile_kv
+        elif resolved_backend == "metal":
+            f16_kv_bytes = int(2 * kv_layers * num_kv_heads * head_dim * total_ctx_tokens * 2.0)
+            fits_f16 = total_model_vram_bytes + f16_kv_bytes <= usable_bytes
+            small_model = float(spec.get("total_params_b", 8.0)) < 30.0
+            extra_headroom = total_model_vram_bytes + f16_kv_bytes <= usable_bytes - int(3.0 * _GIB)
+            norm_kv = "f16" if fits_f16 and (small_model or extra_headroom) else "q8_0"
         elif eff_vram <= 24.5 or (
             float(spec.get("total_params_b", 8.0)) >= 30.0 and eff_vram <= 36.0
         ):
             norm_kv = "q8_0"
         else:
             norm_kv = "f16"
+    if resolved_backend == "metal" and norm_kv == "q8_0":
+        warnings.append(
+            "Metal q8_0 KV cache can slow decode by 29-47% on Apple Silicon "
+            "(gemma-4 #47); prefer --kv-quant f16 if memory permits."
+        )
     kv_bpe = _KV_BYTES_PER_ELEM.get(norm_kv, 1.0625)
-    kv_layers = max(1, math.ceil(num_layers * kv_ratio))
-    kv_cache_bytes = int(2 * kv_layers * num_kv_heads * head_dim * eff_ctx * kv_bpe)
-
-    reserve_bytes = (1536 * _MIB) if resolved_backend in ("metal", "mlx") else (768 * _MIB)
-    usable_bytes = max(256 * _MIB, int(eff_vram * _GIB) - reserve_bytes)
+    kv_cache_bytes = int(2 * kv_layers * num_kv_heads * head_dim * total_ctx_tokens * kv_bpe)
 
     hot_counts = strata_meta.get("hot_counts_by_layer") or {}
     edited_set = set(strata_meta.get("edited_layers") or recipe_selected_layers)
@@ -946,7 +972,7 @@ def build_llama_offload_plan(
                 "-ngl",
                 str(gpu_layers),
                 "--ctx-size",
-                str(eff_ctx),
+                str(total_ctx_tokens),
                 "--batch-size",
                 str(batch_size),
                 "-ctk",
@@ -957,8 +983,30 @@ def build_llama_offload_plan(
                 "on",
             ]
         )
-        if has_ple:
+        if slots > 1 and binary in ("llama-server", "ik_llama", "raw-args"):
+            argv.extend(["-np", str(slots), "--kv-unified"])
+        if has_ple or norm_agent != "none":
             argv.append("--jinja")
+        effective_draft: int | None = draft_max
+        if effective_draft is None and (
+            mtp == "safe"
+            or (
+                norm_agent != "none"
+                and (has_ple or "mtp" in model_label.lower() or "qwen4" in model_label.lower())
+            )
+        ):
+            effective_draft = 1
+        if effective_draft is not None and effective_draft > 0:
+            if (
+                effective_draft >= 2
+                and ("qwen4" in model_label.lower() or has_ple)
+                and resolved_backend == "cuda"
+            ):
+                warnings.append(
+                    "Qwen4 MTP draft depth >= 2 can trigger CUDA illegal memory access "
+                    "in llama.cpp (#33673); prefer --mtp safe (--draft-max 1)."
+                )
+            argv.extend(["--draft-max", str(effective_draft)])
         for pat in override_patterns:
             argv.extend(["--override-tensor", pat])
         if binary in ("llama-server", "ik_llama"):
@@ -991,6 +1039,8 @@ def build_llama_offload_plan(
         server_argv=argv,
         shell_command=shell_cmd,
         warnings=warnings,
+        concurrency=slots,
+        agent=norm_agent,
     )
 
 

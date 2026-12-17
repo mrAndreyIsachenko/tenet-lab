@@ -187,6 +187,51 @@ def test_tenet_llama_args_cli_modes_and_mlx(
     assert rc_missing == runner.EX_CONFIG
 
 
+def test_llama_args_metal_f16_kv_and_agent_concurrency_mtp_guardrails(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rc = tenet_cli.main(
+        ["llama-args", "Qwen/Qwen3-8B", "--backend", "metal", "--vram", "24", "--json"]
+    )
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["kv_quant"] == "f16"
+
+    rc = tenet_cli.main(
+        [
+            "llama-args",
+            "Qwen/Qwen3-8B",
+            "--backend",
+            "metal",
+            "--vram",
+            "24",
+            "--kv-quant",
+            "q8_0",
+            "--json",
+        ]
+    )
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert any("29-47%" in warning for warning in payload["warnings"])
+
+    rc = tenet_cli.main(
+        ["llama-args", "qwen4-16b", "--agent", "opencode", "--concurrency", "4", "--json"]
+    )
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    argv = payload["argv"]
+    assert "--jinja" in argv
+    assert any(argv[idx : idx + 3] == ["-np", "4", "--kv-unified"] for idx in range(len(argv) - 2))
+    assert any(argv[idx : idx + 2] == ["--draft-max", "1"] for idx in range(len(argv) - 1))
+
+    rc = tenet_cli.main(
+        ["llama-args", "qwen4-35b", "--draft-max", "2", "--backend", "cuda", "--json"]
+    )
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert any("#33673" in warning for warning in payload["warnings"])
+
+
 def test_tenet_export_lora_format_gguf_dense_and_moe(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

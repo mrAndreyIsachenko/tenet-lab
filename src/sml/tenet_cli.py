@@ -139,6 +139,37 @@ def _build_llama_args_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument(
+        "--concurrency",
+        "--slots",
+        dest="concurrency",
+        type=int,
+        default=1,
+        help="Parallel request/agent slots (-np N --kv-unified in llama-server; default: 1)",
+    )
+    parser.add_argument(
+        "--agent",
+        choices=("none", "opencode", "claude-code", "cline"),
+        default="none",
+        help=(
+            "Tune llama-server flags (--jinja, safe MTP, unified KV slots) for local coding agents"
+        ),
+    )
+    parser.add_argument(
+        "--mtp",
+        choices=("off", "safe"),
+        default="off",
+        help=(
+            "Enable safe NextN MTP speculative decoding (--draft-max 1, avoiding "
+            "llama.cpp #33673 depth>=2 CUDA crash)"
+        ),
+    )
+    parser.add_argument(
+        "--draft-max",
+        type=int,
+        default=None,
+        help="Optional explicit --draft-max depth for speculative/MTP decoding",
+    )
     parser.add_argument("--json", action="store_true")
     return parser
 
@@ -492,6 +523,10 @@ def _run_llama_args(argv: Sequence[str]) -> int:
             backend=args.backend,
             host=args.host,
             port=args.port,
+            concurrency=args.concurrency,
+            agent=args.agent,
+            mtp=args.mtp,
+            draft_max=args.draft_max,
         )
     except (FileNotFoundError, ValueError, OSError) as exc:
         print(f"Error: {exc}", file=sys.stderr)

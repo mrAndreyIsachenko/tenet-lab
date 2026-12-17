@@ -72,8 +72,29 @@ def _healthy_gguf(tmp_path: Path) -> Path:
     return _write_gguf(tmp_path / "healthy.gguf", router_qtype=gguf.GGMLQuantizationType.Q8_0)
 
 
+def _gguf_chat_template(path: Path) -> str:
+    reader = gguf.GGUFReader(str(path))
+    field = reader.get_field("tokenizer.chat_template")
+    assert field is not None
+    part = field.parts[field.data[0]]
+    raw = part.tobytes() if isinstance(part, np.ndarray) else bytes(part)
+    return raw.decode("utf-8")
+
+
+def _gguf_tensor_bytes(path: Path) -> dict[str, tuple[str, tuple[int, ...], bytes]]:
+    reader = gguf.GGUFReader(str(path))
+    return {
+        str(tensor.name): (
+            str(tensor.tensor_type),
+            tuple(int(dim) for dim in tensor.shape),
+            np.asarray(tensor.data).tobytes(),
+        )
+        for tensor in reader.tensors
+    }
+
+
 def test_version_matches_current_release() -> None:
-    assert sml.__version__ == "0.3.13"
+    assert sml.__version__ == "0.3.14"
 
 
 def test_inspect_healthy_moe_passes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -195,6 +216,111 @@ def test_inspect_persona_template_warns_without_false_poison_critical(
     assert "chat_template_poisoned" not in codes
     assert "chat_template_persona_or_bloat" in codes
     assert report["verdict"] == "WARN"
+
+
+def test_inspect_detects_and_patches_qwen36_and_gemma4_template_bugs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    jinja2 = pytest.importorskip("jinja2")
+    bool_bug = (
+        "args_value | tojson | safe if args_value is mapping or "
+        "(args_value is sequence and args_value is not string) else args_value | string"
+    )
+    sys_guard = (
+        '{%- if loop.index0 >= num_sys and message.role != "system" '
+        'and message.role != "developer" %}'
+    )
+    user_marker = '{%- if message.role == "user" %}'
+    qwen_template = (
+        "{%- set num_sys = 1 -%}"
+        "{%- if tool_args is defined -%}"
+        "{ {%- for k, args_value in tool_args.items() -%}"
+        '"{{ k }}": {{ ' + bool_bug + " }}"
+        "{% if not loop.last %}, {% endif %}"
+        "{%- endfor -%} }"
+        "{%- endif -%}"
+        "{%- for message in messages -%}"
+        "{%- set content = message.content -%}"
+        + sys_guard
+        + "\n"
+        + user_marker
+        + "\n"
+        + "    {{- '<|im_start|>' + message.role + '\\n' + content "
+        + "+ '<|im_end|>' + '\\n' }}\n"
+        "{%- endif -%}"
+        "{%- endif -%}"
+        "{%- endfor -%}"
+    )
+    bad_path = _write_gguf(
+        tmp_path / "qwen36_bad.gguf",
+        router_qtype=gguf.GGMLQuantizationType.Q8_0,
+        chat_template=qwen_template,
+    )
+    assert tenet_cli.main(["inspect", str(bad_path), "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    codes = {finding["code"] for finding in report["findings"]}
+    assert {
+        "chat_template_python_bool_null_args",
+        "chat_template_drops_midturn_system",
+    }.issubset(codes)
+
+    fixed_path = tmp_path / "qwen36_fixed.gguf"
+    rc = tenet_cli.main(
+        ["inspect", str(bad_path), "--fix-template", "-o", str(fixed_path), "--json"]
+    )
+    assert rc == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["template_repair"]["patched"] is True
+    assert report["verdict"] == "PASS"
+
+    repaired_template = _gguf_chat_template(fixed_path)
+    tmpl = jinja2.Template(repaired_template)
+    args_out = tmpl.render(tool_args={"on": True, "level": None}, messages=[])
+    assert '"on": true' in args_out
+    assert '"level": null' in args_out
+    assert "True" not in args_out
+    assert "None" not in args_out
+    messages_out = tmpl.render(
+        tool_args={},
+        messages=[
+            {"role": "system", "content": "SYS"},
+            {"role": "user", "content": "hi"},
+            {"role": "system", "content": "GUARD_RULE"},
+            {"role": "user", "content": "again"},
+        ],
+    )
+    assert "<|im_start|>system\nGUARD_RULE<|im_end|>" in messages_out
+    assert _gguf_tensor_bytes(bad_path) == _gguf_tensor_bytes(fixed_path)
+
+    echo_bug = (
+        "(loop.index0 > ns_turn.last_user_idx) or (preserve_thinking and message.get('tool_calls'))"
+    )
+    gemma_template = (
+        "{%- set ns_turn = namespace(last_user_idx=-1) %}"
+        "{%- for message in messages %}"
+        "{%- set thinking_text = message.get('thinking', '<|channel>thought') %}"
+        "{%- set emit = " + echo_bug + " %}"
+        "{%- if emit %}{{ thinking_text }}{% endif %}"
+        "{%- endfor %}"
+    )
+    gemma_path = _write_gguf(
+        tmp_path / "gemma4_echo.gguf",
+        router_qtype=gguf.GGMLQuantizationType.Q8_0,
+        chat_template=gemma_template,
+    )
+    assert tenet_cli.main(["inspect", str(gemma_path), "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    codes = {finding["code"] for finding in report["findings"]}
+    assert "chat_template_multiturn_thought_echo" in codes
+
+    rc = tenet_cli.main(["inspect", str(gemma_path), "--fix-template", "--in-place", "--json"])
+    assert rc == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["template_repair"]["patched"] is True
+    assert report["verdict"] == "PASS"
+    patched_gemma = _gguf_chat_template(gemma_path)
+    assert echo_bug not in patched_gemma
+    assert "preserve_thinking | default(false)" in patched_gemma
 
 
 def test_select_hf_sibling_skips_dflash_mtp_sidecars_and_prefers_q4() -> None:

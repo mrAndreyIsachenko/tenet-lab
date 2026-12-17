@@ -24,6 +24,12 @@ Checks MoE router / `shared_expert` / MTP quantization bpw AND audits `tokenizer
 for tool-call support, unbalanced `<think>` tags, and SSTI/poisoning without downloading model
 weights (`0 GB` weights for Hugging Face repos).
 
+Patch known Qwen3.6 / Gemma-4 chat-template bugs without touching tensor weights:
+
+```bash
+uvx --from tenet-lab tenet inspect <model.gguf> --fix-template -o fixed.gguf
+```
+
 ### 2. Multi-Slot VRAM & KV-Cache Sizing (plus MoE Compaction Advice)
 
 ```bash
@@ -31,7 +37,8 @@ uvx --from tenet-lab tenet fit <hf-repo> --vram 24 --concurrency 4 --ctx-size 16
 ```
 
 Calculates weights + multi-slot KV-cache for `llama-server -np 4` / `vLLM` and recommends the
-exact MoE expert compaction if the model does not fit unpruned.
+exact MoE expert compaction if the model does not fit unpruned. For agent servers:
+`uvx --from tenet-lab tenet llama-args <model> --agent opencode --concurrency 4`.
 
 ### 3. Zero-Torch CWE AST Sink Audit
 
