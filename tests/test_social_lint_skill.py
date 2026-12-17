@@ -574,3 +574,61 @@ def test_stylome_ai_edited_verdict(monkeypatch: pytest.MonkeyPatch) -> None:
     violations = lint_draft(STYLOME_PUBLIC, "reddit-comment", stylome=True)
     assert _has(violations, "stylome verdict ai_edited")
     assert lint_draft(STYLOME_PUBLIC, "reddit-comment", stylome=True, allow_ai_edited=True) == []
+
+
+def test_reddit_title_rejects_v0314_changelog_laundry_list() -> None:
+    title = (
+        "Fix Qwen3.6 True/None tool args, dropped mid-turn system prompts, and Gemma-4 "
+        "thought-echo loops in local 20 GB .gguf headers in <5 ms in-place "
+        "(tenet-lab v0.3.14, zero PyTorch)"
+    )
+    violations = lint_draft(title, "reddit-title")
+    assert _has(violations, "title length")
+    assert _has(violations, "title word count")
+    assert _has(violations, "changelog version tag")
+    assert _has(violations, "multi-item laundry list")
+
+
+def test_reddit_title_accepts_focused_universal_hook() -> None:
+    title = "Inspect and patch broken GGUF chat templates in <5 ms without downloading 20 GB"
+    assert lint_draft(title, "reddit-title") == []
+
+
+def test_repo_card_rejects_appsec_first_and_accepts_gguf_first() -> None:
+    historical = (
+        "Air-gapped vulnerability patching (tenet audit), ~52% Sparse MoE compaction "
+        "(REAP + Forward-KL), zero-torch SFT/DPO dataset linter & CKA-guided "
+        "GGUF/MLX/FP8 quantization CLI (pip install tenet-lab)."
+    )
+    violations = lint_draft(historical, "repo-card")
+    assert _has(violations, "AppSec-first")
+
+    focused = (
+        "Zero-PyTorch GGUF X-ray & <5 ms header repair (tenet inspect), llama.cpp/Ollama "
+        "VRAM planner (tenet fit), ~52% Sparse MoE compaction & CKA-GGUF/MLX/FP8 CLI "
+        "(pip install tenet-lab)."
+    )
+    assert lint_draft(focused, "repo-card") == []
+
+
+def test_visual_linter_social_card_blocks_sator_ecosystem_matrix(tmp_path: Path) -> None:
+    script = (
+        REPO_ROOT / ".agents" / "skills" / "engineering-visuals" / "scripts" / "lint_visual_spec.py"
+    )
+    spec = importlib.util.spec_from_file_location("lint_visual_spec", script)
+    assert spec is not None and spec.loader is not None
+    visual_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(visual_mod)
+
+    svg = tmp_path / "card.svg"
+    svg.write_text(
+        '<svg><text font-size="24">WEIGHTS, AGENTS & METAL</text></svg>',
+        encoding="utf-8",
+    )
+    assert visual_mod.lint_path(svg, social_card=True)
+    json_card = tmp_path / "card.json"
+    json_card.write_text('{"title": "retem-wire"}', encoding="utf-8")
+    assert visual_mod.lint_path(json_card, social_card=True)
+    clean = tmp_path / "raw-terminal.json"
+    clean.write_text('{"title": "raw-terminal"}', encoding="utf-8")
+    assert visual_mod.lint_path(clean, social_card=True) == []

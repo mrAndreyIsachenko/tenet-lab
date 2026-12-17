@@ -21,10 +21,22 @@ This skill codifies empirical lessons from live `r/LocalLLaMA`, `r/LocalLLM`, X,
 3. **Run the Deterministic Linter BEFORE Showing Any Draft to the User:**
    ```bash
    python3 .agents/skills/social-distribution/scripts/lint_social_draft.py \
-     --channel <reddit-comment|reddit-post|x|x-links|linkedin|hf-post|slack|show-hn> \
+     --channel <reddit-comment|reddit-title|reddit-post|repo-card|x|x-links|linkedin|hf-post|slack|show-hn> \
      --file /tmp/draft.txt
    ```
    *(Or pipe via `--stdin`.)* **Never** present a draft to the user until `lint_social_draft.py` exits `0`.
+
+## Mandatory Pre-Launch OpenGraph & Repo Card Gate
+
+Before any Reddit, X, or Hacker News launch that links GitHub:
+
+1. Pipe the live repo description through the `repo-card` linter and fix any violation:
+   ```bash
+   gh api repos/mrAndreyIsachenko/tenet-lab --jq .description \
+     | python3 .agents/skills/social-distribution/scripts/lint_social_draft.py --channel repo-card --stdin
+   ```
+2. Lint the launch title with `--channel reddit-title` (single line, no version tags, no laundry lists, no URLs/backticks/em-dashes).
+3. Verify `README.md` top 15 lines lead with local LLM / GGUF tooling rather than AppSec / SARIF.
 
 ## Deterministic Launch Kit Generator
 
@@ -53,7 +65,7 @@ The generated kit ships the chart card, GitHub-first Comment #1 / Reply #1 block
   - **Preferred launch format:** Submit on the **`Images & Video`** tab with the `1600x900` benchmark card (`tenet_v3_*_card.png`) under flair **`New Model`**, and post the benchmark table + `ollama run` command + Apache-2.0 HF links as **Comment #1** immediately after publishing (gives full-bleed mobile chart CTR + double post/comment karma + zero `selftext` bot false-positive).
   - **Prose rules (whether in body or Comment #1):** Zero `###` brochure headings, zero `**Bold Buzzword:**` lists, zero inline backticks in prose, zero em-dashes, zero `"Happy to share X if useful"` sign-offs, neutral competitor naming (`Standard Naive Abliteration (huihui-ai)` + upfront note on small-`n` noise like `GPQA n=198 +/-3.5%`), and always remind the user to hand-edit 3–4 phrases in their own raw English before posting (`14:00–16:30 UTC` peak window, >=12h after heavy comment sessions).
 - **GitHub-Star Conversion Invariants (all launch formats):**
-  - **Alternate post formats instead of repeating one template:** rotate **Tool-First Link Posts** (`Show HN` + `r/LocalLLaMA` `Resources` link post that opens directly on `https://github.com/mrAndreyIsachenko/tenet-lab`) with **Model Wave Chart Posts** (`Images & Video` + benchmark card + Comment #1). Link posts win stars from tool-seeking readers; chart posts win impressions from model watchers.
+  - **Alternate post formats instead of repeating one template:** rotate `Show HN` link posts with **Model Wave Chart Posts** (`Images & Video` + benchmark card + Comment #1) on `r/LocalLLaMA`. For repos `< 500` GitHub stars, `github.com` Link Posts on `r/LocalLLaMA` are **BANNED** (empirically verified failure: `4.1K` feed impressions -> `45` thread opens / `1.1%` CTR / `0` stars, while exposing GitHub's `og:description` under the image). Restrict direct GitHub Link Posts to `Show HN`; on `r/LocalLLaMA` always use `Images & Video` with a high-contrast `raw-terminal` (`>=21px` font, zero 5x5 Sator ecosystem matrix) or `paper-chart` + Comment #1.
   - **CLI before runtime:** in every launch Comment #1 show a `tenet` utility command first (`tenet fit`, `tenet llama-args`, `tenet compact`, `tenet inspect`), then the `ollama run` / `llama-server` line. Give readers a concrete reason to star the repo, not just a model to download.
   - **URL order and caps:** `https://github.com/mrAndreyIsachenko/tenet-lab` is always **URL #1**, total links `<= 3` (`<= 2` on Show HN); Hugging Face model links follow after the repo. Only pass `--allow-hf-first` for archived v3-style kits that predate the GitHub-first rule.
   - **Never use commercial/tracking links:** no `?buy=`, no `#pricing`, no `polar.sh`, no `utm_source=` in open-source community launches. They suppress GitHub star conversion and trip AutoMod / HN spam filters.

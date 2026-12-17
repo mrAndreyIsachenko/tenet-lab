@@ -520,6 +520,131 @@ def render_sator_gif_and_png(
             subprocess.run(cmd, check=True, capture_output=True)
 
 
+def _resolve_tone_color(tone: Any) -> str:
+    if tone is None:
+        return INK
+    raw = str(tone).strip()
+    key = raw.lower()
+    if key in ("gold", "warn"):
+        return GOLD
+    if key in ("frost", "info", "ok"):
+        return FROST
+    if key in ("muted", "dim"):
+        return ZINC_MID
+    if key in ("ink", ""):
+        return INK
+    if len(raw) == 7 and raw.startswith("#"):
+        return raw
+    return INK
+
+
+def _normalize_raw_lines(raw_lines: list[Any]) -> list[tuple[str, str]]:
+    normalized: list[tuple[str, str]] = []
+    for item in raw_lines:
+        if isinstance(item, dict):
+            color = _resolve_tone_color(item.get("tone"))
+            text = str(item.get("text", ""))
+        elif isinstance(item, (list, tuple)) and len(item) >= 2:
+            color = _resolve_tone_color(item[0])
+            text = str(item[1])
+        else:
+            color = INK
+            text = str(item)
+        normalized.append((color, text))
+    return normalized
+
+
+def _extract_raw_blocks(spec: dict[str, Any]) -> list[tuple[str, list[tuple[str, str]]]]:
+    blocks_raw = spec.get("blocks")
+    if blocks_raw is None:
+        cmd = spec.get("cmd")
+        if not cmd:
+            cmd_bin = spec.get("cmd_bin")
+            cmd_args = spec.get("cmd_args")
+            cmd = f"{cmd_bin} {cmd_args or ''}".strip() if cmd_bin else ""
+        blocks_raw = [{"cmd": cmd, "lines": spec.get("lines", [])}]
+    blocks: list[tuple[str, list[tuple[str, str]]]] = []
+    for block in blocks_raw:
+        cmd = str(block.get("cmd", ""))
+        lines = _normalize_raw_lines(list(block.get("lines", [])))
+        blocks.append((cmd, lines))
+    return blocks
+
+
+def render_raw_terminal(
+    spec: dict[str, Any],
+    png_out: Path,
+    width: int = 1600,
+    height: int = 900,
+) -> None:
+    """Render an authentic macOS/Ghostty terminal card with zero Sator 5x5 matrix."""
+    blocks = _extract_raw_blocks(spec)
+    total_lines = sum((1 if cmd else 0) + len(lines) for cmd, lines in blocks)
+    if total_lines > 12:
+        raise ValueError("raw-terminal spec exceeds 12 lines mobile legibility cap")
+
+    title = str(spec.get("title", "zsh — tenet-lab (Zero PyTorch)"))
+    chrome_bin = find_chrome()
+    compact = width == 1280 and height == 640
+    outer_padding = "64px 96px" if compact else "64px 76px"
+    font_px = 21 if compact else 24
+
+    rows: list[str] = []
+    for cmd, lines in blocks:
+        blk: list[str] = []
+        if cmd:
+            blk.append(
+                '<div class="tl"><span class="prompt">$</span> '
+                f'<span style="color:{INK}">{html.escape(cmd)}</span></div>'
+            )
+        for color, text in lines:
+            blk.append(f'<div class="tl" style="color:{color}">{html.escape(text)}</div>')
+        rows.append(f'<div class="tblk">{"".join(blk)}</div>')
+
+    doc = f"""<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+  * {{ margin:0; padding:0; box-sizing:border-box; }}
+  html {{ width:{width}px; height:{height}px; background:{BG_OUTER}; }}
+  body {{
+    width:{width}px; height:{height}px; background:{BG_OUTER};
+    padding:{outer_padding}; overflow:hidden;
+  }}
+  .term {{
+    width:100%; height:100%; background:{BG_TERM}; border:1px solid {BORDER_TERM};
+    border-radius:12px; overflow:hidden; display:flex; flex-direction:column;
+  }}
+  .tbar {{
+    height:52px; background:{BG_BAR}; display:flex; align-items:center; gap:10px;
+    padding:0 22px; border-bottom:1px solid {BORDER_TERM}; flex-shrink:0;
+  }}
+  .dot {{ width:13px; height:13px; border-radius:50%; flex-shrink:0; }}
+  .ttl {{
+    font-family:'SF Mono', Menlo, monospace; font-size:18px; color:{ZINC_LIGHT};
+    margin-left:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  }}
+  .tbody {{
+    flex:1; padding:26px 34px; font-family:'SF Mono', Menlo, monospace;
+    font-size:{font_px}px; line-height:1.58; overflow:hidden;
+    display:flex; flex-direction:column; justify-content:center; gap:18px;
+  }}
+  .tl {{ white-space:pre-wrap; word-break:break-word; }}
+  .prompt {{ color:{GOLD}; font-weight:700; }}
+</style></head><body>
+  <div class="term">
+    <div class="tbar">
+      <span class="dot" style="background:#FF5F56"></span>
+      <span class="dot" style="background:#FFBD2E"></span>
+      <span class="dot" style="background:#27C93F"></span>
+      <span class="ttl">{html.escape(title)}</span>
+    </div>
+    <div class="tbody">
+      {"".join(rows)}
+    </div>
+  </div>
+</body></html>"""
+    render_html_to_png(chrome_bin, doc, png_out, width, height)
+
+
 def render_paper_chart(spec: dict[str, Any], png_out: Path) -> None:
     """Render a clean warm-ivory (#FCFCFA) Tufte/ICML horizontal benchmark comparison."""
     chrome_bin = find_chrome()
@@ -529,6 +654,8 @@ def render_paper_chart(spec: dict[str, Any], png_out: Path) -> None:
     rows_html: list[str] = []
     for group in spec["groups"]:
         g_label = html.escape(str(group["metric"]))
+        unit = html.escape(str(group.get("unit", "%")))
+        fmt = str(group.get("fmt", ".2f"))
         bars: list[str] = []
         for item in group["bars"]:
             name = html.escape(str(item["label"]))
@@ -545,11 +672,12 @@ def render_paper_chart(spec: dict[str, Any], png_out: Path) -> None:
             bar_col = str(item.get("color") or tone_palette.get(tone, "#64748B"))
             note = html.escape(str(item.get("note", "")))
             weight = "700" if tone == "highlight" else "500"
+            val_txt = f"{val:{fmt}}{unit}"
             bars.append(
                 f"""<div class="brow">
                   <div class="blabel" style="font-weight:{weight}">{name}</div>
                   <div class="btrack"><div class="bfill" style="width:{pct:.1f}%;background:{bar_col}"></div></div>
-                  <div class="bval" style="font-weight:{weight}"><span class="bpct">{val:.2f}%</span><span class="bnote">{note}</span></div>
+                  <div class="bval" style="font-weight:{weight}"><span class="bpct">{val_txt}</span><span class="bnote">{note}</span></div>
                 </div>"""
             )
         rows_html.append(
@@ -574,7 +702,7 @@ def render_paper_chart(spec: dict[str, Any], png_out: Path) -> None:
   .btrack {{ flex:1; height: 28px; background:#EEF2F7; border-radius: 3px; overflow:hidden; }}
   .bfill {{ height:100%; }}
   .bval {{ width: 456px; flex-shrink:0; display:flex; align-items:baseline; gap: 10px; font-family: 'SF Mono', Menlo, monospace; font-size: 20px; text-align:left; white-space:nowrap; }}
-  .bpct {{ width: 88px; flex-shrink:0; text-align:right; font-variant-numeric: tabular-nums; }}
+  .bpct {{ min-width: 112px; flex-shrink:0; text-align:right; font-variant-numeric: tabular-nums; }}
   .bnote {{ font-size: 16px; color:#525866; font-weight:400; }}
   .ftr {{ margin-top:auto; font-family:'SF Mono', Menlo, monospace; font-size: 17px; color:#525866; border-top:1px solid #E2E4E9; padding-top:14px; }}
 </style></head><body>
@@ -601,6 +729,14 @@ def main() -> int:
     sator_p.add_argument("--width", type=int, default=1200)
     sator_p.add_argument("--height", type=int, default=510)
 
+    raw_p = sub.add_parser(
+        "raw-terminal", help="Render authentic terminal social card (no Sator 5x5 matrix)"
+    )
+    raw_p.add_argument("--spec", required=True, help="Path to raw-terminal JSON spec")
+    raw_p.add_argument("--png-out", required=True)
+    raw_p.add_argument("--width", type=int, default=1600)
+    raw_p.add_argument("--height", type=int, default=900)
+
     chart_p = sub.add_parser("paper-chart", help="Render 1600x900 Tufte benchmark figure")
     chart_p.add_argument("--spec", required=True, help="Path to chart JSON spec")
     chart_p.add_argument("--png-out", required=True)
@@ -623,6 +759,16 @@ def main() -> int:
                 width=args.width,
                 height=args.height,
             )
+        return 0
+
+    if args.mode == "raw-terminal":
+        spec = json.loads(Path(args.spec).read_text(encoding="utf-8"))
+        render_raw_terminal(
+            spec,
+            Path(args.png_out),
+            width=args.width,
+            height=args.height,
+        )
         return 0
 
     if args.mode == "paper-chart":

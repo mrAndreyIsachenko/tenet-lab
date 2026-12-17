@@ -1,6 +1,6 @@
-# Tenet Lab (`tenet-lab`) — Reproducible Local LLM Customization, MoE Compression & DevSecOps Auditing CLI
+# Tenet Lab (`tenet-lab`) — Zero-PyTorch GGUF X-Ray, Local LLM Weight Surgery & Sparse MoE Compaction CLI
 
-**Customize open-weight models locally and see what changed, with a reproducible report (`tenet_report.json`, `tenet.inspector.v1`) — plus quantization-safe `CKA-GGUF` / `MLX` / `FP8` export, zero-torch dataset linting (`tenet lint`), and air-gapped white-box vulnerability patching (`tenet audit`, `Apache-2.0`). Trim verbose `<think>` loops and sycophantic filler on Dense, Sparse MoE, and Looped MoE models (`3B`–`125B`) or export a `~4–35 MB` native `llama.cpp` `.gguf` LoRA in `~60s` while preserving task accuracy and safety boundaries.**
+**Zero-download GGUF header & `chat_template` X-ray with `<5 ms` in-place repair (`tenet inspect`), `llama.cpp` / `Ollama` VRAM & multi-slot flag planning (`tenet fit`, `tenet llama-args`), reproducible local weight surgery and `~4–35 MB` native `.gguf` LoRA export (`tenet_report.json`, `tenet.inspector.v1`), `~52%` Sparse MoE compaction plus `CKA-GGUF` / `MLX` / `FP8` export, and zero-torch dataset/code linting (`tenet lint`, `tenet audit`, `Apache-2.0`). Trim verbose `<think>` loops and sycophantic filler on Dense, Sparse MoE, and Looped MoE models (`3B`–`125B`) or export a `~4–35 MB` native `llama.cpp` `.gguf` LoRA in `~60s` while preserving task accuracy and safety boundaries.**
 
 [![PyPI](https://img.shields.io/pypi/v/tenet-lab.svg)](https://pypi.org/project/tenet-lab/)
 [![CI](https://github.com/mrAndreyIsachenko/tenet-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/mrAndreyIsachenko/tenet-lab/actions/workflows/ci.yml)
@@ -12,9 +12,10 @@
 
 <p align="center">
   <strong>Jump to:</strong>
+  <a href="#10-second-zero-gpu-preflight-uvx--no-pytorch-download"><strong>10-Second Zero-GPU GGUF X-Ray (<code>uvx</code>)</strong></a> ·
   <a href="#quickstart--one-recommended-path-pip-install-tenet-lab">Local LLM &amp; MoE CLI Quickstart</a> ·
-  <a href="#github-action-and-sarif-security-gate"><strong>GitHub Action &amp; SARIF 2.1.0 CI Gate (<code>tenet audit</code>)</strong></a> ·
-  <a href="#official-tenet-v4-releases--verified-devsecops-track-record-huggingfacecotenet-lab">Tenet v4 Checkpoints &amp; AppSec-Pro</a>
+  <a href="#official-tenet-v4-releases--verified-devsecops-track-record-huggingfacecotenet-lab">Tenet v4 Checkpoints &amp; AppSec-Pro</a> ·
+  <a href="#github-action-and-sarif-security-gate">GitHub Action &amp; SARIF 2.1.0 CI Gate (<code>tenet audit</code>)</a>
 </p>
 
 <p align="center">

@@ -4,8 +4,8 @@ Structural linting is 100% Python 3.12 stdlib. Optional neural scoring
 (torch / transformers) is lazy-imported inside _load_neural_model, so the
 default structural pass has zero ML import overhead.
 
-Channels: reddit-comment, reddit-post, x, x-links, linkedin, hf-post,
-slack, show-hn.
+Channels: reddit-comment, reddit-title, reddit-post, repo-card, x, x-links,
+linkedin, hf-post, slack, show-hn.
 """
 
 from __future__ import annotations
@@ -21,7 +21,9 @@ from pathlib import Path
 
 VALID_CHANNELS = (
     "reddit-comment",
+    "reddit-title",
     "reddit-post",
+    "repo-card",
     "x",
     "x-links",
     "linkedin",
@@ -157,6 +159,72 @@ def _lint_reddit_comment(text: str, *, allow_links: bool, allow_long: bool) -> l
         violations.append("outbound url (pass --allow-links to permit)")
     if not allow_long and len(text.split()) > 95:
         violations.append(f"word count {len(text.split())} > 95")
+    return violations
+
+
+def _lint_reddit_title(text: str, *, allow_long: bool = False) -> list[str]:
+    violations: list[str] = []
+    stripped = text.strip()
+
+    if "\n" in stripped:
+        violations.append("multiline reddit title (must be a single line)")
+    if not allow_long:
+        if len(stripped) > 110:
+            violations.append(
+                f"title length {len(stripped)} > 110 chars (changelog-wall titles kill feed CTR)"
+            )
+        if len(stripped.split()) > 16:
+            violations.append(
+                f"title word count {len(stripped.split())} > 16 (lead with 1 universal hook)"
+            )
+    if re.search(r"(?i)\bv?\d+\.\d+\.\d+\b", stripped):
+        violations.append(
+            "changelog version tag in title "
+            "(looks like routine point-release noise; lead with user outcome)"
+        )
+    if stripped.count(",") >= 2 and re.search(r"\band\b", stripped, re.I):
+        violations.append(
+            "multi-item laundry list in title "
+            "(focus on 1 universal pain, move extra fixes to Comment #1)"
+        )
+    if "`" in stripped:
+        violations.append("inline backtick in title")
+    if "\u2014" in stripped or re.search(r"(?<!\S)--(?!\S)", stripped):
+        violations.append("em-dash or spaced double-hyphen in title")
+    if _URL_RE.search(stripped):
+        violations.append("outbound url in title")
+    if _INTERNAL_JARGON_RE.search(stripped):
+        violations.append("internal lab codename in title")
+    return violations
+
+
+def _lint_repo_card(text: str) -> list[str]:
+    """Validate GitHub About / og:description for LocalLLaMA & LLM launches."""
+    violations: list[str] = []
+    stripped = text.strip()
+
+    if "\n" in stripped:
+        violations.append("multiline repo description")
+    if len(stripped) > 200:
+        violations.append(
+            f"repo description length {len(stripped)} > 200 chars (truncates in Reddit/X cards)"
+        )
+    if re.search(
+        r"(?i)^\s*(?:air-gapped\s+vulnerability|vulnerability\s+patching|devsecops|sarif\b)",
+        stripped,
+    ):
+        violations.append(
+            "AppSec-first repo description kills LocalLLaMA/LLM conversion "
+            "(lead with GGUF/MoE/local LLM tooling)"
+        )
+    if not re.search(
+        r"(?i)\b(?:gguf|llama\.cpp|llama-server|ollama|moe|local\s+llm|quantization)\b",
+        stripped[:95],
+    ):
+        violations.append(
+            "missing local-LLM keyword (GGUF/llama.cpp/Ollama/MoE) "
+            "in first 95 chars of repo description"
+        )
     return violations
 
 
@@ -578,8 +646,12 @@ def lint_draft(
 
     if channel == "reddit-comment":
         violations = _lint_reddit_comment(text, allow_links=allow_links, allow_long=allow_long)
+    elif channel == "reddit-title":
+        violations = _lint_reddit_title(text, allow_long=allow_long)
     elif channel == "reddit-post":
         violations = _lint_reddit_post(text, allow_long=allow_long, allow_hf_first=allow_hf_first)
+    elif channel == "repo-card":
+        violations = _lint_repo_card(text)
     elif channel == "x":
         violations = _lint_x(text, allow_long=allow_long, is_reply=is_reply)
     elif channel == "x-links":
