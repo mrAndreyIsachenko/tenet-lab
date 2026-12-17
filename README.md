@@ -29,6 +29,8 @@ uvx --from tenet-lab tenet inspect unsloth/Qwen3.6-35B-A3B-GGUF --require-tools
 
 # Repair broken Qwen3.6 / Gemma-4 agentic chat_template in a local 20 GB .gguf header in <5 ms in-place (0 weight re-quantization)
 uvx --from tenet-lab tenet inspect ./Qwen3.6-35B-A3B-UD-Q4_K_M.gguf --fix-template --in-place
+# Zero-copy fix for Ollama hf.co/... silent truncation (poisoned PARAMS stop & broken Go TEMPLATE, 0 GB copied)
+uvx --from tenet-lab tenet inspect hf.co/unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_M --fix-ollama --in-place
 
 # Size weights + emit safe OpenCode / Claude Code llama-server flags (--kv-unified, Metal f16 KV, safe MTP, CPU PLE)
 uvx --from tenet-lab tenet fit Qwen/Qwen4-35B-A3B --vram 24 --concurrency 4 --ctx-size 16384
@@ -107,7 +109,7 @@ jobs:
 
       - name: Run Tenet Audit & emit SARIF 2.1.0
         id: audit
-        uses: mrAndreyIsachenko/tenet-lab@v0.3.14
+        uses: mrAndreyIsachenko/tenet-lab@v0.3.15
         with:
           path: "."
           scan-only: "true"          # Free <1s zero-torch AST sink triage

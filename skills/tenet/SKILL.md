@@ -28,6 +28,7 @@ Patch known Qwen3.6 / Gemma-4 chat-template bugs without touching tensor weights
 
 ```bash
 uvx --from tenet-lab tenet inspect <model.gguf> --fix-template -o fixed.gguf
+uvx --from tenet-lab tenet inspect hf.co/<owner>/<repo>:<quant> --fix-ollama --in-place
 ```
 
 ### 2. Multi-Slot VRAM & KV-Cache Sizing (plus MoE Compaction Advice)

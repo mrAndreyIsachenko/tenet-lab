@@ -27,6 +27,7 @@ __all__ = [
     "LlamaOffloadPlan",
     "build_llama_offload_plan",
     "detect_local_vram_gib",
+    "detect_vulkan_igpu_device0",
     "inspect_gguf_header",
     "parse_strata_file",
     "render_llama_plan_table",
@@ -348,6 +349,43 @@ class LlamaOffloadPlan:
 
 _DRM_SYSFS_ROOT = Path("/sys/class/drm")
 _PROC_MEMINFO_PATH = Path("/proc/meminfo")
+_DISCRETE_VRAM_THRESHOLD_BYTES = 4 * 1024**3
+_CARD_DIR_RE = re.compile(r"^card(\d+)$")
+
+
+def detect_vulkan_igpu_device0(drm_root: Path | None = None) -> bool:
+    """Return ``True`` when DRM card0 is an iGPU ahead of a discrete GPU."""
+    root = drm_root if drm_root is not None else _DRM_SYSFS_ROOT
+    if not root.is_dir():
+        return False
+    indexed: list[tuple[int, Path]] = []
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        return False
+    for entry in entries:
+        match = _CARD_DIR_RE.match(entry.name)
+        if not match or not entry.is_dir():
+            continue
+        if not (entry / "device").exists():
+            continue
+        indexed.append((int(match.group(1)), entry))
+    indexed.sort(key=lambda item: item[0])
+    if len(indexed) < 2:
+        return False
+    vram_by_card: list[int] = []
+    for _idx, card_dir in indexed:
+        vram_path = card_dir / "device" / "mem_info_vram_total"
+        value = 0
+        if vram_path.is_file():
+            try:
+                value = int(vram_path.read_text(encoding="utf-8").strip())
+            except (OSError, ValueError):
+                value = 0
+        vram_by_card.append(value)
+    if vram_by_card[0] >= _DISCRETE_VRAM_THRESHOLD_BYTES:
+        return False
+    return any(v >= _DISCRETE_VRAM_THRESHOLD_BYTES for v in vram_by_card[1:])
 
 
 def detect_local_vram_gib(backend: str = "auto") -> tuple[float, str]:
@@ -394,12 +432,20 @@ def detect_local_vram_gib(backend: str = "auto") -> tuple[float, str]:
         sys.platform != "darwin" or norm in ("vulkan", "rocm")
     ):
         total_bytes = 0
+        ignore_igpu_carveout = (
+            norm == "vulkan"
+            and not os.environ.get("GGML_VK_VISIBLE_DEVICES")
+            and detect_vulkan_igpu_device0(_DRM_SYSFS_ROOT)
+        )
+        min_card_bytes = (
+            _DISCRETE_VRAM_THRESHOLD_BYTES if ignore_igpu_carveout else 512 * 1024 * 1024
+        )
         for entry in sorted(_DRM_SYSFS_ROOT.glob("card*/device/mem_info_vram_total")):
             try:
                 value = int(entry.read_text(encoding="utf-8").strip())
             except (OSError, ValueError):
                 continue
-            if value >= 512 * 1024 * 1024:
+            if value >= min_card_bytes:
                 total_bytes += value
         if total_bytes > 0:
             return round(total_bytes / _GIB, 2), ("rocm" if norm == "rocm" else "vulkan")
@@ -550,6 +596,16 @@ def inspect_gguf_header(gguf_path: Path | str) -> dict[str, Any]:
             fixed_layer_bytes += n_bytes
 
     block_count = _read_gguf_scalar(reader, f"{arch}.block_count") if arch else None
+    num_loops = 1
+    loop_keys = []
+    if arch:
+        loop_keys.extend([f"{arch}.num_loops", f"{arch}.loop_count"])
+    loop_keys.append("general.num_loops")
+    for loop_key in loop_keys:
+        loop_val = _read_gguf_scalar(reader, loop_key)
+        if isinstance(loop_val, int) and loop_val > 0:
+            num_loops = int(loop_val)
+            break
     kv_heads = _read_gguf_scalar(reader, f"{arch}.attention.head_count_kv") if arch else None
     key_len = _read_gguf_scalar(reader, f"{arch}.attention.key_length") if arch else None
     if isinstance(kv_heads, list) and kv_heads:
@@ -570,6 +626,7 @@ def inspect_gguf_header(gguf_path: Path | str) -> dict[str, Any]:
     return {
         "arch": arch,
         "num_layers": num_layers,
+        "num_loops": num_loops,
         "num_kv_heads": int(kv_heads) if isinstance(kv_heads, int) and kv_heads > 0 else 8,
         "head_dim": int(key_len) if isinstance(key_len, int) and key_len > 0 else 128,
         "kv_layer_ratio": float(kv_ratio),
@@ -835,6 +892,7 @@ def build_llama_offload_plan(
         embd_bytes = int(gguf_meta["embd_bytes"])
         fixed_vram_bytes = embd_bytes + int(gguf_meta["fixed_layer_bytes"])
         per_layer_expert_bytes = dict(gguf_meta["per_layer_expert_bytes"])
+        num_loops = max(1, int(gguf_meta.get("num_loops", 1) or 1))
     else:
         num_layers = int(spec["num_layers"])
         num_kv_heads = int(spec["num_kv_heads"])
@@ -853,6 +911,7 @@ def build_llama_offload_plan(
             per_layer_expert_bytes = {idx: per_layer_bytes for idx in range(num_layers)}
         else:
             per_layer_expert_bytes = {}
+        num_loops = max(1, int(spec.get("num_loops", 1) or 1))
 
     kv_layers = max(1, math.ceil(num_layers * kv_ratio))
     total_ctx_tokens = eff_ctx * slots
@@ -866,7 +925,9 @@ def build_llama_offload_plan(
         if profile_kv in _KV_BYTES_PER_ELEM:
             norm_kv = profile_kv
         elif resolved_backend == "metal":
-            f16_kv_bytes = int(2 * kv_layers * num_kv_heads * head_dim * total_ctx_tokens * 2.0)
+            f16_kv_bytes = int(
+                2 * kv_layers * num_kv_heads * head_dim * total_ctx_tokens * 2.0 * num_loops
+            )
             fits_f16 = total_model_vram_bytes + f16_kv_bytes <= usable_bytes
             small_model = float(spec.get("total_params_b", 8.0)) < 30.0
             extra_headroom = total_model_vram_bytes + f16_kv_bytes <= usable_bytes - int(3.0 * _GIB)
@@ -883,7 +944,9 @@ def build_llama_offload_plan(
             "(gemma-4 #47); prefer --kv-quant f16 if memory permits."
         )
     kv_bpe = _KV_BYTES_PER_ELEM.get(norm_kv, 1.0625)
-    kv_cache_bytes = int(2 * kv_layers * num_kv_heads * head_dim * total_ctx_tokens * kv_bpe)
+    kv_cache_bytes = int(
+        2 * kv_layers * num_kv_heads * head_dim * total_ctx_tokens * kv_bpe * num_loops
+    )
 
     hot_counts = strata_meta.get("hot_counts_by_layer") or {}
     edited_set = set(strata_meta.get("edited_layers") or recipe_selected_layers)
@@ -1012,6 +1075,22 @@ def build_llama_offload_plan(
         if binary in ("llama-server", "ik_llama"):
             argv.extend(["--host", host, "--port", str(port)])
         shell_cmd = " ".join(shlex.quote(tok) for tok in argv)
+
+    if resolved_backend == "vulkan" and not os.environ.get("GGML_VK_VISIBLE_DEVICES"):
+        if detect_vulkan_igpu_device0():
+            if binary != "raw-args":
+                shell_cmd = "GGML_VK_VISIBLE_DEVICES=1 " + shell_cmd
+            warnings.append(
+                "Vulkan device 0 appears to be an integrated GPU ahead of a discrete GPU; "
+                "prefixing GGML_VK_VISIBLE_DEVICES=1 so pinned host upload buffers bind to the "
+                "discrete GPU (llama.cpp #33757)."
+            )
+        elif cold_expert_ram_bytes > 0:
+            warnings.append(
+                "On Linux multi-GPU systems with an iGPU at Vulkan0 ahead of a discrete GPU, set "
+                "GGML_VK_VISIBLE_DEVICES=1 so pinned host MoE upload buffers bind to the "
+                "discrete GPU (llama.cpp #33757)."
+            )
 
     return LlamaOffloadPlan(
         model_label=model_label,

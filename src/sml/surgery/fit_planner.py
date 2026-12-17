@@ -339,7 +339,20 @@ def plan_hardware_fit(
     num_layers = _int_setting(text_cfg, "num_hidden_layers", 32)
     num_heads = _int_setting(text_cfg, "num_attention_heads", 32)
     num_kv_heads = _int_setting(text_cfg, "num_key_value_heads", num_heads)
-    head_dim = int(text_cfg.get("head_dim") or max(64, hidden // max(1, num_heads)))
+    num_loops = max(
+        1,
+        _first_int(
+            (text_cfg, raw_cfg),
+            ("num_loops", "num_loop_steps", "loop_steps", "num_recurrent_steps"),
+            1,
+        ),
+    )
+    effective_kv_layers = int(num_layers) * int(num_loops)
+    head_dim = int(
+        text_cfg.get("head_dim")
+        or text_cfg.get("kv_channels")
+        or max(64, hidden // max(1, num_heads))
+    )
     vocab = _int_setting(text_cfg, "vocab_size", 151936)
     tie_word_embeddings = bool(
         text_cfg.get("tie_word_embeddings", raw_cfg.get("tie_word_embeddings", False))
@@ -410,7 +423,7 @@ def plan_hardware_fit(
 
     kv_cache_per_slot_gib = (
         2.0
-        * float(num_layers)
+        * float(effective_kv_layers)
         * kv_layer_ratio
         * float(num_kv_heads)
         * float(head_dim)
@@ -534,6 +547,8 @@ def plan_hardware_fit(
         "ple_params_b": round(ple_params / 1e9, 2),
         "ple_host_ram_gib": ple_host_ram_gib,
         "num_layers": num_layers,
+        "num_loops": int(num_loops),
+        "effective_kv_layers": int(effective_kv_layers),
         "num_mtp_layers": num_mtp_layers,
         "num_experts": num_experts,
         "num_experts_per_tok": num_experts_per_tok,
@@ -576,6 +591,8 @@ def render_fit_plan_table(plan: dict[str, Any], console: Any) -> None:
         caption = f"Dense {plan.get('params_before_b', 0):.2f}B params | {kv_desc}"
     if slots > 1:
         caption += f" | llama-server: -np {slots} -c {int(plan.get('ctx_size', 0)) * slots}"
+    if int(plan.get("num_loops", 1) or 1) > 1:
+        caption += f" | loops={plan['num_loops']}x ({plan['effective_kv_layers']} KV layers)"
     if plan.get("has_ple_engram"):
         caption += (
             f" | CPU PLE (-ot per_layer_token_embd=CPU): +{plan['ple_host_ram_gib']:.2f} GiB RAM"
