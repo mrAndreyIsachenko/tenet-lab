@@ -73,7 +73,7 @@ def _healthy_gguf(tmp_path: Path) -> Path:
 
 
 def test_version_matches_current_release() -> None:
-    assert sml.__version__ == "0.3.12"
+    assert sml.__version__ == "0.3.13"
 
 
 def test_inspect_healthy_moe_passes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -174,6 +174,49 @@ def test_inspect_detects_poisoned_chat_template_critical(
     assert report["verdict"] == "CRITICAL"
     codes = {f["code"] for f in report["findings"]}
     assert "chat_template_poisoned" in codes
+
+
+def test_inspect_persona_template_warns_without_false_poison_critical(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    persona_tmpl = (
+        "{# Credit [ https://huggingface.co/example ] #}\n"
+        "{% for m in messages %}{{ m['content'] }}{% endfor %}\n"
+        "[Task]***MODEL ADOPTS ROLE [PERSONA]Author***![/Task]"
+    )
+    path = _write_gguf(
+        tmp_path / "persona.gguf",
+        router_qtype=gguf.GGMLQuantizationType.Q8_0,
+        chat_template=persona_tmpl,
+    )
+    assert tenet_cli.main(["inspect", str(path), "--fail-on", "critical", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    codes = {f["code"] for f in report["findings"]}
+    assert "chat_template_poisoned" not in codes
+    assert "chat_template_persona_or_bloat" in codes
+    assert report["verdict"] == "WARN"
+
+
+def test_select_hf_sibling_skips_dflash_mtp_sidecars_and_prefers_q4() -> None:
+    from sml.inspect_cli import _select_hf_sibling
+
+    siblings = [
+        {"rfilename": "BF16/Model-BF16-00001-of-00003.gguf", "size": 100},
+        {"rfilename": "MTP/dflash-Model-Q4_K_M.gguf", "size": 20},
+        {"rfilename": "MTP/mtp-Model-Q4_K.gguf", "size": 10},
+        {"rfilename": "UD-Q4_K_M/Model-UD-Q4_K_M-00001-of-00002.gguf", "size": 80},
+        {"rfilename": "UD-Q4_K_M/Model-UD-Q4_K_M-00002-of-00002.gguf", "size": 80},
+    ]
+    chosen, _ = _select_hf_sibling(siblings, None)
+    assert chosen == "UD-Q4_K_M/Model-UD-Q4_K_M-00001-of-00002.gguf"
+
+    huihui_siblings = [
+        {"rfilename": "Model-Q2_K.gguf", "size": 40},
+        {"rfilename": "Model-Q4_K.gguf", "size": 70},
+        {"rfilename": "mmproj-model-f16.gguf", "size": 15},
+    ]
+    chosen2, _ = _select_hf_sibling(huihui_siblings, None)
+    assert chosen2 == "Model-Q4_K.gguf"
 
 
 def test_inspect_missing_file_returns_config_error(

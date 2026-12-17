@@ -56,7 +56,7 @@ Always parse stdout as JSON (add `--json`) and branch on structured fields inste
 
 - **`tenet inspect`**
   - `verdict`: `"PASS"`, `"WARN"`, or `"CRITICAL"` from quantization + chat-template checks.
-  - `findings`: list of `{severity, code, message}` items (`CRITICAL` for `router_overquantized` or `chat_template_poisoned`; `WARN` for `chat_template_no_tools`, `chat_template_unbalanced_think`, `shared_expert_low_bpw`, or `mtp_head_low_bpw`).
+  - `findings`: list of `{severity, code, message}` items (`CRITICAL` for `router_overquantized` or `chat_template_poisoned`; `WARN` for `chat_template_no_tools`, `chat_template_unbalanced_think`, `chat_template_persona_or_bloat`, `shared_expert_low_bpw`, or `mtp_head_low_bpw`).
   - Exit `0`: clean for the requested gates. Exit `1`: failing findings (or warnings when
     `--fail-on warn` / `--require-tools` is set).
 - **`tenet fit`**

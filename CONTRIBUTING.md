@@ -85,7 +85,7 @@ Please use the GitHub issue tracker:
 
 A useful bug report includes:
 
-- The output of `tenet --version` (package `tenet-lab` v0.3.12 or newer).
+- The output of `tenet --version` (package `tenet-lab` v0.3.13 or newer).
 - Operating system, Python version, and hardware (GPU model or Apple Silicon chip,
   unified memory size).
 - The exact, minimal CLI command or Python snippet that reproduces the problem.
