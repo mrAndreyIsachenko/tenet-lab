@@ -51,7 +51,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Sync verified AppSec hunts into private/public datasets and submit GHSAs.",
     )
     parser.add_argument("--results-dir", default="results")
-    parser.add_argument("--base-eval-jsonl", default="results/secgym_v03/eval.jsonl")
+    parser.add_argument("--base-eval-jsonl", default="results/secgym_v04/eval.jsonl")
     parser.add_argument("--private-out-dir", default="results/secgym_private")
     parser.add_argument("--public-out-dir", default="results/secgym_public_eval")
     parser.add_argument("--audit-path", default=None)

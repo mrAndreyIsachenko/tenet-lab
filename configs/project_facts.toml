@@ -80,11 +80,11 @@ secgym_mean_cot_words = "25.3"
 
 [advisories_summary]
 total_count = 15
-published_count = 1
-triage_count = 14
+published_count = 2
+triage_count = 13
 critical_count = 1
-high_count = 12
-medium_count = 2
+high_count = 11
+medium_count = 3
 
 [[advisories]]
 ghsa_id = "GHSA-r6vv-4vqv-8m75"
@@ -173,10 +173,11 @@ public_target = "TypeScript MCP media & URL-fetch server (withheld under 90d PVR
 
 [[advisories]]
 ghsa_id = "GHSA-84cg-xg5p-gpwq"
-state = "triage"
-severity = "high"
+state = "published"
+severity = "medium"
 cwe_ids = ["CWE-693", "CWE-863"]
-public_target = "TypeScript agent policy-enforcement gateway (withheld under 90d PVR)"
+public_target = "node9-ai/node9-proxy"
+public_url = "https://github.com/node9-ai/node9-proxy/security/advisories/GHSA-84cg-xg5p-gpwq"
 
 [[advisories]]
 ghsa_id = "GHSA-fr43-r3h7-8pqw"

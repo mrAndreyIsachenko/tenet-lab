@@ -28,17 +28,17 @@ Pick a hardware preset (8 GB laptop, 12 GB RTX 3060/4070, 16 GB RTX 4060 Ti / Ma
 
 ## Tab 2 — Air-Gapped SecGym & 11-GHSA Explorer
 
-Compare Bandit, Semgrep OSS, the Tenet AST scanner and the closed-loop AppSec-Pro v4 adapter on the 8 embedded cleanroom episodes (`CWE-22 / 918 / 89 / 639`, each with a paired-safe twin). Vulnerable episodes require a RED->GREEN patch; paired-safe twins must be abstained with zero false-positive diff. The advisory table renders all `15` tracked GHSAs (`1` published, `14` in 90-day PVR triage).
+Compare Bandit, Semgrep OSS, the Tenet AST scanner and the closed-loop AppSec-Pro v4 adapter on the 8 embedded cleanroom episodes (`CWE-22 / 918 / 89 / 639`, each with a paired-safe twin). Vulnerable episodes require a RED->GREEN patch; paired-safe twins must be abstained with zero false-positive diff. The advisory table renders all `15` tracked GHSAs (`2` published, `13` in 90-day PVR triage).
 
 ## Install
 
 ```bash
-pip install -U "tenet-lab>=0.3.11"
+pip install -U "tenet-lab>=0.3.16"
 tenet fit tenet-lab/Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF --vram 16 --quant Q4_K_M
 tenet audit ./my-service --scan-only --sarif-out audit.sarif.json
 ```
 
-- PyPI [`tenet-lab`](https://pypi.org/project/tenet-lab/) (`v0.3.11+`) · GitHub [https://github.com/mrAndreyIsachenko/tenet-lab](https://github.com/mrAndreyIsachenko/tenet-lab) · Website [https://tenet-lab.org](https://tenet-lab.org)
+- PyPI [`tenet-lab`](https://pypi.org/project/tenet-lab/) (`v0.3.16+`) · GitHub [https://github.com/mrAndreyIsachenko/tenet-lab](https://github.com/mrAndreyIsachenko/tenet-lab) · Website [https://tenet-lab.org](https://tenet-lab.org)
 - Zenodo v4 [`10.5281/zenodo.24945467`](https://doi.org/10.5281/zenodo.24945467) · Zenodo v3 [`10.5281/zenodo.24845085`](https://doi.org/10.5281/zenodo.24845085) · [Tenet v4 Collection](https://huggingface.co/collections/tenet-lab/tenet-v4-compact-moe-edge-cka-gguf-and-air-gapped-appsec-6b19215fdd229aa9a132f55c)
 - SecGym `16` episodes · `87.5%` overall pass@4 · `100.0%` Paired-SAFE abstention
 

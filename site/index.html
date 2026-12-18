@@ -744,9 +744,10 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
         <p style="font-size: 14.5px; margin: 0 0 12px;">
           Every advisory below was discovered and validated fully offline by <code>tenet audit</code>: each finding starts
           as a <strong>RED</strong> sandbox <code>pytest</code> reproducer and is closed only by a <strong>GREEN</strong>
-          minimal patch with <strong>0</strong> regressions and <strong>100%</strong> Paired-SAFE abstention. The published
-          <code>GHSA-r6vv-4vqv-8m75</code> (<code>kicad-mcp-pro</code> <code>v4.27.1</code>) shipped with a
-          <strong><code>7h 01m</code> Time-to-Upstream-Patch</strong>. Repository names for findings still under triage are
+          minimal patch with <strong>0</strong> regressions and <strong>100%</strong> Paired-SAFE abstention. Published advisories
+          include <code>GHSA-84cg-xg5p-gpwq</code> (<code>node9-ai/node9-proxy</code> <code>v2.97.2</code>, 229&#9733; agent access-control gateway) and
+          <code>GHSA-r6vv-4vqv-8m75</code> (<code>kicad-mcp-pro</code> <code>v4.27.1</code>,
+          <strong><code>7h 01m</code> Time-to-Upstream-Patch</strong>). Repository names for findings still under triage are
           withheld per the 90-day GitHub Private Vulnerability Reporting (PVR) policy.
         </p>
         <div style="overflow-x: auto;">
@@ -839,11 +840,11 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
                 <td>Sandbox <code>RED -&gt; GREEN</code> verified &middot; Maintainer 90d PVR triage</td>
               </tr>
               <tr>
-                <td><code>GHSA-84cg-xg5p-gpwq</code></td>
-                <td><span class="sev-badge sev-high">High</span></td>
+                <td><a href="https://github.com/node9-ai/node9-proxy/security/advisories/GHSA-84cg-xg5p-gpwq"><code>GHSA-84cg-xg5p-gpwq</code></a></td>
+                <td><span class="sev-badge sev-medium">Medium</span></td>
                 <td><code>CWE-693, CWE-863</code></td>
-                <td>TypeScript agent policy-enforcement gateway (withheld under 90d PVR)</td>
-                <td>Sandbox <code>RED -&gt; GREEN</code> verified &middot; Maintainer 90d PVR triage</td>
+                <td><code>node9-ai/node9-proxy</code> (<code>&lt;= 2.97.1</code>)</td>
+                <td><strong>Published &amp; Patched in <code>v2.97.2</code></strong></td>
               </tr>
               <tr>
                 <td><code>GHSA-fr43-r3h7-8pqw</code></td>
@@ -906,13 +907,14 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
           Introduces zero-padding REAP activation profiling + Teacher Top-64 Forward-KL MoE compaction across <code>Qwen3.6-35B-A3B &rarr; 16B-A3B</code>
           (96.5% retention) and <code>Gemma-4-26B-A4B &rarr; 14B-A4B</code> (95.8%–96.7% GSM8K+HumanEval Macro Avg), paired with subspace-orthogonal
           SwiGLU Stage-2 RLVR (83.3% <code>SecGym v0.3</code> <code>vuln_pass@4</code>, 87.5% overall <code>pass@4</code>, 100.0% <code>Paired-SAFE</code>)
-          and 15 real-world sandbox-verified GitHub Security Advisories (1 Critical, 12 High, 2 Medium) in open-source MCP and RAG servers.
+          and 15 real-world sandbox-verified GitHub Security Advisories (1 Critical, 11 High, 3 Medium) in open-source MCP, agent-security, and RAG servers.
         </p>
         <div class="pill-row">
           <a class="pill" href="/papers/tenet-appsec-v4.html">Abstract &amp; BibTeX</a>
           <a class="pill" href="/papers/tenet_appsec_v4.pdf">Download PDF</a>
           <a class="pill" href="https://doi.org/10.5281/zenodo.24945467">DOI: 10.5281/zenodo.24945467</a>
           <a class="pill" href="https://hal.science/hal-05898766">HAL: hal-05898766</a>
+          <a class="pill" href="https://github.com/node9-ai/node9-proxy/security/advisories/GHSA-84cg-xg5p-gpwq">Published GHSA-84cg-xg5p-gpwq</a>
           <a class="pill" href="https://github.com/oaslananka/kicad-mcp-pro/security/advisories/GHSA-r6vv-4vqv-8m75">Published GHSA-r6vv-4vqv-8m75</a>
         </div>
       </div>
