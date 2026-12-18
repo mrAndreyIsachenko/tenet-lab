@@ -144,6 +144,9 @@ def _assert_upgraded(repo_id: str, out: str) -> None:
     assert badge.startswith(GITHUB_STAR_BADGE)
 
     assert "<!-- tenet-github-cta -->" in body
+    assert "\n> - ⚡ " in body
+    assert "\n> - 🗜️ " in body
+    assert "\n> - 🎁 " in body
     assert "buy=pro_pack" in body
     for retired_sku in (
         "buy=edge_4b",

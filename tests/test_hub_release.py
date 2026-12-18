@@ -984,6 +984,9 @@ def test_solo_lab_support_callout_is_above_the_fold() -> None:
     card = generate_tenet_model_card(MODEL_ID, BASE_MODEL, dict(FULL_METRICS))
     assert "## Model overview" not in card
     assert "<!-- tenet-github-cta -->" in card
+    assert "\n> - ⚡ " in card
+    assert "\n> - 🗜️ " in card
+    assert "\n> - 🎁 " in card
     assert "Early Access ($0, No Card)" in card
     assert "Star%20tenet-lab" in card
     assert "v4_Paper_DOI" in card

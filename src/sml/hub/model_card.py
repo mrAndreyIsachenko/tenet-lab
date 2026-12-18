@@ -1895,12 +1895,14 @@ _TENET_BADGE_PRO_PACK = (
     "(https://tenet-lab.org/?buy=pro_pack&utm_source=hf_card#pricing)"
 )
 _TENET_COMPACT_V4_LINE = (
-    "> 🗜️ **Need `<10 GiB` Compact / Edge v4 GGUFs (4–16 GB GPU / Mac)?** "
-    "[Qwen4-16B-A3B (`10.1 GiB` GPU)](https://huggingface.co/tenet-lab/"
+    "> - 🗜️ **Compact / Edge v4 GGUFs (4–16 GB GPU / Mac):** "
+    "[Qwen4-16B (`10.1 GiB`)](https://huggingface.co/tenet-lab/"
     "Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF) · "
-    "[Qwen3.6-16B-A3B (`9.7 GiB`)](https://huggingface.co/tenet-lab/"
+    "[Qwen4-12B (`7.8 GiB`)](https://huggingface.co/tenet-lab/"
+    "Tenet-Qwen4-12B-A3B-UltraCompact-Terse-Unslop-v4-GGUF) · "
+    "[Qwen3.6-16B (`9.7 GiB`)](https://huggingface.co/tenet-lab/"
     "Tenet-Qwen3.6-16B-A3B-Compact-Terse-Unslop-v4-GGUF) · "
-    "[Gemma-4-14B-A4B (`9.7 GiB`)](https://huggingface.co/tenet-lab/"
+    "[Gemma-4-14B (`9.7 GiB`)](https://huggingface.co/tenet-lab/"
     "Tenet-Gemma-4-14B-A4B-Compact-Terse-Unslop-v4-GGUF) · "
     "[Gemma-4-E4B (`5.0 GiB`, Apache-2.0)](https://huggingface.co/tenet-lab/"
     "Tenet-Gemma-4-E4B-Terse-Unslop-v4-GGUF) · "
@@ -1908,10 +1910,10 @@ _TENET_COMPACT_V4_LINE = (
     "Tenet-Qwen3.5-4B-Terse-Unslop-v4-GGUF)"
 )
 _TENET_EARLY_ACCESS_LINE = (
-    "> 🎁 **Early Access ($0, No Card):** "
-    "[**Claim $15 Free Foundry GPU Credits & Vote Next 16–24GB MoE**]"
+    "> - 🎁 **Early Access ($0, No Card):** "
+    "[**$15 Free Foundry GPU Credits**]"
     "(https://tenet-lab.org/?early=foundry_credits_15&utm_source=hf_card#early-access) · "
-    "[**Free Sandbox-Verified Repo Security Audit (11 GHSAs)**]"
+    "[**Free Sandbox Repo Security Audit (11 GHSAs)**]"
     "(https://tenet-lab.org/?early=free_repo_audit&utm_source=hf_card#early-access) · "
     "[**B2B Custom MoE Compaction (-50% GPU Cost)**]"
     "(https://tenet-lab.org/?early=custom_moe_b2b&utm_source=hf_card#early-access)"
@@ -1950,38 +1952,51 @@ def _v4_successor_callout_line(repo_or_model_id: str) -> str | None:
     low = (repo_or_model_id or "").lower()
     if not low or "-v4" in low or low.startswith("tenet-lab/"):
         return None
+    org_link = "[`@tenet-lab`](https://huggingface.co/tenet-lab)"
     if "qwen4" in low:
         return (
-            "> 🆕 **Newer Tenet v4 builds in `@tenet-lab`:** "
-            "[Tenet-Qwen4-35B-A3B-Terse-Unslop-v4-GGUF]"
+            f"> 🆕 **Newer Tenet v4 builds in {org_link}:** "
+            "[**Qwen4-35B-A3B v4**]"
             "(https://huggingface.co/tenet-lab/Tenet-Qwen4-35B-A3B-Terse-Unslop-v4-GGUF) "
-            "(GPU Backbone + CPU PLE/Engram split for 16–24 GB VRAM) · "
-            "[Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF]"
+            "(16–24 GB GPU + CPU PLE/Engram split) · "
+            "[**Qwen4-16B-A3B Compact v4**]"
             "(https://huggingface.co/tenet-lab/Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF) "
-            "(`10.1 GiB` GPU REAP Compact MoE)"
+            "(`10.1 GiB` GPU `REAP` MoE) · "
+            "[**Qwen4-12B-A3B UltraCompact v4**]"
+            "(https://huggingface.co/tenet-lab/"
+            "Tenet-Qwen4-12B-A3B-UltraCompact-Terse-Unslop-v4-GGUF) "
+            "(`7.77 GiB` GPU)"
         )
     if "qwen3.6" in low:
         return (
-            "> 🆕 **Newer `<10 GiB` Tenet v4 Compact release in `@tenet-lab`:** "
-            "[Tenet-Qwen3.6-16B-A3B-Compact-Terse-Unslop-v4-GGUF]"
+            f"> 🆕 **Newer `<10 GiB` Tenet v4 Compact release in {org_link}:** "
+            "[**Qwen3.6-16B-A3B Compact v4**]"
             "(https://huggingface.co/tenet-lab/Tenet-Qwen3.6-16B-A3B-Compact-Terse-Unslop-v4-GGUF) "
-            "(`256 -> 112` REAP Compact MoE, `9.74 GiB` `CKA-Q4_K_M` / `7.23 GiB` `CKA-IQ3_M`, "
+            "(`256 -> 112` `REAP` MoE, `9.74 GiB` `CKA-Q4_K_M` / `7.23 GiB` `CKA-IQ3_M`, "
             "`96.5%` coding & math retention)"
         )
     if "gemma4" in low or "gemma-4" in low:
         return (
-            "> 🆕 **Newer `<10 GiB` Tenet v4 releases in `@tenet-lab` (`Apache-2.0`):** "
-            "[Tenet-Gemma-4-14B-A4B-Compact-Terse-Unslop-v4-GGUF]"
+            f"> 🆕 **Newer `<10 GiB` Tenet v4 releases in {org_link} (`Apache-2.0`):** "
+            "[**Gemma-4-14B-A4B Compact v4**]"
             "(https://huggingface.co/tenet-lab/Tenet-Gemma-4-14B-A4B-Compact-Terse-Unslop-v4-GGUF) "
             "(`9.66 GiB` `CKA-Q4_K_M` Compact MoE) · "
-            "[Tenet-Gemma-4-E4B-Terse-Unslop-v4-GGUF]"
+            "[**Gemma-4-E4B v4**]"
             "(https://huggingface.co/tenet-lab/Tenet-Gemma-4-E4B-Terse-Unslop-v4-GGUF) "
             "(`4.97 GiB` Edge VLM)"
         )
+    if "inkling" in low:
+        return (
+            f"> 🆕 **Newer `<10 GiB` Tenet v4 Compact release in {org_link}:** "
+            "[**Inkling-2-Mini-14B-A3B Compact v4**]"
+            "(https://huggingface.co/tenet-lab/"
+            "Tenet-Inkling-2-Mini-14B-A3B-Compact-Terse-Unslop-v4-GGUF) "
+            "(`REAP` Compact Looped MoE GGUF)"
+        )
     if "-4b-qwen3" in low or "qwen3-4b" in low:
         return (
-            "> 🆕 **Newer Tenet v4 Edge release in `@tenet-lab`:** "
-            "[Tenet-Qwen3.5-4B-Terse-Unslop-v4-GGUF]"
+            f"> 🆕 **Newer Tenet v4 Edge release in {org_link}:** "
+            "[**Qwen3.5-4B v4**]"
             "(https://huggingface.co/tenet-lab/Tenet-Qwen3.5-4B-Terse-Unslop-v4-GGUF) "
             "(`2.44–4.29 GiB` CKA-GGUF, `20.6`-word terse `<think>`, `AppSec-Pro v4` ready)"
         )
@@ -1997,24 +2012,25 @@ def build_tenet_cta_block(
     github_url = "https://github.com/mrAndreyIsachenko/tenet-lab"
     if "qwen4" in (repo_or_model_id or "").lower():
         line1 = (
-            "> ⚡ **Auto-tune GPU/CPU PLE split & inspect MoE quant health "
-            "(`pip install -U tenet-lab`):** run `tenet llama-args` & `tenet inspect` — "
+            "> - ⚡ **CLI & PLE Split (`pip install -U tenet-lab`):** "
+            "run `tenet llama-args` & `tenet inspect` — "
             f"[**⭐ Star `mrAndreyIsachenko/tenet-lab` on GitHub**]({github_url}) · "
-            "[**Foundry**](https://foundry.tenet-lab.org) for reproducible `REAP` "
-            "compaction recipes and air-gapped `tenet audit`."
+            "[**Foundry**](https://foundry.tenet-lab.org) (`REAP` compaction & "
+            "air-gapped `tenet audit`)"
         )
     else:
         line1 = (
-            "> ⚡ **Size VRAM, inspect MoE quant health, or prune checkpoints locally "
-            "(`pip install -U tenet-lab`):** run `tenet fit`, `tenet inspect`, & "
-            f"`tenet compact` — [**⭐ Star `mrAndreyIsachenko/tenet-lab` on GitHub**]"
-            f"({github_url}) · [**Foundry**](https://foundry.tenet-lab.org) for "
-            "reproducible `REAP` recipes and air-gapped `tenet audit`."
+            "> - ⚡ **CLI & VRAM Sizer (`pip install -U tenet-lab`):** "
+            "run `tenet fit`, `tenet inspect`, & `tenet compact` — "
+            f"[**⭐ Star `mrAndreyIsachenko/tenet-lab` on GitHub**]({github_url}) · "
+            "[**Foundry**](https://foundry.tenet-lab.org) (`REAP` recipes & "
+            "air-gapped `tenet audit`)"
         )
     lines = [TENET_CTA_MARKER]
     successor = _v4_successor_callout_line(repo_or_model_id)
     if successor:
         lines.append(successor)
+        lines.append(">")
     lines.append(line1)
     if include_compact_v4_links:
         lines.append(_TENET_COMPACT_V4_LINE)
