@@ -126,9 +126,28 @@ def _build_llama_args_parser() -> argparse.ArgumentParser:
     parser.add_argument("--gguf", default=None, help="Explicit path to .gguf model file")
     parser.add_argument("--lora", default=None, help="Optional .gguf LoRA adapter path")
     parser.add_argument("--vram", type=float, default=None, help="VRAM / unified memory in GiB")
+    parser.add_argument(
+        "--ram",
+        "--ram-gib",
+        dest="ram",
+        type=float,
+        default=None,
+        help="Total host system RAM in GiB (default: auto-detect)",
+    )
     parser.add_argument("--ctx-size", type=int, default=None, help="Context window size")
     parser.add_argument("--quant", default="Q4_K_M", help="Target GGUF quantization (e.g. Q4_K_M)")
     parser.add_argument("--kv-quant", choices=("auto", "f16", "q8_0", "q4_0"), default="auto")
+    parser.add_argument(
+        "--ple-quant",
+        default="auto",
+        help="PLE/Engram shard precision (e.g. auto, BF16, Q8_0, IQ4_NL)",
+    )
+    parser.add_argument(
+        "--moe-cache",
+        choices=("auto", "dynamic", "strata", "off"),
+        default="auto",
+        help="MoE expert VRAM cache policy (--moe-cache-mib)",
+    )
     parser.add_argument(
         "--binary",
         choices=("llama-server", "llama-cli", "ik_llama", "raw-args"),
@@ -157,18 +176,20 @@ def _build_llama_args_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--mtp",
-        choices=("off", "safe"),
-        default="off",
+        choices=("auto", "off", "safe", "on"),
+        default="auto",
         help=(
-            "Enable safe NextN MTP speculative decoding (--draft-max 1, avoiding "
-            "llama.cpp #33673 depth>=2 CUDA crash)"
+            "NextN MTP speculative decoding mode: auto (detect draft head), off, "
+            "safe (depth 1, avoiding llama.cpp #33673 CUDA crash), on (depth 3)"
         ),
     )
     parser.add_argument(
         "--draft-max",
+        "--spec-draft-n-max",
+        dest="draft_max",
         type=int,
         default=None,
-        help="Optional explicit --draft-max depth for speculative/MTP decoding",
+        help="Optional explicit speculative/MTP draft depth (--spec-draft-n-max)",
     )
     parser.add_argument("--json", action="store_true")
     return parser
@@ -516,9 +537,12 @@ def _run_llama_args(argv: Sequence[str]) -> int:
             gguf_path=args.gguf,
             lora_path=args.lora,
             vram_gib=args.vram,
+            ram_gib=args.ram,
             ctx_size=args.ctx_size,
             quant=args.quant,
             kv_quant=args.kv_quant,
+            ple_quant=args.ple_quant,
+            moe_cache=args.moe_cache,
             binary=args.binary,
             backend=args.backend,
             host=args.host,

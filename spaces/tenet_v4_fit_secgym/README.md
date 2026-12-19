@@ -33,12 +33,12 @@ Compare Bandit, Semgrep OSS, the Tenet AST scanner and the closed-loop AppSec-Pr
 ## Install
 
 ```bash
-pip install -U "tenet-lab>=0.3.16"
+pip install -U "tenet-lab>=0.3.17"
 tenet fit tenet-lab/Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF --vram 16 --quant Q4_K_M
 tenet audit ./my-service --scan-only --sarif-out audit.sarif.json
 ```
 
-- PyPI [`tenet-lab`](https://pypi.org/project/tenet-lab/) (`v0.3.16+`) · GitHub [https://github.com/mrAndreyIsachenko/tenet-lab](https://github.com/mrAndreyIsachenko/tenet-lab) · Website [https://tenet-lab.org](https://tenet-lab.org)
+- PyPI [`tenet-lab`](https://pypi.org/project/tenet-lab/) (`v0.3.17+`) · GitHub [https://github.com/mrAndreyIsachenko/tenet-lab](https://github.com/mrAndreyIsachenko/tenet-lab) · Website [https://tenet-lab.org](https://tenet-lab.org)
 - Zenodo v4 [`10.5281/zenodo.24945467`](https://doi.org/10.5281/zenodo.24945467) · Zenodo v3 [`10.5281/zenodo.24845085`](https://doi.org/10.5281/zenodo.24845085) · [Tenet v4 Collection](https://huggingface.co/collections/tenet-lab/tenet-v4-compact-moe-edge-cka-gguf-and-air-gapped-appsec-6b19215fdd229aa9a132f55c)
 - SecGym `16` episodes · `87.5%` overall pass@4 · `100.0%` Paired-SAFE abstention
 

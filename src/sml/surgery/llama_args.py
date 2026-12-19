@@ -26,6 +26,7 @@ __all__ = [
     "TENET_SIZER_CATALOG",
     "LlamaOffloadPlan",
     "build_llama_offload_plan",
+    "detect_local_ram_gib",
     "detect_local_vram_gib",
     "detect_vulkan_igpu_device0",
     "inspect_gguf_header",
@@ -43,6 +44,11 @@ _BPW_BY_QUANT: dict[str, float] = {
     "Q6_K": 6.56,
     "Q5_K_M": 5.70,
     "Q4_K_M": 4.85,
+    "IQ4_NL": 4.50,
+    "Q4_K_XL": 5.15,
+    "Q5_K_XL": 6.00,
+    "Q6_K_XL": 6.80,
+    "Q8_K_XL": 8.70,
     "IQ4_XS": 4.25,
     "Q3_K_M": 3.91,
     "IQ3_M": 3.44,
@@ -50,6 +56,15 @@ _BPW_BY_QUANT: dict[str, float] = {
     "Q2_K": 2.63,
     "IQ2_XS": 2.40,
 }
+
+
+def _lookup_quant_bpw(norm_quant: str) -> float:
+    key = (norm_quant or "").strip().upper()
+    for prefix in ("UD-", "AD-", "GSQ-RCO-"):
+        if key.startswith(prefix):
+            key = key[len(prefix) :]
+    return _BPW_BY_QUANT.get(key, 4.85)
+
 
 _KV_BYTES_PER_ELEM: dict[str, float] = {
     "f16": 2.0,
@@ -206,6 +221,7 @@ TENET_SIZER_CATALOG: dict[str, dict[str, Any]] = {
         "routed_params_b": 14.37,
         "ple_params_b": 20.50,
         "has_ple_engram": True,
+        "has_mtp_head": True,
         "num_layers": 40,
         "num_kv_heads": 2,
         "head_dim": 256,
@@ -220,6 +236,7 @@ TENET_SIZER_CATALOG: dict[str, dict[str, Any]] = {
         "routed_params_b": 32.50,
         "ple_params_b": 20.50,
         "has_ple_engram": True,
+        "has_mtp_head": True,
         "num_layers": 40,
         "num_kv_heads": 2,
         "head_dim": 256,
@@ -312,9 +329,20 @@ class LlamaOffloadPlan:
     warnings: list[str]
     concurrency: int = 1
     agent: str = "none"
+    ram_gib: float = 32.0
+    ple_ram_bytes: int = 0
+    moe_cache_mib: int = 0
+    has_mtp_head: bool = False
+    mtp_draft_max: int = 0
+    lazy_mmap: bool = False
 
     def to_dict(self) -> dict[str, Any]:
-        used_vram = self.fixed_vram_bytes + self.kv_cache_bytes + self.hot_expert_vram_bytes
+        used_vram = (
+            self.fixed_vram_bytes
+            + self.kv_cache_bytes
+            + self.hot_expert_vram_bytes
+            + (self.moe_cache_mib * _MIB)
+        )
         return {
             "model": self.model_label,
             "gguf_target": self.gguf_target,
@@ -344,6 +372,12 @@ class LlamaOffloadPlan:
             "warnings": list(self.warnings),
             "concurrency": self.concurrency,
             "agent": self.agent,
+            "ram_gib": round(self.ram_gib, 2),
+            "ple_ram_gib": round(self.ple_ram_bytes / _GIB, 2),
+            "moe_cache_mib": self.moe_cache_mib,
+            "has_mtp_head": self.has_mtp_head,
+            "mtp_draft_max": self.mtp_draft_max,
+            "lazy_mmap": self.lazy_mmap,
         }
 
 
@@ -386,6 +420,36 @@ def detect_vulkan_igpu_device0(drm_root: Path | None = None) -> bool:
     if vram_by_card[0] >= _DISCRETE_VRAM_THRESHOLD_BYTES:
         return False
     return any(v >= _DISCRETE_VRAM_THRESHOLD_BYTES for v in vram_by_card[1:])
+
+
+def detect_local_ram_gib() -> float:
+    """Return total system RAM in GiB (Linux /proc/meminfo or macOS sysctl)."""
+    if _PROC_MEMINFO_PATH.is_file():
+        try:
+            match = re.search(
+                r"MemTotal:\s+(\d+)\s+kB",
+                _PROC_MEMINFO_PATH.read_text(encoding="utf-8"),
+            )
+            if match:
+                kb = int(match.group(1))
+                if kb > 0:
+                    return round((kb * 1024) / _GIB, 2)
+        except OSError:
+            pass
+    if sys.platform == "darwin":
+        try:
+            out = subprocess.check_output(
+                ["sysctl", "-n", "hw.memsize"],
+                text=True,
+                stderr=subprocess.DEVNULL,
+                timeout=2,
+            ).strip()
+            mem_bytes = int(out)
+            if mem_bytes > 0:
+                return round(mem_bytes / _GIB, 2)
+        except Exception:
+            pass
+    return 32.0
 
 
 def detect_local_vram_gib(backend: str = "auto") -> tuple[float, str]:
@@ -560,40 +624,62 @@ def inspect_gguf_header(gguf_path: Path | str) -> dict[str, Any]:
 
     path = Path(gguf_path).expanduser()
     reader = gguf.GGUFReader(str(path))
+    readers: list[Any] = [reader]
+    shard_match = re.match(r"^(.*)-(\d{5})-of-(\d{5})\.gguf$", path.name, flags=re.IGNORECASE)
+    if shard_match:
+        stem = shard_match.group(1)
+        total_shards = int(shard_match.group(3))
+        for idx in range(1, total_shards + 1):
+            if idx == int(shard_match.group(2)):
+                continue
+            sibling = path.parent / f"{stem}-{idx:05d}-of-{total_shards:05d}.gguf"
+            if sibling.is_file():
+                readers.append(gguf.GGUFReader(str(sibling)))
     arch = str(_read_gguf_scalar(reader, gguf.Keys.General.ARCHITECTURE) or "")
     embd_bytes = 0
     ple_bytes = 0
     fixed_layer_bytes = 0
+    mtp_bytes = 0
     per_layer_expert_bytes: dict[int, int] = {}
     packed_hits = 0
     unpacked_hits = 0
     seen_layers: set[int] = set()
+    seen_tensor_names: set[str] = set()
 
-    for tensor in reader.tensors:
-        name = str(tensor.name)
-        n_bytes = int(tensor.n_bytes)
-        layer_match = re.match(r"^blk\.(\d+)\.", name)
-        if layer_match:
-            seen_layers.add(int(layer_match.group(1)))
-        if "per_layer_token_embd" in name:
-            ple_bytes += n_bytes
-            continue
-        m_packed = _BLK_EXPS_RE.match(name)
-        if m_packed:
-            l_idx = int(m_packed.group(1))
-            per_layer_expert_bytes[l_idx] = per_layer_expert_bytes.get(l_idx, 0) + n_bytes
-            packed_hits += 1
-            continue
-        m_unpacked = _BLK_UNPACKED_EXP_RE.match(name)
-        if m_unpacked:
-            l_idx = int(m_unpacked.group(1))
-            per_layer_expert_bytes[l_idx] = per_layer_expert_bytes.get(l_idx, 0) + n_bytes
-            unpacked_hits += 1
-            continue
-        if name.startswith(("token_embd", "output")):
-            embd_bytes += n_bytes
-        else:
-            fixed_layer_bytes += n_bytes
+    for active_reader in readers:
+        for tensor in active_reader.tensors:
+            name = str(tensor.name)
+            if name in seen_tensor_names:
+                continue
+            seen_tensor_names.add(name)
+            n_bytes = int(tensor.n_bytes)
+            low_name = name.lower()
+            if "mtp" in low_name or "nextn" in low_name:
+                mtp_bytes += n_bytes
+                fixed_layer_bytes += n_bytes
+                continue
+            layer_match = re.match(r"^blk\.(\d+)\.", name)
+            if layer_match:
+                seen_layers.add(int(layer_match.group(1)))
+            if "per_layer_token_embd" in name:
+                ple_bytes += n_bytes
+                continue
+            m_packed = _BLK_EXPS_RE.match(name)
+            if m_packed:
+                l_idx = int(m_packed.group(1))
+                per_layer_expert_bytes[l_idx] = per_layer_expert_bytes.get(l_idx, 0) + n_bytes
+                packed_hits += 1
+                continue
+            m_unpacked = _BLK_UNPACKED_EXP_RE.match(name)
+            if m_unpacked:
+                l_idx = int(m_unpacked.group(1))
+                per_layer_expert_bytes[l_idx] = per_layer_expert_bytes.get(l_idx, 0) + n_bytes
+                unpacked_hits += 1
+                continue
+            if name.startswith(("token_embd", "output")):
+                embd_bytes += n_bytes
+            else:
+                fixed_layer_bytes += n_bytes
 
     block_count = _read_gguf_scalar(reader, f"{arch}.block_count") if arch else None
     num_loops = 1
@@ -633,6 +719,8 @@ def inspect_gguf_header(gguf_path: Path | str) -> dict[str, Any]:
         "embd_bytes": embd_bytes,
         "ple_bytes": ple_bytes,
         "has_ple_engram": ple_bytes > 0,
+        "mtp_bytes": mtp_bytes,
+        "has_mtp_head": mtp_bytes > 0,
         "fixed_layer_bytes": fixed_layer_bytes,
         "per_layer_expert_bytes": per_layer_expert_bytes,
         "is_moe": bool(per_layer_expert_bytes),
@@ -738,6 +826,15 @@ def _specs_from_hf_config(cfg_path: Path) -> dict[str, Any] | None:
         "head_dim": head_dim,
         "kv_layer_ratio": kv_ratio,
         "is_moe": is_moe,
+        "has_mtp_head": bool(
+            int(
+                text_cfg.get("num_nextn_predict_layers")
+                or text_cfg.get("mtp_num_hidden_layers")
+                or raw_cfg.get("num_nextn_predict_layers")
+                or 0
+            )
+            > 0
+        ),
         **ple_specs,
     }
 
@@ -765,16 +862,19 @@ def build_llama_offload_plan(
     gguf_path: str | Path | None = None,
     lora_path: str | Path | None = None,
     vram_gib: float | None = None,
+    ram_gib: float | None = None,
     ctx_size: int | None = None,
     quant: str = "Q4_K_M",
     kv_quant: str = "auto",
+    ple_quant: str = "auto",
+    moe_cache: str = "auto",
     binary: str = "llama-server",
     backend: str = "auto",
     host: str = "127.0.0.1",
     port: int = 8080,
     concurrency: int = 1,
     agent: str = "none",
-    mtp: str = "off",
+    mtp: str = "auto",
     draft_max: int | None = None,
 ) -> LlamaOffloadPlan:
     """Compute a deterministic VRAM/RAM hybrid offload plan and CLI command."""
@@ -782,6 +882,16 @@ def build_llama_offload_plan(
     eff_vram = float(vram_gib) if vram_gib is not None else auto_vram
     if eff_vram <= 0:
         raise ValueError(f"vram_gib must be > 0 (got {eff_vram})")
+    eff_ram = float(ram_gib) if ram_gib is not None else detect_local_ram_gib()
+    if eff_ram <= 0:
+        raise ValueError(f"ram_gib must be > 0 (got {eff_ram})")
+
+    norm_moe_cache = (moe_cache or "auto").strip().lower()
+    if norm_moe_cache not in {"auto", "dynamic", "strata", "off"}:
+        raise ValueError(f"moe_cache must be one of auto/dynamic/strata/off (got {moe_cache})")
+    norm_mtp = (mtp or "auto").strip().lower()
+    if norm_mtp not in {"auto", "off", "safe", "on"}:
+        raise ValueError(f"mtp must be one of auto/off/safe/on (got {mtp})")
 
     slots = int(concurrency)
     if slots < 1:
@@ -789,7 +899,7 @@ def build_llama_offload_plan(
     norm_agent = (agent or "none").strip().lower()
 
     norm_quant = quant.strip().upper()
-    bpw = _BPW_BY_QUANT.get(norm_quant, 4.85)
+    bpw = _lookup_quant_bpw(norm_quant)
     warnings: list[str] = []
 
     target_str = str(model_or_path or "").strip()
@@ -965,6 +1075,8 @@ def build_llama_offload_plan(
 
     hot_moe_layers: list[int] = []
     hot_expert_vram_bytes = 0
+    moe_cache_mib = 0
+    total_expert_bytes = sum(per_layer_expert_bytes.values())
     if budget_after_fixed < 0:
         layer_pool = max(1, fixed_vram_bytes - embd_bytes)
         avail_for_layers = max(0, usable_bytes - kv_cache_bytes - embd_bytes)
@@ -972,7 +1084,7 @@ def build_llama_offload_plan(
             0, min(num_layers, int(math.floor(num_layers * avail_for_layers / layer_pool)))
         )
         cold_moe_layers = list(moe_layer_ids)
-        cold_expert_ram_bytes = sum(per_layer_expert_bytes.values())
+        cold_expert_ram_bytes = total_expert_bytes
         warnings.append(
             f"Active backbone + KV ({(fixed_vram_bytes + kv_cache_bytes) / _GIB:.1f} GiB) "
             f"exceeds usable VRAM ({usable_bytes / _GIB:.1f} GiB); using partial -ngl {gpu_layers} "
@@ -981,17 +1093,83 @@ def build_llama_offload_plan(
     else:
         gpu_layers = 99
         rem = budget_after_fixed
-        for idx in ranked_moe:
-            l_bytes = per_layer_expert_bytes[idx]
-            if l_bytes <= rem:
-                hot_moe_layers.append(idx)
-                hot_expert_vram_bytes += l_bytes
-                rem -= l_bytes
-        hot_set = set(hot_moe_layers)
-        cold_moe_layers = [idx for idx in moe_layer_ids if idx not in hot_set]
-        cold_expert_ram_bytes = sum(per_layer_expert_bytes[i] for i in cold_moe_layers)
+        has_layer_telemetry = bool(hot_counts or edited_set)
+        if is_moe and budget_after_fixed >= total_expert_bytes:
+            hot_moe_layers = list(moe_layer_ids)
+            hot_expert_vram_bytes = total_expert_bytes
+            cold_moe_layers = []
+            cold_expert_ram_bytes = 0
+            moe_cache_mib = 0
+        elif is_moe and (
+            norm_moe_cache == "dynamic"
+            or (
+                norm_moe_cache == "auto" and not has_layer_telemetry and resolved_backend != "metal"
+            )
+        ):
+            hot_moe_layers = []
+            hot_expert_vram_bytes = 0
+            cold_moe_layers = list(moe_layer_ids)
+            cold_expert_ram_bytes = total_expert_bytes
+            moe_cache_mib = (
+                int(budget_after_fixed // _MIB) if budget_after_fixed >= 128 * _MIB else 0
+            )
+        else:
+            for idx in ranked_moe:
+                l_bytes = per_layer_expert_bytes[idx]
+                if l_bytes <= rem:
+                    hot_moe_layers.append(idx)
+                    hot_expert_vram_bytes += l_bytes
+                    rem -= l_bytes
+            hot_set = set(hot_moe_layers)
+            cold_moe_layers = [idx for idx in moe_layer_ids if idx not in hot_set]
+            cold_expert_ram_bytes = sum(per_layer_expert_bytes[i] for i in cold_moe_layers)
+            if (
+                is_moe
+                and norm_moe_cache != "off"
+                and cold_moe_layers
+                and rem >= 128 * _MIB
+                and resolved_backend != "metal"
+            ):
+                moe_cache_mib = int(rem // _MIB)
 
     hot_moe_layers.sort()
+
+    if has_ple:
+        if (
+            gguf_meta is not None
+            and int(gguf_meta.get("ple_bytes", 0)) > 0
+            and (ple_quant or "auto").strip().lower() == "auto"
+        ):
+            ple_ram_bytes = int(gguf_meta["ple_bytes"])
+        else:
+            ple_b = float(spec.get("ple_params_b") or 20.50)
+            norm_pq = (ple_quant or "auto").strip().upper()
+            ple_bpw = _lookup_quant_bpw(norm_pq) if norm_pq != "AUTO" else max(bpw, 8.50)
+            ple_ram_bytes = int(ple_b * 1e9 * (ple_bpw / 8.0))
+    else:
+        ple_ram_bytes = 0
+
+    usable_ram_bytes = int(max(1.0, eff_ram - 4.0) * _GIB)
+    host_footprint_bytes = (
+        (
+            ple_ram_bytes
+            + fixed_vram_bytes
+            + hot_expert_vram_bytes
+            + cold_expert_ram_bytes
+            + kv_cache_bytes
+        )
+        if resolved_backend == "metal"
+        else (ple_ram_bytes + cold_expert_ram_bytes)
+    )
+    lazy_mmap = bool(
+        has_ple and resolved_backend != "mlx" and host_footprint_bytes > usable_ram_bytes
+    )
+    if lazy_mmap:
+        warnings.append(
+            f"CPU-offloaded PLE + cold MoE weights ({host_footprint_bytes / _GIB:.1f} GiB) "
+            f"exceed usable host RAM ({usable_ram_bytes / _GIB:.1f} GiB); enabling "
+            "--load-mode mmap --lazy-mode auto for NVMe streaming."
+        )
     override_patterns = (
         _build_override_patterns(cold_moe_layers, len(moe_layer_ids), expert_layout)
         if is_moe
@@ -1006,6 +1184,18 @@ def build_llama_offload_plan(
     elif strata_meta.get("gguf_filename"):
         gguf_target = str(strata_meta["gguf_filename"])
         model_flag = ["-m", gguf_target]
+    elif (
+        resolved_gguf is None
+        and not strata_meta.get("gguf_filename")
+        and "/" in re.sub(r"^hf://", "", target_str, flags=re.IGNORECASE).strip("/")
+        and re.sub(r"^hf://", "", target_str, flags=re.IGNORECASE)
+        .strip("/")
+        .lower()
+        .endswith("-gguf")
+    ):
+        clean_target = re.sub(r"^hf://", "", target_str, flags=re.IGNORECASE).strip("/")
+        gguf_target = f"{clean_target}:{norm_quant}"
+        model_flag = ["-hf", gguf_target]
     elif spec.get("gguf_repo"):
         gguf_target = f"{spec['gguf_repo']}:{norm_quant}"
         model_flag = ["-hf", gguf_target]
@@ -1015,6 +1205,32 @@ def build_llama_offload_plan(
         model_flag = ["-m", gguf_target]
 
     lora_str = str(resolved_lora) if resolved_lora is not None else None
+
+    has_mtp = bool(
+        (gguf_meta and gguf_meta.get("has_mtp_head"))
+        or spec.get("has_mtp_head")
+        or "mtp" in model_label.lower()
+    )
+    if draft_max is not None:
+        effective_draft = max(0, int(draft_max))
+    elif norm_mtp == "off":
+        effective_draft = 0
+    elif norm_mtp == "safe":
+        effective_draft = 1
+    elif norm_mtp == "on":
+        effective_draft = 3
+    elif norm_mtp == "auto" and has_mtp:
+        effective_draft = (
+            1 if (resolved_backend == "cuda" or norm_agent != "none" or slots > 1) else 2
+        )
+    else:
+        effective_draft = 0
+
+    if effective_draft > 0 and moe_cache_mib > 0:
+        mtp_scratch_mib = 256 * min(effective_draft, 4)
+        moe_cache_mib = max(0, moe_cache_mib - mtp_scratch_mib)
+        if moe_cache_mib < 128:
+            moe_cache_mib = 0
 
     if resolved_backend == "mlx" and spec.get("mlx_repo"):
         mlx_target = str(spec["mlx_repo"])
@@ -1050,26 +1266,33 @@ def build_llama_offload_plan(
             argv.extend(["-np", str(slots), "--kv-unified"])
         if has_ple or norm_agent != "none":
             argv.append("--jinja")
-        effective_draft: int | None = draft_max
-        if effective_draft is None and (
-            mtp == "safe"
-            or (
-                norm_agent != "none"
-                and (has_ple or "mtp" in model_label.lower() or "qwen4" in model_label.lower())
-            )
-        ):
-            effective_draft = 1
-        if effective_draft is not None and effective_draft > 0:
+        if lazy_mmap:
+            argv.extend(["--load-mode", "mmap", "--lazy-mode", "auto"])
+        if moe_cache_mib > 0:
+            argv.extend(["--moe-cache-mib", str(moe_cache_mib)])
+        if effective_draft > 0:
             if (
                 effective_draft >= 2
-                and ("qwen4" in model_label.lower() or has_ple)
+                and ("qwen4" in model_label.lower() or has_ple or has_mtp)
                 and resolved_backend == "cuda"
             ):
                 warnings.append(
                     "Qwen4 MTP draft depth >= 2 can trigger CUDA illegal memory access "
                     "in llama.cpp (#33673); prefer --mtp safe (--draft-max 1)."
                 )
-            argv.extend(["--draft-max", str(effective_draft)])
+            if has_mtp or norm_mtp in ("safe", "on") or "qwen4" in model_label.lower():
+                argv.extend(
+                    [
+                        "--spec-type",
+                        "draft-mtp",
+                        "--spec-draft-n-max",
+                        str(effective_draft),
+                        "--n-gpu-layers-draft",
+                        "99",
+                    ]
+                )
+            else:
+                argv.extend(["--spec-draft-n-max", str(effective_draft)])
         for pat in override_patterns:
             argv.extend(["--override-tensor", pat])
         if binary in ("llama-server", "ik_llama"):
@@ -1120,6 +1343,12 @@ def build_llama_offload_plan(
         warnings=warnings,
         concurrency=slots,
         agent=norm_agent,
+        ram_gib=eff_ram,
+        ple_ram_bytes=ple_ram_bytes,
+        moe_cache_mib=moe_cache_mib,
+        has_mtp_head=has_mtp,
+        mtp_draft_max=effective_draft,
+        lazy_mmap=lazy_mmap,
     )
 
 
@@ -1128,7 +1357,12 @@ def render_llama_plan_table(plan: LlamaOffloadPlan, console: Any) -> None:
     from rich.markup import escape as escape_markup
     from rich.table import Table
 
-    used = plan.fixed_vram_bytes + plan.kv_cache_bytes + plan.hot_expert_vram_bytes
+    used = (
+        plan.fixed_vram_bytes
+        + plan.kv_cache_bytes
+        + plan.hot_expert_vram_bytes
+        + (plan.moe_cache_mib * _MIB)
+    )
     table = Table(title=f"Strata Hybrid Placement ({escape_markup(plan.model_label)})")
     table.add_column("Component", justify="left")
     table.add_column("Placement", justify="left")
@@ -1155,6 +1389,17 @@ def render_llama_plan_table(plan: LlamaOffloadPlan, console: Any) -> None:
             "System RAM (-ot CPU)",
             f"{plan.cold_expert_ram_bytes / _GIB:.2f}",
         )
+    if plan.ple_ram_bytes > 0:
+        placement = "System RAM (--load-mode mmap)" if plan.lazy_mmap else "System RAM"
+        table.add_row("PLE / Engram Embeddings", placement, f"{plan.ple_ram_bytes / _GIB:.2f}")
+    if plan.moe_cache_mib > 0:
+        table.add_row(
+            "MoE Expert VRAM Cache",
+            f"{plan.moe_cache_mib} MiB",
+            f"{plan.moe_cache_mib / 1024.0:.2f}",
+        )
+    if plan.has_mtp_head:
+        table.add_row("MTP Draft Head", f"VRAM (draft-max {plan.mtp_draft_max})", "included")
     table.add_row(
         "Total Active VRAM / Usable Budget",
         plan.backend.upper(),

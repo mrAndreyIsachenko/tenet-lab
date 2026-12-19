@@ -222,7 +222,18 @@ def test_llama_args_metal_f16_kv_and_agent_concurrency_mtp_guardrails(
     argv = payload["argv"]
     assert "--jinja" in argv
     assert any(argv[idx : idx + 3] == ["-np", "4", "--kv-unified"] for idx in range(len(argv) - 2))
-    assert any(argv[idx : idx + 2] == ["--draft-max", "1"] for idx in range(len(argv) - 1))
+    assert any(
+        argv[idx : idx + 6]
+        == [
+            "--spec-type",
+            "draft-mtp",
+            "--spec-draft-n-max",
+            "1",
+            "--n-gpu-layers-draft",
+            "99",
+        ]
+        for idx in range(len(argv) - 5)
+    )
 
     rc = tenet_cli.main(
         ["llama-args", "qwen4-35b", "--draft-max", "2", "--backend", "cuda", "--json"]
@@ -345,3 +356,94 @@ def test_tenet_export_lora_format_gguf_dense_and_moe(
     moe_names = {str(t.name) for t in moe_reader.tensors}
     assert "blk.0.attn_output.weight.lora_a" in moe_names
     assert "blk.0.ffn_down_shexp.weight.lora_a" in moe_names
+
+
+def test_gguf_header_inspection_multishard_mtp_and_ple(tmp_path: Path) -> None:
+    shard1 = tmp_path / "model-00001-of-00002.gguf"
+    writer1 = gguf.GGUFWriter(str(shard1), "qwen3moe")
+    writer1.add_uint32("qwen3moe.block_count", 2)
+    writer1.add_uint32("qwen3moe.attention.head_count_kv", 4)
+    writer1.add_uint32("qwen3moe.attention.key_length", 64)
+    writer1.add_tensor("token_embd.weight", np.zeros((32, 16), dtype=np.float16))
+    writer1.add_tensor("output.weight", np.zeros((32, 16), dtype=np.float16))
+    for idx in range(2):
+        writer1.add_tensor(f"blk.{idx}.attn_output.weight", np.zeros((16, 16), dtype=np.float16))
+        writer1.add_tensor(
+            f"blk.{idx}.ffn_down_exps.weight", np.zeros((4, 64, 128), dtype=np.float16)
+        )
+    writer1.add_tensor("mtp.0.weight", np.zeros((64, 64), dtype=np.float16))
+    writer1.write_header_to_file()
+    writer1.write_kv_data_to_file()
+    writer1.write_tensors_to_file()
+    writer1.close()
+
+    shard2 = tmp_path / "model-00002-of-00002.gguf"
+    writer2 = gguf.GGUFWriter(str(shard2), "qwen3moe")
+    writer2.add_tensor("per_layer_token_embd.weight", np.zeros((64, 64), dtype=np.float16))
+    writer2.write_header_to_file()
+    writer2.write_kv_data_to_file()
+    writer2.write_tensors_to_file()
+    writer2.close()
+
+    meta = inspect_gguf_header(shard1)
+    assert meta["is_moe"] is True
+    assert meta["has_mtp_head"] is True
+    assert meta["mtp_bytes"] > 0
+    assert meta["has_ple_engram"] is True
+    assert meta["ple_bytes"] > 0
+
+
+def test_llama_args_qwen4_thirdparty_mmap_moe_cache_and_mtp() -> None:
+    # Large ctx forces a partial MoE VRAM budget on 16 GiB VRAM.
+    plan = build_llama_offload_plan(
+        "unsloth/Qwen4-35B-A3B-GGUF",
+        vram_gib=16.0,
+        ram_gib=32.0,
+        ctx_size=262144,
+        quant="UD-IQ3_XXS",
+        ple_quant="BF16",
+        backend="vulkan",
+        mtp="on",
+    )
+    argv = plan.server_argv
+    assert "-hf" in argv
+    assert "unsloth/Qwen4-35B-A3B-GGUF:UD-IQ3_XXS" in argv
+    assert any(
+        argv[idx : idx + 4] == ["--load-mode", "mmap", "--lazy-mode", "auto"]
+        for idx in range(len(argv) - 3)
+    )
+    moe_cache_idx = argv.index("--moe-cache-mib")
+    assert int(argv[moe_cache_idx + 1]) > 8000
+    assert any(
+        argv[idx : idx + 6]
+        == [
+            "--spec-type",
+            "draft-mtp",
+            "--spec-draft-n-max",
+            "3",
+            "--n-gpu-layers-draft",
+            "99",
+        ]
+        for idx in range(len(argv) - 5)
+    )
+    assert any(
+        argv[idx : idx + 2] == ["--override-tensor", "per_layer_token_embd=CPU"]
+        for idx in range(len(argv) - 1)
+    )
+    assert plan.lazy_mmap is True
+    assert plan.has_mtp_head is True
+    assert plan.mtp_draft_max == 3
+
+    plan_big_ram = build_llama_offload_plan(
+        "unsloth/Qwen4-35B-A3B-GGUF",
+        vram_gib=16.0,
+        ram_gib=128.0,
+        ctx_size=262144,
+        quant="UD-IQ3_XXS",
+        ple_quant="BF16",
+        backend="vulkan",
+        mtp="off",
+    )
+    assert plan_big_ram.lazy_mmap is False
+    assert "--lazy-mode" not in plan_big_ram.server_argv
+    assert "--spec-type" not in plan_big_ram.server_argv

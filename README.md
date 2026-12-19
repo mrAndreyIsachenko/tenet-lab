@@ -111,7 +111,7 @@ jobs:
 
       - name: Run Tenet Audit & emit SARIF 2.1.0
         id: audit
-        uses: mrAndreyIsachenko/tenet-lab@v0.3.16
+        uses: mrAndreyIsachenko/tenet-lab@v0.3.17
         with:
           path: "."
           scan-only: "true"          # Free <1s zero-torch AST sink triage
