@@ -130,6 +130,7 @@ PyPI = "https://pypi.org/project/tenet-lab/"
 [project.scripts]
 sml = "sml.cli:main"
 tenet = "sml.tenet_cli:main"
+tenet-lab = "sml.tenet_cli:main"
 
 [dependency-groups]
 dev = [
