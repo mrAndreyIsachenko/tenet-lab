@@ -44,7 +44,7 @@ Subspace surgery composes exactly: adapters are formed as rank-r QR-SVD factors 
 
 # Research impact statement
 
-Tenet Lab has produced artifacts beyond the package itself. Companion systems and AppSec preprints are archived on Zenodo and HAL [@isachenko2026tenet_v3; @isachenko2026tenet_v4]. The audit pipeline has yielded 11 coordinated upstream security disclosures, 1 Critical, 8 High, and 2 Medium, each verified by an air-gapped red-to-green reproducer transition with zero regressions; one is public as advisory GHSA-r6vv-4vqv-8m75 on oaslananka/kicad-mcp-pro, and 10 remain in 90-day GitHub Private Vulnerability Reporting triage.
+Tenet Lab has produced artifacts beyond the package itself. Companion systems and AppSec preprints are archived on Zenodo and HAL [@isachenko2026tenet_v3; @isachenko2026tenet_v4]. The audit pipeline has yielded 15 coordinated upstream security disclosures, 1 Critical, 11 High, and 3 Medium, each verified by an air-gapped red-to-green reproducer transition with zero regressions; 2 are public as advisories GHSA-r6vv-4vqv-8m75 on oaslananka/kicad-mcp-pro and GHSA-84cg-xg5p-gpwq on node9-ai/node9-proxy, and 13 remain in 90-day GitHub Private Vulnerability Reporting triage.
 
 On the benchmark side, SecGym contains 16 episodes: 12 vulnerable and 4 paired-SAFE twins. The reference configuration reaches 87.5% overall `pass@4`, 83.3% vulnerable `pass@4`, and 66.7% vulnerable `pass@1`, while paired-SAFE abstention is 100.0% at a mean chain-of-thought length of 25.3 words. External adoption is measurable on Hugging Face: more than 290,000 direct 30-day checkpoint downloads across the Tenet model family, plus 29 independent third-party community quantizations exceeding 185,000 additional downloads.
 

@@ -109,6 +109,22 @@ def render_citation_cff(facts: dict[str, Any]) -> str:
         "date-released": identity["release_date"],
         "keywords": citation["keywords"],
         "abstract": citation["abstract"],
+        "references": [
+            {
+                "type": "report",
+                "title": citation["paper_title"],
+                "authors": [{"given-names": given, "family-names": family}],
+                "year": identity["year"],
+                "doi": citation["v3_zenodo_doi"],
+            },
+            {
+                "type": "report",
+                "title": citation["v4_paper_title"],
+                "authors": [{"given-names": given, "family-names": family}],
+                "year": identity["year"],
+                "doi": citation["v4_zenodo_doi"],
+            },
+        ],
     }
     return yaml.safe_dump(document, sort_keys=False, allow_unicode=True)
 
@@ -140,6 +156,21 @@ def render_zenodo_json(facts: dict[str, Any]) -> str:
                 "identifier": identity["hf_org_url"],
                 "relation": "isCompiledBy",
                 "scheme": "url",
+            },
+            {
+                "identifier": "https://github.com/tenet-lab/SecGym-Eval",
+                "relation": "isCompiledBy",
+                "scheme": "url",
+            },
+            {
+                "identifier": citation["v3_zenodo_doi"],
+                "relation": "isSupplementTo",
+                "scheme": "doi",
+            },
+            {
+                "identifier": citation["v4_zenodo_doi"],
+                "relation": "isSupplementTo",
+                "scheme": "doi",
             },
         ],
         "description": citation["zenodo_description"],

@@ -448,3 +448,98 @@ def test_render_memory_fit_line(tmp_path: Path, capsys: pytest.CaptureFixture) -
     assert "memory_fit=" in out
     assert "fits_with_engram_cpu_offload=True" in out
     assert "ot=" in out
+
+
+# ---------------------------------------------------------------------------
+# Zero-numpy streaming GGUF reader
+# ---------------------------------------------------------------------------
+
+
+def test_streaming_gguf_reader_skips_large_bpe_arrays_without_gguf_or_numpy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import struct
+    import sys
+    import tracemalloc
+
+    from sml.inspect_cli import BUG_BOOL, patch_gguf_chat_template
+
+    path = tmp_path / "streaming-engram.gguf"
+    n_tokens = 50_000
+    tokens = [f"tok{i}".encode() for i in range(n_tokens)]
+    merges = [b"a b" for _ in range(n_tokens)]
+    template = "{{ " + BUG_BOOL + " }}"
+
+    out = bytearray()
+    out += b"GGUF"
+    out += struct.pack("<I", 3)
+    out += struct.pack("<Q", 1)  # n_tensors
+    out += struct.pack("<Q", 7)  # n_kv
+
+    def add_key(key: str) -> None:
+        kb = key.encode()
+        out.extend(struct.pack("<Q", len(kb)) + kb)
+
+    def add_u32(key: str, value: int) -> None:
+        add_key(key)
+        out.extend(struct.pack("<II", 4, value))
+
+    def add_str(key: str, value: str) -> None:
+        add_key(key)
+        vb = value.encode()
+        out.extend(struct.pack("<IQ", 8, len(vb)) + vb)
+
+    def add_str_array(key: str, values: list[bytes]) -> None:
+        add_key(key)
+        out.extend(struct.pack("<IIQ", 9, 8, len(values)))
+        for item in values:
+            out.extend(struct.pack("<Q", len(item)) + item)
+
+    def add_f32_array(key: str, count: int) -> None:
+        add_key(key)
+        out.extend(struct.pack("<IIQ", 9, 6, count))
+        out.extend(b"\x00" * (count * 4))
+
+    add_str("general.architecture", "llama")
+    add_u32("llama.block_count", 1)
+    add_u32("llama.context_length", 4096)
+    add_str_array("tokenizer.ggml.tokens", tokens)
+    add_str_array("tokenizer.ggml.merges", merges)
+    add_f32_array("tokenizer.ggml.scores", n_tokens)
+    add_str("tokenizer.chat_template", template)
+
+    tname = b"per_layer_token_embd.weight"
+    out.extend(struct.pack("<Q", len(tname)) + tname)
+    out.extend(struct.pack("<I", 1))
+    out.extend(struct.pack("<Q", 1024))
+    out.extend(struct.pack("<I", 20))  # IQ4_NL
+    out.extend(struct.pack("<Q", 0))
+    pad = (-len(out)) % 32
+    out.extend(b"\x00" * pad)
+    out.extend(b"\x00" * ((1024 * 18) // 32))
+    path.write_bytes(out)
+
+    monkeypatch.setitem(sys.modules, "gguf", None)
+    monkeypatch.setitem(sys.modules, "numpy", None)
+
+    tracemalloc.start()
+    try:
+        report = inspect_gguf_target(path)
+        _current, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert peak < 5 * 1024 * 1024
+    codes = [finding["code"] for finding in report["findings"]]
+    assert "engram_ple_sub_q8" in codes
+    assert "chat_template_python_bool_null_args" in codes
+
+    patch_result = patch_gguf_chat_template(path, in_place=True)
+    assert patch_result["patched"] is True
+    assert "chat_template_python_bool_null_args" in patch_result["applied_fixes"]
+
+    repaired = inspect_gguf_target(path)
+    template_findings = [
+        finding for finding in repaired["findings"] if finding["code"].startswith("chat_template")
+    ]
+    assert template_findings == []

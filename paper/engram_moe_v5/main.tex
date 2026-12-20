@@ -21,11 +21,18 @@
 \newcommand{\I}{\mathbb{I}}
 \newcommand{\Pending}{\textsc{Pending}}
 
+\newif\ifanon
+\anonfalse
+
 \title{\textbf{Compute-Memory Dissociation in Engram-MoE Language Models: Functional Specialization, Leftward Pareto Pruning Shift, and Zero-Copy Disaggregated Serving}}
 
+\ifanon
+\author{Anonymous Author(s)}
+\else
 \author{Andrey Isachenko\\\small Tenet Lab\\\small ORCID: 0009-0008-0461-4954\\
 \small \texttt{github.com/mrAndreyIsachenko/tenet-lab}\quad \texttt{huggingface.co/tenet-lab}\\
 \small Companion preprints: Zenodo \texttt{10.5281/zenodo.24845085}, Zenodo \texttt{10.5281/zenodo.24945467}}
+\fi
 \date{}
 
 \begin{document}
@@ -191,7 +198,7 @@ Subspace-orthogonal surgery, \texttt{REAP}+KL expert slicing, and \texttt{QR-SVD
 \sum_{i=1}^{K}\mathrm{PSS}_{\mathrm{PLE}}(i)=M_{\mathrm{PLE}}+\varepsilon_K,\qquad \varepsilon_K\ll(K-1)M_{\mathrm{PLE}},
 \label{eq:pss}
 \end{equation}
-with $M_{\text{PLE}}=10.73$\,GiB. This is verified from Linux \texttt{/proc/<pid>/smaps\_rollup}, comparing \texttt{Pss\_File} against \texttt{Rss} under concurrent load, because resident size alone cannot distinguish sharing from duplication.
+with $M_{\text{PLE}}=10.73$\,GiB. This is verified from Linux \texttt{/proc/<pid>/smaps} and \texttt{/proc/<pid>/stat}, comparing \texttt{Pss\_File} against \texttt{Rss} while tracking $2$\,MiB page-cache Transparent Huge Pages (\texttt{FilePmdMapped}), \texttt{Shared\_Hugetlb}, and minor/major page-fault deltas (\texttt{minflt}/\texttt{majflt}) under concurrent load, because resident size alone cannot distinguish sharing from duplication.\footnote{Terminology note: throughout this paper we refer to host-table plus GPU-backbone partitioning strictly as \emph{zero-copy disaggregated Engram-MoE serving}, distinct from community layer-streaming GGUF packages named \texttt{strata-engine}.} Production multi-tenant deployments of CPU-offloaded Engram tables on H200 clusters independently report 4\,KiB page-table and TLB pressure when each worker maps large host tables privately, motivating explicit $2$\,MiB/$1$\,GiB hugepage backing~\cite{vllm74030}; sharing a single read-only \texttt{mmap} inode across $K$ tenants amortizes both physical page frames and PMD-mapped page-cache entries.
 
 \begin{table}[t]
 \centering
@@ -231,6 +238,7 @@ The compression law of a mixture-of-experts model cannot be stated solely in ter
 \bibitem{shazeer} N.~Shazeer \emph{et al.}, ``Outrageously large neural networks: The sparsely-gated mixture-of-experts layer,'' in \emph{ICLR}, 2017.
 \bibitem{tenetv3} A.~Isachenko, ``Tenet: Subspace-safe RLVR and pair-calibrated abstention for local code auditing,'' Tenet Lab, Zenodo \texttt{10.5281/zenodo.24845085}, 2026.
 \bibitem{tenetv4} A.~Isachenko, ``Tenet Audit \& SecGym: Streaming MoE compaction for air-gapped vulnerability patching,'' Tenet Lab, Zenodo \texttt{10.5281/zenodo.24945467}, 2026.
+\bibitem{vllm74030} vLLM Contributors, ``Explicit HugeTLB ($2$\,MiB / $1$\,GiB) support for CPU-offloaded Engram tables,'' \texttt{vllm-project/vllm} Issue \#74030, 2026.
 \end{thebibliography}
 
 \end{document}

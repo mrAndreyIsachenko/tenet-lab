@@ -11,12 +11,14 @@ import argparse
 import hashlib
 import json
 import math
+import mmap
 import os
 import re
 import struct
 import sys
 import tempfile
 import types
+import urllib.parse
 import urllib.request
 from collections.abc import Sequence
 from pathlib import Path
@@ -222,14 +224,59 @@ def normalize_hf_target(
     return None
 
 
-def _quant_label(tensor_type: Any, gguf_mod: Any) -> str:
+_BUILTIN_GGML_QUANTS: dict[int, tuple[str, tuple[int, int]]] = {
+    0: ("F32", (1, 4)),
+    1: ("F16", (1, 2)),
+    2: ("Q4_0", (32, 18)),
+    3: ("Q4_1", (32, 20)),
+    6: ("Q5_0", (32, 22)),
+    7: ("Q5_1", (32, 24)),
+    8: ("Q8_0", (32, 34)),
+    9: ("Q8_1", (32, 40)),
+    10: ("Q2_K", (256, 84)),
+    11: ("Q3_K", (256, 110)),
+    12: ("Q4_K", (256, 144)),
+    13: ("Q5_K", (256, 176)),
+    14: ("Q6_K", (256, 210)),
+    15: ("Q8_K", (256, 292)),
+    16: ("IQ2_XXS", (256, 66)),
+    17: ("IQ2_XS", (256, 74)),
+    18: ("IQ3_XXS", (256, 98)),
+    19: ("IQ1_S", (256, 50)),
+    20: ("IQ4_NL", (32, 18)),
+    21: ("IQ3_S", (256, 110)),
+    22: ("IQ2_S", (256, 82)),
+    23: ("IQ4_XS", (256, 136)),
+    24: ("I8", (1, 1)),
+    25: ("I16", (1, 2)),
+    26: ("I32", (1, 4)),
+    27: ("I64", (1, 8)),
+    28: ("F64", (1, 8)),
+    29: ("IQ1_M", (256, 56)),
+    30: ("BF16", (1, 2)),
+    34: ("TQ1_0", (256, 54)),
+    35: ("TQ2_0", (256, 66)),
+    39: ("MXFP4", (32, 17)),
+    40: ("NVFP4", (64, 36)),
+    41: ("Q1_0", (128, 18)),
+}
+
+
+def _quant_label(tensor_type: Any, gguf_mod: Any = None) -> str:
+    if hasattr(tensor_type, "name"):
+        return str(tensor_type.name)
     try:
-        return gguf_mod.GGMLQuantizationType(int(tensor_type)).name
+        code = int(tensor_type)
     except (ValueError, TypeError):
-        try:
-            return f"GGML_TYPE_{int(tensor_type)}"
-        except (ValueError, TypeError):
-            return str(tensor_type)
+        return str(tensor_type)
+    if code in _BUILTIN_GGML_QUANTS:
+        return _BUILTIN_GGML_QUANTS[code][0]
+    try:
+        if gguf_mod is None:
+            import gguf as gguf_mod
+        return gguf_mod.GGMLQuantizationType(code).name
+    except Exception:
+        return f"GGML_TYPE_{code}"
 
 
 def _metadata_value(reader: Any, key: str) -> Any:
@@ -292,62 +339,209 @@ def _summary(tensors: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def _read_gguf(path: Path, gguf_mod: Any) -> Any:
-    class _FallbackGGUFReader(gguf_mod.GGUFReader):  # type: ignore[misc]
-        def _build_tensors(self, start_offs: int, fields: list[Any]) -> None:
-            try:
-                super()._build_tensors(start_offs, fields)
-                return
-            except ValueError as exc:
-                if "GGMLQuantizationType" not in str(exc):
-                    raise
+_SCALAR_FMTS = {
+    0: "B",
+    1: "b",
+    2: "H",
+    3: "h",
+    4: "I",
+    5: "i",
+    6: "f",
+    7: "?",
+    10: "Q",
+    11: "q",
+    12: "d",
+}
 
-            parsed: list[tuple[int, str, Any, int, int]] = []
+
+def _read_gguf(path: Path, gguf_mod: Any = None) -> Any:
+    """Read a GGUF v2/v3 header via mmap without materializing large arrays."""
+    with open(path, "rb") as fh:
+        file_size = os.fstat(fh.fileno()).st_size
+        if file_size < 24:
+            raise EOFError("Truncated GGUF header")
+        map_size = min(file_size, 64 * 1024 * 1024)
+        mm = mmap.mmap(fh.fileno(), map_size, access=mmap.ACCESS_READ)
+        try:
+            if mm[:4] != b"GGUF":
+                raise ValueError(f"Not a GGUF file: {path}")
+            v_le = struct.unpack_from("<I", mm, 4)[0]
+            if v_le in (2, 3):
+                endian = "<"
+            elif struct.unpack_from(">I", mm, 4)[0] in (2, 3):
+                endian = ">"
+            else:
+                import gguf
+
+                return gguf.GGUFReader(str(path))
+
+            unpack_u64 = struct.Struct(f"{endian}Q").unpack_from
+            unpack_u32 = struct.Struct(f"{endian}I").unpack_from
+            scalar_structs = {
+                code: struct.Struct(f"{endian}{fmt}") for code, fmt in _SCALAR_FMTS.items()
+            }
+            scalar_sizes = {code: st.size for code, st in scalar_structs.items()}
+
+            def _need(at: int, count: int) -> None:
+                if at < 0 or count < 0 or at + count > map_size:
+                    raise EOFError("Truncated GGUF header")
+
+            def _skip_array(at: int) -> int:
+                _need(at, 12)
+                elem_type = unpack_u32(mm, at)[0]
+                count = unpack_u64(mm, at + 4)[0]
+                cur = at + 12
+                width = scalar_sizes.get(elem_type)
+                if width is not None:
+                    cur += count * width
+                    _need(at + 12, count * width)
+                    return cur
+                if elem_type == 8:
+                    if count > (map_size - cur) // 8:
+                        raise EOFError("Truncated GGUF header")
+                    for _ in range(count):
+                        _need(cur, 8)
+                        slen = unpack_u64(mm, cur)[0]
+                        cur += 8
+                        _need(cur, slen)
+                        cur += slen
+                    return cur
+                if elem_type == 9:
+                    if count > (map_size - cur) // 12:
+                        raise EOFError("Truncated GGUF header")
+                    for _ in range(count):
+                        cur = _skip_array(cur)
+                    return cur
+                raise ValueError(f"Unsupported GGUF array element type {elem_type}")
+
+            n_tensors, n_kv = struct.unpack_from(f"{endian}QQ", mm, 8)
+            pos = 24
+            fields: dict[str, Any] = {}
+            for _ in range(n_kv):
+                entry_off = pos
+                _need(pos, 8)
+                klen = unpack_u64(mm, pos)[0]
+                pos += 8
+                _need(pos, klen)
+                key = bytes(mm[pos : pos + klen]).decode("utf-8", errors="replace")
+                pos += klen
+                _need(pos, 4)
+                vtype = unpack_u32(mm, pos)[0]
+                pos += 4
+                st = scalar_structs.get(vtype)
+                if st is not None:
+                    _need(pos, st.size)
+                    val = st.unpack_from(mm, pos)[0]
+                    pos += st.size
+                    fields[key] = types.SimpleNamespace(offset=entry_off, contents=lambda v=val: v)
+                elif vtype == 8:
+                    val_len_off = pos
+                    _need(pos, 8)
+                    slen = unpack_u64(mm, pos)[0]
+                    pos += 8
+                    _need(pos, slen)
+                    sval = bytes(mm[pos : pos + slen]).decode("utf-8", errors="replace")
+                    pos += slen
+                    fields[key] = types.SimpleNamespace(
+                        offset=entry_off,
+                        val_len_off=val_len_off,
+                        orig_len=slen,
+                        contents=lambda v=sval: v,
+                    )
+                elif vtype == 9:
+                    pos = _skip_array(pos)
+                    fields[key] = types.SimpleNamespace(offset=entry_off, contents=lambda: None)
+                else:
+                    raise ValueError(f"Unsupported GGUF metadata type {vtype}")
+
+            tensor_meta: list[tuple[str, list[int], int, int]] = []
             seen_names: set[str] = set()
-            for idx, field in enumerate(fields):
-                _nlen, name_data, _ndims, dims, raw_dtype, offset_tensor = field.parts
-                tname = str(bytes(name_data), encoding="utf-8")
+            for _ in range(n_tensors):
+                _need(pos, 8)
+                tlen = unpack_u64(mm, pos)[0]
+                pos += 8
+                _need(pos, tlen)
+                tname = bytes(mm[pos : pos + tlen]).decode("utf-8", errors="replace")
+                pos += tlen
                 if tname in seen_names:
                     raise ValueError(f"Found duplicated tensor with name {tname}")
                 seen_names.add(tname)
-                parsed.append((idx, tname, dims, int(raw_dtype[0]), int(offset_tensor[0])))
+                _need(pos, 4)
+                n_dims = unpack_u32(mm, pos)[0]
+                pos += 4
+                _need(pos, 8 * n_dims)
+                dims = list(struct.unpack_from(f"{endian}{n_dims}Q", mm, pos))
+                pos += 8 * n_dims
+                _need(pos, 4)
+                raw_code = unpack_u32(mm, pos)[0]
+                pos += 4
+                _need(pos, 8)
+                rel_off = unpack_u64(mm, pos)[0]
+                pos += 8
+                tensor_meta.append((tname, dims, raw_code, rel_off))
 
-            total_data = max(0, int(len(self.data)) - int(start_offs))
-            by_offset = sorted((rel_off, idx) for idx, _n, _d, _dt, rel_off in parsed)
-            next_off_by_idx: dict[int, int] = {}
-            for pos, (rel_off, idx) in enumerate(by_offset):
-                nxt = by_offset[pos + 1][0] if pos + 1 < len(by_offset) else total_data
-                next_off_by_idx[idx] = max(rel_off, nxt)
-
-            quant_sizes = getattr(gguf_mod, "GGML_QUANT_SIZES", {})
-            tensors: list[Any] = []
-            for idx, tname, dims, raw_code, rel_off in parsed:
-                n_elems = int(math.prod(int(x) for x in dims)) if len(dims) else 0
-                qtype: Any = raw_code
+            e_hdr = pos
+            alignment = 32
+            align_field = fields.get("general.alignment")
+            if align_field is not None:
                 try:
-                    qenum = gguf_mod.GGMLQuantizationType(raw_code)
-                    if qenum in quant_sizes:
-                        block_size, type_size = quant_sizes[qenum]
-                        n_bytes = (n_elems * int(type_size)) // int(block_size)
-                        qtype = qenum
-                    else:
-                        n_bytes = next_off_by_idx[idx] - rel_off
-                except ValueError:
-                    n_bytes = next_off_by_idx[idx] - rel_off
+                    align_val = int(align_field.contents())
+                except (TypeError, ValueError):
+                    align_val = 0
+                if align_val > 0:
+                    alignment = align_val
+            data_offset = ((e_hdr + alignment - 1) // alignment) * alignment
+            total_data = max(0, file_size - data_offset)
+            ordered = sorted(
+                (rel_off, idx) for idx, (_n, _d, _c, rel_off) in enumerate(tensor_meta)
+            )
+            next_off_by_idx: dict[int, int] = {}
+            for order_pos, (off, idx) in enumerate(ordered):
+                nxt = ordered[order_pos + 1][0] if order_pos + 1 < len(ordered) else total_data
+                next_off_by_idx[idx] = max(off, nxt)
+
+            tensors: list[Any] = []
+            for idx, (tname, dims, raw_code, rel_off) in enumerate(tensor_meta):
+                n_elems = int(math.prod(dims)) if dims else 0
+                qtype: Any = raw_code
+                if raw_code in _BUILTIN_GGML_QUANTS:
+                    block_size, type_size = _BUILTIN_GGML_QUANTS[raw_code][1]
+                    n_bytes = (n_elems * type_size) // block_size
+                else:
+                    n_bytes = max(0, next_off_by_idx.get(idx, rel_off) - rel_off)
+                    try:
+                        if gguf_mod is None:
+                            import gguf as gguf_mod
+                        quant_sizes = getattr(gguf_mod, "GGML_QUANT_SIZES", {})
+                        qenum = gguf_mod.GGMLQuantizationType(raw_code)
+                        if qenum in quant_sizes:
+                            block_size, type_size = quant_sizes[qenum]
+                            n_bytes = (n_elems * int(type_size)) // int(block_size)
+                            qtype = qenum
+                    except Exception:
+                        pass
                 tensors.append(
                     types.SimpleNamespace(
                         name=tname,
-                        field=fields[idx],
                         tensor_type=qtype,
                         shape=dims,
                         n_elements=n_elems,
                         n_bytes=n_bytes,
-                        data_offset=int(start_offs + rel_off),
+                        data_offset=int(data_offset + rel_off),
                     )
                 )
-            self.tensors = tensors
 
-    return _FallbackGGUFReader(str(path))
+            return types.SimpleNamespace(
+                fields=fields,
+                get_field=fields.get,
+                tensors=tensors,
+                data_offset=data_offset,
+                header_end=e_hdr,
+                alignment=alignment,
+                byte_order=("S" if endian == ">" else "<"),
+            )
+        finally:
+            mm.close()
 
 
 def _sibling_value(sibling: Any, key: str, default: Any = None) -> Any:
@@ -391,20 +585,27 @@ def _download_hf_prefix(
     expected_size: int | None = None,
     range_limit: int = RANGE_LIMIT,
 ) -> Path:
-    import huggingface_hub
+    token = os.environ.get("HF_TOKEN")
+    try:
+        import huggingface_hub
 
-    get_token = getattr(huggingface_hub, "get_token", None)
-    token = os.environ.get("HF_TOKEN") or (get_token() if get_token else None)
-    url = huggingface_hub.hf_hub_url(
-        repo_id=repo_id,
-        filename=filename,
-        revision=revision,
-    )
+        if not token:
+            get_token = getattr(huggingface_hub, "get_token", None)
+            token = get_token() if get_token else None
+        url = huggingface_hub.hf_hub_url(
+            repo_id=repo_id,
+            filename=filename,
+            revision=revision,
+        )
+    except ImportError:
+        rev_seg = urllib.parse.quote(revision or "main", safe="")
+        file_seg = urllib.parse.quote(filename, safe="/")
+        url = f"https://huggingface.co/{repo_id}/resolve/{rev_seg}/{file_seg}"
     request = urllib.request.Request(url)
     request.add_header("Range", f"bytes=0-{range_limit - 1}")
     if token:
         request.add_header("Authorization", f"Bearer {token}")
-    with urllib.request.urlopen(request) as response:
+    with urllib.request.urlopen(request, timeout=20.0) as response:
         payload = response.read(range_limit)
     with tempfile.NamedTemporaryFile(suffix=".gguf", delete=False) as handle:
         handle.write(payload)
@@ -542,12 +743,22 @@ def _resolve_hf(
     filename: str | None,
     revision: str | None,
 ) -> tuple[Any, list[Path], list[str], int | None]:
-    import gguf
-    import huggingface_hub
+    try:
+        import huggingface_hub
 
-    api = huggingface_hub.HfApi()
-    info = api.model_info(target, revision=revision, files_metadata=True)
-    siblings = list(info.siblings or [])
+        api = huggingface_hub.HfApi()
+        info = api.model_info(target, revision=revision, files_metadata=True)
+        siblings = list(info.siblings or [])
+    except ImportError:
+        rev_suffix = f"/revision/{urllib.parse.quote(revision, safe='')}" if revision else ""
+        api_url = f"https://huggingface.co/api/models/{target}{rev_suffix}?blobs=true"
+        req = urllib.request.Request(api_url)
+        token = os.environ.get("HF_TOKEN")
+        if token:
+            req.add_header("Authorization", f"Bearer {token}")
+        with urllib.request.urlopen(req, timeout=15.0) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        siblings = list(payload.get("siblings") or [])
     resolved_name, size = _select_hf_sibling(siblings, filename)
     all_names = [str(_sibling_value(s, "rfilename", "")) for s in siblings]
     sizes: dict[str, int] = {}
@@ -571,7 +782,7 @@ def _resolve_hf(
                 range_limit=SECONDARY_RANGE_LIMIT,
             )
             try:
-                shard_reader = _read_gguf(local, gguf)
+                shard_reader = _read_gguf(local)
             except Exception:
                 local.unlink(missing_ok=True)
                 local = _download_hf_prefix(
@@ -581,10 +792,10 @@ def _resolve_hf(
                     expected_size=expected,
                     range_limit=RANGE_LIMIT,
                 )
-                shard_reader = _read_gguf(local, gguf)
+                shard_reader = _read_gguf(local)
         else:
             local = _download_hf_prefix(target, name, revision, expected_size=expected)
-            shard_reader = _read_gguf(local, gguf)
+            shard_reader = _read_gguf(local)
         temp_paths.append(local)
         readers.append(shard_reader)
         if expected is not None:
@@ -719,8 +930,6 @@ def patch_gguf_chat_template(
     in_place: bool = False,
 ) -> dict[str, Any]:
     """Repair known chat_template bugs directly in a GGUF v3 header."""
-    import gguf
-
     src = Path(src_path)
     if not src.is_file():
         raise ValueError("--fix-template requires an existing local .gguf file")
@@ -729,7 +938,7 @@ def patch_gguf_chat_template(
             "Specify either --output/-o <fixed.gguf> or --in-place with --fix-template"
         )
 
-    reader = _read_gguf(src, gguf)
+    reader = _read_gguf(src)
     matched_key = None
     for key in (
         "tokenizer.chat_template",
@@ -748,15 +957,23 @@ def patch_gguf_chat_template(
     old_data_offset = int(reader.data_offset)
     align = int(reader.alignment)
     endian = "<" if getattr(reader, "byte_order", "<") != "S" else ">"
-    last_field = reader.tensors[-1].field if reader.tensors else list(reader.fields.values())[-1]
-    e_hdr = int(last_field.offset) + sum(int(p.nbytes) for p in last_field.parts)
-    val_len_off = (
-        int(field.offset)
-        + int(field.parts[0].nbytes)
-        + int(field.parts[1].nbytes)
-        + int(field.parts[2].nbytes)
-    )
-    orig_len = int(field.parts[3][0])
+    if hasattr(reader, "header_end") and hasattr(field, "val_len_off"):
+        e_hdr = int(reader.header_end)
+        val_len_off = int(field.val_len_off)
+        orig_len = int(field.orig_len)
+        last_field = None
+    else:
+        last_field = (
+            reader.tensors[-1].field if reader.tensors else list(reader.fields.values())[-1]
+        )
+        e_hdr = int(last_field.offset) + sum(int(p.nbytes) for p in last_field.parts)
+        val_len_off = (
+            int(field.offset)
+            + int(field.parts[0].nbytes)
+            + int(field.parts[1].nbytes)
+            + int(field.parts[2].nbytes)
+        )
+        orig_len = int(field.parts[3][0])
     val_end = val_len_off + 8 + orig_len
     del reader, field, last_field
 
@@ -1472,8 +1689,6 @@ def inspect_gguf_target(
     vram_gib: float | None = None,
 ) -> dict[str, Any]:
     """Inspect a local GGUF file or a Hugging Face repo and return a report."""
-    import gguf
-
     path = Path(target)
     resolved_files: list[str]
     source_kind: str
@@ -1502,7 +1717,7 @@ def inspect_gguf_target(
             )
             ollama_info["tag"] = clean_tag
             ollama_info["manifest_path"] = str(manifest_path)
-            reader = _read_gguf(model_blob, gguf)
+            reader = _read_gguf(model_blob)
             resolved_files = [str(manifest_path)]
             source_kind = "ollama_manifest"
             file_size_bytes = model_blob.stat().st_size
@@ -1514,7 +1729,7 @@ def inspect_gguf_target(
             ]
             if not group_paths:
                 group_paths = [path]
-            readers = [_read_gguf(group_path, gguf) for group_path in group_paths]
+            readers = [_read_gguf(group_path) for group_path in group_paths]
             reader = _merge_readers(readers)
             resolved_files = [str(group_path) for group_path in group_paths]
             source_kind = "local_gguf"
@@ -1542,7 +1757,7 @@ def inspect_gguf_target(
             "n_bytes": n_bytes,
             "n_elements": n_elements,
             "bpw": round(bpw, 4),
-            "quant_type": _quant_label(tensor.tensor_type, gguf),
+            "quant_type": _quant_label(tensor.tensor_type),
         }
         total_bytes += n_bytes
         total_elements += n_elements

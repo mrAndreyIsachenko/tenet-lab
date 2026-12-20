@@ -31,8 +31,10 @@ IDENTITY_SURFACES = (
     "site/llms.txt",
     "site/sitemap.xml",
     "paper/tenet_appsec_v4/main.tex",
+    "paper/joss/paper.md",
 )
 PAPER_TEX = "paper/tenet_appsec_v4/main.tex"
+JOSS_MD = "paper/joss/paper.md"
 MANIFEST_PATHS = (
     "CITATION.cff",
     ".zenodo.json",
@@ -128,6 +130,7 @@ def test_no_forbidden_urls_or_stale_versions_across_surfaces() -> None:
         ("site/index.html", _read("site/index.html")),
         ("site/llms.txt", _read("site/llms.txt")),
         (PAPER_TEX, _read(PAPER_TEX)),
+        (JOSS_MD, _read(JOSS_MD)),
         *grant_texts,
     ]
     current_ver = identity["pypi_version"]
@@ -243,7 +246,7 @@ def test_pvr_90day_embargo_withholds_triage_repo_names() -> None:
         slugs.add(repo)
 
     texts = [("configs/project_facts.toml", _read("configs/project_facts.toml"))]
-    for rel in ("README.md", "site/index.html", "site/llms.txt", PAPER_TEX):
+    for rel in ("README.md", "site/index.html", "site/llms.txt", PAPER_TEX, JOSS_MD):
         texts.append((rel, _read(rel)))
     texts.extend(_grant_texts())
 
@@ -271,3 +274,25 @@ def test_private_grants_and_advisories_never_tracked_in_git() -> None:
     )
     tracked = [line for line in proc.stdout.splitlines() if line.strip()]
     assert not tracked, f"Private grant/advisory files must never be git-tracked: {tracked}"
+
+
+def test_joss_and_zenodo_lineage_match_ssot() -> None:
+    facts = _load_facts()
+    summary = facts["advisories_summary"]
+    citations = facts["citations"]
+    joss = _read(JOSS_MD)
+    expected_summary = (
+        f"{summary['total_count']} coordinated upstream security disclosures, "
+        f"{summary['critical_count']} Critical, {summary['high_count']} High, "
+        f"and {summary['medium_count']} Medium"
+    )
+    assert expected_summary in joss, f"{JOSS_MD} drifted from advisories_summary"
+    for adv in facts["advisories"]:
+        if adv["state"] == "published":
+            assert adv["ghsa_id"] in joss, f"{JOSS_MD} missing published {adv['ghsa_id']}"
+    zenodo = json.loads(_read(".zenodo.json"))
+    rel_ids = {item["identifier"] for item in zenodo.get("related_identifiers", [])}
+    assert citations["v3_zenodo_doi"] in rel_ids
+    assert citations["v4_zenodo_doi"] in rel_ids
+    for tex_rel in ("paper/tenet_appsec_v4/main.tex", "paper/engram_moe_v5/main.tex"):
+        assert r"\newif\ifanon" in _read(tex_rel), f"{tex_rel} missing \\ifanon Double-Blind toggle"

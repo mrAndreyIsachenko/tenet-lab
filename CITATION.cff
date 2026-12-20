@@ -34,3 +34,21 @@ abstract: End-to-end language model systems, representation-surgery, and air-gap
   Bi-Projection (H22), Streaming REAP MoE Compaction, CKA-Guided Mixed-Precision GGUF/MLX/FP8
   Quantization Survival (H7/H11/H14/H18), and Tenet Audit / SecGym sandbox-verified
   vulnerability remediation (H23).
+references:
+- type: report
+  title: 'Lancet & Strata: Anchor-Orthogonal Subspace Surgery, Coupled Speculative
+    Drafter Sync, and CKA-Guided Low-Bit Quantization Survival Across 3B-125B Language
+    Models'
+  authors:
+  - given-names: Andrey
+    family-names: Isachenko
+  year: 2026
+  doi: 10.5281/zenodo.24845085
+- type: report
+  title: 'Tenet Audit & SecGym: Subspace-Safe RLVR, Paired-SAFE Abstention, and Streaming
+    MoE Compaction for Air-Gapped Vulnerability Patching'
+  authors:
+  - given-names: Andrey
+    family-names: Isachenko
+  year: 2026
+  doi: 10.5281/zenodo.24945467

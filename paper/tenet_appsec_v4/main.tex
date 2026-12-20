@@ -18,11 +18,18 @@
 \newcommand{\Red}{\mathrm{Red}}
 \newcommand{\Green}{\mathrm{Green}}
 
+\newif\ifanon
+\anonfalse
+
 \title{\textbf{Tenet Audit \& SecGym: Subspace-Safe RLVR, Paired-SAFE Abstention, and Streaming MoE Compaction for Air-Gapped Vulnerability Patching}}
 
+\ifanon
+\author{Anonymous Author(s)}
+\else
 \author{Andrey Isachenko\\\small Tenet Lab\\\small ORCID: 0009-0008-0461-4954\\
 \small \texttt{github.com/mrAndreyIsachenko/tenet-lab}\quad \texttt{huggingface.co/tenet-lab}\\
 \small Companion systems preprint: Zenodo \texttt{10.5281/zenodo.24845085}, HAL \texttt{hal-05889094}}
+\fi
 \date{}
 
 \begin{document}
