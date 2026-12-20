@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import tomllib
@@ -94,14 +95,21 @@ def test_stratified72_transfer_reported() -> None:
     assert text.count("\\ifanon") >= 3, "anonymization guards missing"
 
 
-def test_tectonic_builds_anonymous_double_blind_pdf(tmp_path) -> None:
-    tectonic = shutil.which("tectonic") or "/opt/homebrew/bin/tectonic"
-    assert Path(tectonic).is_file(), f"tectonic binary not found: {tectonic}"
-
+def test_tectonic_builds_anonymous_double_blind_pdf(tmp_path: Path) -> None:
     assert TEX.is_file(), f"missing paper source: {TEX}"
+    raw_tex = TEX.read_text(encoding="utf-8")
+    assert (
+        len(re.findall(r"(?<!\\newif)\\ifanon\b", raw_tex))
+        == len(re.findall(r"\\fi\b", raw_tex))
+        >= 4
+    )
+    tectonic = shutil.which("tectonic")
+    if tectonic is None:
+        pytest.skip("tectonic not installed; skipping PDF build")
+
     anon_tex = tmp_path / "main.tex"
     anon_tex.write_text(
-        TEX.read_text(encoding="utf-8").replace("\\anonfalse", "\\anontrue"),
+        raw_tex.replace("\\anonfalse", "\\anontrue"),
         encoding="utf-8",
     )
     proc = subprocess.run(
