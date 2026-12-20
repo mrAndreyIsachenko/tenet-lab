@@ -668,6 +668,14 @@ def build_compact_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional surgical preset label (e.g. terse-think)",
     )
+    parser.add_argument(
+        "--verify-ple",
+        action="store_true",
+        help=(
+            "Verify Host-PLE precision (>= Q8_0), zero-copy mmap page alignment/PSS, "
+            "and mtp.0 expert parity (Paper A)"
+        ),
+    )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--json", action="store_true")
     return parser

@@ -122,6 +122,24 @@ def build_audit_parser() -> argparse.ArgumentParser:
         help="Git base ref (branch, tag, or SHA) limiting the audit to diff-touched lines",
     )
     parser.add_argument(
+        "--pr",
+        default=None,
+        help="PR number (#123) or git commit/range for Gen-2 6-language context graph",
+    )
+    parser.add_argument(
+        "--playbook",
+        default=None,
+        help="Path to TOML or JSON invariant playbook",
+    )
+    parser.add_argument(
+        "--emit-graph",
+        action="store_true",
+        help=(
+            "Attach Gen-2 6-language Diff+Callers+Siblings+Wire-DTO graph "
+            "(tenet.audit_graph.v2) to report"
+        ),
+    )
+    parser.add_argument(
         "--baseline",
         default=os.environ.get("TENET_AUDIT_BASELINE") or None,
         help="Path to a known-sinks baseline JSON file excluded from the audit",
@@ -268,6 +286,35 @@ def run_audit_cli(
     except (FileNotFoundError, ValueError, OSError, ConnectionError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return EX_CONFIG
+
+    if args.emit_graph or args.pr or args.playbook or args.diff_base:
+        from sml.appsec.context_graph import build_audit_context_graph
+
+        try:
+            graph = build_audit_context_graph(
+                Path(args.path),
+                diff_base=args.diff_base,
+                pr_spec=args.pr,
+                playbook_path=args.playbook,
+                github_repo=args.github_repo,
+                github_token=args.github_token,
+                github_api_url=args.github_api_url,
+            )
+        except (ValueError, OSError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return EX_CONFIG
+        report["context_graph"] = graph
+        if args.playbook:
+            playbook = graph.get("playbook") if isinstance(graph, dict) else None
+            out_of_scope = playbook.get("out_of_scope") if isinstance(playbook, dict) else None
+            if out_of_scope:
+                substrings = [str(item) for item in out_of_scope]
+                report["sink_candidates"] = [
+                    cand
+                    for cand in report.get("sink_candidates", [])
+                    if not any(sub in str(cand.get("rel_path", "")) for sub in substrings)
+                ]
+                report["sink_count"] = len(report["sink_candidates"])
 
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))

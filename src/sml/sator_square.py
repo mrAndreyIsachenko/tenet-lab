@@ -57,7 +57,29 @@ def _resolve_version(package: str = "tenet-lab") -> str:
     try:
         return pkg_version(package)
     except PackageNotFoundError:
-        return "0.3.8"
+        return "0.4.0"
+
+
+def probe_sator_companions() -> list[dict[str, object]]:
+    """Probe installed versions of the five Sator ecosystem companion packages."""
+    companions: list[dict[str, object]] = []
+    for entry in SATOR_ECOSYSTEM:
+        try:
+            installed = True
+            version: str | None = pkg_version(entry.package)
+        except PackageNotFoundError:
+            installed = False
+            version = None
+        companions.append(
+            {
+                "word": entry.word,
+                "package": entry.package,
+                "binary": entry.binary,
+                "installed": installed,
+                "version": version,
+            }
+        )
+    return companions
 
 
 def resolve_active_index(tool: str = "tenet") -> int:

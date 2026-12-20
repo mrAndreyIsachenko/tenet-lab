@@ -116,6 +116,16 @@ eval = [
     "protobuf>=4.25.0",
     "hf-transfer>=0.1.8",
 ]
+audit = [
+    "ereme-box>=0.3.0",
+    "edere-eval>=0.3.0",
+]
+sator = [
+    "retem-wire>=0.4.0",
+    "edere-eval>=0.3.0",
+    "ereme-box>=0.3.0",
+    "meter-scan>=0.3.0",
+]
 
 [project.urls]
 Homepage = "https://tenet-lab.org"

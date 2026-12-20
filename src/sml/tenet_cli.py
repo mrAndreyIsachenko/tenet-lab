@@ -199,6 +199,7 @@ _MAIN_EPILOG = """\
 subcommands:
   fit          Zero-download VRAM & MoE expert sizer (no weights downloaded)
   compact      Stream-prune MoE experts; optional CKA-GGUF & Ollama Modelfile
+  advisory     Run advisory checks and recommendations
   quant        CKA-GGUF (--tensor-type) & Strata-MLX quantization
   llama-args   Auto-VRAM Strata hybrid VRAM/RAM offload flags
   audit        Audit a tenet.inspector.v1 report
@@ -615,6 +616,26 @@ def _run_compact(argv: Sequence[str]) -> int:
     )
 
     args = build_compact_parser().parse_args(list(argv))
+    if getattr(args, "verify_ple", False) and args.target_experts is None and args.fit_vram is None:
+        from sml.surgery.ple_verify import verify_ple_and_mtp_artifact
+
+        try:
+            v_res = verify_ple_and_mtp_artifact(args.model_dir)
+        except (FileNotFoundError, ValueError, OSError) as exc:
+            print(f"tenet compact --verify-ple error: {exc}", file=sys.stderr)
+            return 78
+        if args.json:
+            print(json.dumps(v_res, indent=2, sort_keys=True))
+        else:
+            status = "PASS" if v_res["passed"] else "FAIL"
+            print(
+                f"tenet compact --verify-ple: {status} target={v_res['target']} "
+                f"ple_tensors={v_res['ple_tensor_count']} quants={v_res['ple_quants']} "
+                f"mmap_ok={v_res['mmap_alignment_ok']} mtp_ok={v_res['mtp_expert_parity_ok']} "
+                f"findings={v_res['findings']}"
+            )
+        return 0 if v_res["passed"] else 1
+    verification_failed = False
     try:
         if args.target_experts is None and args.fit_vram is None:
             raise ValueError(
@@ -752,6 +773,49 @@ def _run_compact(argv: Sequence[str]) -> int:
                 if gguf_candidate and Path(gguf_candidate).is_file():
                     out_gguf = Path(gguf_candidate)
                     result["ple_split"] = split_gguf_ple_engram(out_gguf, out_gguf.with_suffix(""))
+        if getattr(args, "verify_ple", False):
+            from sml.surgery.ple_verify import verify_ple_and_mtp_artifact
+
+            verify_target = None
+            if "ollama_export" in result:
+                export_info = result["ollama_export"]
+                for key in ("quantized_gguf", "gguf_path", "output_gguf"):
+                    value = export_info.get(key) if isinstance(export_info, dict) else None
+                    if value and Path(str(value)).is_file():
+                        verify_target = Path(str(value))
+                        break
+            if verify_target is None and isinstance(result.get("ple_split"), dict):
+                split_info = result["ple_split"]
+                for key in (
+                    "backbone_gguf",
+                    "engram_gguf",
+                    "output_backbone",
+                    "output_engram",
+                    "backbone_path",
+                    "engram_path",
+                ):
+                    value = split_info.get(key)
+                    if value and Path(str(value)).is_file():
+                        verify_target = Path(str(value))
+                        break
+                if verify_target is None:
+                    for value in split_info.values():
+                        if (
+                            isinstance(value, str)
+                            and value.endswith(".gguf")
+                            and Path(value).is_file()
+                        ):
+                            verify_target = Path(value)
+                            break
+            if verify_target is None:
+                if args.output_dir and Path(args.output_dir).exists():
+                    verify_target = Path(args.output_dir)
+                elif Path(args.model_dir).expanduser().exists():
+                    verify_target = Path(args.model_dir).expanduser()
+            if verify_target is not None:
+                v_res = verify_ple_and_mtp_artifact(verify_target)
+                result["ple_verification"] = v_res
+                verification_failed = not v_res["passed"]
     except (
         FileNotFoundError,
         ValueError,
@@ -769,7 +833,13 @@ def _run_compact(argv: Sequence[str]) -> int:
             f"experts across {len(result['layers'])} MoE layers "
             f"({result['params_after'] / 1e9:.2f}B / {result['params_before'] / 1e9:.2f}B params)"
         )
-    return 0
+    return 1 if verification_failed else 0
+
+
+def _run_advisory(argv: Sequence[str]) -> int:
+    from sml.advisory_cli import run_advisory_cli
+
+    return run_advisory_cli(list(argv))
 
 
 def _run_inspect(argv: Sequence[str]) -> int:
@@ -800,6 +870,8 @@ def _dispatch_main(args_list: list[str]) -> int:
     """Dispatch a ``tenet`` argv list to its subcommand implementation."""
     if not args_list:
         return _run_about([])
+    if args_list[0] == "advisory":
+        return _run_advisory(args_list[1:])
     if args_list[0] == "inspect":
         return _run_inspect(args_list[1:])
     if args_list[0] == "doctor":
