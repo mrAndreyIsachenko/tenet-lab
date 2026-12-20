@@ -41,7 +41,7 @@ MANIFEST_PATHS = (
     "pyproject.toml",
     "src/sml/hub/citations.toml",
 )
-STALE_VERSIONS = ("0.3.6", "0.3.7", "0.3.8")
+STALE_VERSIONS = ("0.3.6", "0.3.7", "0.3.8", "0.3.17")
 STALE_PARAMS = ("15.30B", "15.3B")
 STALE_LICENSE = "DED Sole Professional License"
 README_BANNED = ("Hiring Callout", "full-time Research Engineer", "8.57 GiB")

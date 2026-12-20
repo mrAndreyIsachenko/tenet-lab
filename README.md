@@ -111,7 +111,7 @@ jobs:
 
       - name: Run Tenet Audit & emit SARIF 2.1.0
         id: audit
-        uses: mrAndreyIsachenko/tenet-lab@v0.3.17
+        uses: mrAndreyIsachenko/tenet-lab@v0.4.0
         with:
           path: "."
           scan-only: "true"          # Free <1s zero-torch AST sink triage
@@ -130,7 +130,21 @@ jobs:
 ```
 
 <details>
-<summary><strong>More CLI workflows: Full MoE checkpoints, CKA-GGUF / Strata-MLX quantization & hybrid VRAM planner</strong></summary>
+<summary><strong>More CLI workflows: Sator Square Umbrella (<code>v0.4.0</code>), Full MoE checkpoints, Host-PLE verifier &amp; hybrid VRAM planner</strong></summary>
+
+```bash
+# Install Sator Square Umbrella (pulls ereme-box>=0.3.0 & edere-eval>=0.3.0 zero-dep companions)
+pip install -U "tenet-lab[audit]"   # or "tenet-lab[sator]" for all 5 Sator Square CLIs
+
+# Gen-2 6-Language Audit Graph (Py/TS/Go/C#/Rust/Sol: Diff + Callers + Siblings + Wire-DTO)
+tenet audit . --diff origin/main --playbook playbooks/mcp.toml --emit-graph --json
+
+# Paper A Engram-MoE Host-PLE (>= Q8_0), zero-copy mmap PSS & mtp.0 expert parity check
+tenet compact ./Model-Q4_K_M-00001-of-00002.gguf --verify-ple --json
+
+# 90-Day PVR-Redacted GHSA Receipt -> SSOT Citation/Manifest Sync
+tenet advisory sync --check --json
+```
 
 ```bash
 # Full checkpoint surgery (post-</think> Tri-Anchor protection + differential MoE router gating)

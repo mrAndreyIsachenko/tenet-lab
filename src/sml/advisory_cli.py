@@ -177,7 +177,11 @@ def sync_advisories_ssot(
         html_url = str(receipt.get("html_url") or "").strip()
         repo_slug = _extract_repo_slug_from_url(html_url)
         severity = str(receipt.get("severity") or existing.get("severity") or "medium").lower()
-        cwe_ids = list(receipt.get("cwe_ids") or existing.get("cwe_ids") or ["CWE-20"])
+        rec_cwes = list(receipt.get("cwe_ids") or [])
+        ex_cwes = list(existing.get("cwe_ids") or [])
+        cwe_ids = (
+            ex_cwes if (ex_cwes and rec_cwes in ([], ["CWE-20"])) else (rec_cwes or ["CWE-20"])
+        )
         target = _redact_pvr_target(
             state,
             existing.get("public_target"),

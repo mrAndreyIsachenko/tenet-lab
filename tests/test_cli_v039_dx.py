@@ -94,7 +94,7 @@ def _gguf_tensor_bytes(path: Path) -> dict[str, tuple[str, tuple[int, ...], byte
 
 
 def test_version_matches_current_release() -> None:
-    assert sml.__version__ == "0.3.17"
+    assert sml.__version__ == "0.4.0"
 
 
 def test_inspect_healthy_moe_passes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -391,13 +391,13 @@ def test_upgrade_dry_run_reports_outdated(
     monkeypatch.setattr(
         sml.update_check,
         "fetch_pypi_latest_version",
-        lambda *a, **k: "0.4.0",
+        lambda *a, **k: "9.9.9",
     )
     assert tenet_cli.main(["upgrade", "--dry-run", "--json"]) == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["executed"] is False
     assert payload["up_to_date"] is False
-    assert payload["latest_version"] == "0.4.0"
+    assert payload["latest_version"] == "9.9.9"
 
 
 @pytest.mark.parametrize("shell", ["zsh", "bash", "fish"])
