@@ -510,3 +510,31 @@ def build_audit_context_graph(
         "playbook": playbook,
         "umbrella_companions": probe_umbrella_companions(),
     }
+
+
+DEFAULT_STAGE_A_XFAMILY_MODELS: tuple[str, str, str] = (
+    "openrouter/deepseek/deepseek-v4.1-flash-1214",
+    "openrouter/deepseek/deepseek-v4-pro-0813",
+    "openrouter/z-ai/glm-5.3",
+)
+DEFAULT_STAGE_B_BUDGET_MODEL = "openrouter/deepseek/deepseek-v4.1-flash-1214"
+DEFAULT_STAGE_B_ESCALATION_MODEL = "openrouter/deepseek/deepseek-v4-pro-0813"
+STRATIFIED72_ZENODO_DOI = "10.5281/zenodo.25465508"
+
+
+def recommend_stage_ab_cascade(attempt: int = 1, *, failure_kind: str = "") -> dict[str, object]:
+    """Recommend Stage-A x-family models and a Stage-B model from Stratified-72 calibration."""
+    att = max(1, int(attempt))
+    fk = failure_kind.strip().lower()
+    if att >= 3 or "semantic" in fk or "assert" in fk:
+        chosen_model = DEFAULT_STAGE_B_ESCALATION_MODEL
+    else:
+        chosen_model = DEFAULT_STAGE_B_BUDGET_MODEL
+    return {
+        "stage_a_models": list(DEFAULT_STAGE_A_XFAMILY_MODELS),
+        "stage_b_attempt": att,
+        "stage_b_model": chosen_model,
+        "escalated": chosen_model == DEFAULT_STAGE_B_ESCALATION_MODEL,
+        "failure_kind": failure_kind,
+        "benchmark_doi": STRATIFIED72_ZENODO_DOI,
+    }

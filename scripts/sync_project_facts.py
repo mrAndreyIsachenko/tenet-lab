@@ -67,6 +67,9 @@ def render_citations_toml(facts: dict[str, Any]) -> str:
         "paper_title": citation["paper_title"],
         "v4_paper_title": citation["v4_paper_title"],
         "v5_paper_title": citation["v5_paper_title"],
+        "stratified72_title": citation["stratified72_title"],
+        "stratified72_zenodo_doi": citation["stratified72_zenodo_doi"],
+        "stratified72_concept_doi": citation["stratified72_concept_doi"],
         "arxiv_id": citation["arxiv_id"],
         "hal_id": citation["v3_hal_id"],
         "v4_hal_id": citation["v4_hal_id"],
@@ -124,6 +127,13 @@ def render_citation_cff(facts: dict[str, Any]) -> str:
                 "year": identity["year"],
                 "doi": citation["v4_zenodo_doi"],
             },
+            {
+                "type": "dataset",
+                "title": citation["stratified72_title"],
+                "authors": [{"given-names": given, "family-names": family}],
+                "year": identity["year"],
+                "doi": citation["stratified72_zenodo_doi"],
+            },
         ],
     }
     return yaml.safe_dump(document, sort_keys=False, allow_unicode=True)
@@ -170,6 +180,16 @@ def render_zenodo_json(facts: dict[str, Any]) -> str:
             {
                 "identifier": citation["v4_zenodo_doi"],
                 "relation": "isSupplementTo",
+                "scheme": "doi",
+            },
+            {
+                "identifier": citation["stratified72_zenodo_doi"],
+                "relation": "isSupplementTo",
+                "scheme": "doi",
+            },
+            {
+                "identifier": citation["stratified72_concept_doi"],
+                "relation": "references",
                 "scheme": "doi",
             },
         ],

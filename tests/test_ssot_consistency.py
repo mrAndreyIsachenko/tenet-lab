@@ -294,5 +294,7 @@ def test_joss_and_zenodo_lineage_match_ssot() -> None:
     rel_ids = {item["identifier"] for item in zenodo.get("related_identifiers", [])}
     assert citations["v3_zenodo_doi"] in rel_ids
     assert citations["v4_zenodo_doi"] in rel_ids
+    assert citations["stratified72_zenodo_doi"] in rel_ids
+    assert citations["stratified72_concept_doi"] in rel_ids
     for tex_rel in ("paper/tenet_appsec_v4/main.tex", "paper/engram_moe_v5/main.tex"):
         assert r"\newif\ifanon" in _read(tex_rel), f"{tex_rel} missing \\ifanon Double-Blind toggle"

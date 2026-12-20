@@ -8,7 +8,14 @@ import subprocess
 import tomllib
 from pathlib import Path
 
-from sml.appsec.context_graph import build_audit_context_graph
+from sml.appsec.context_graph import (
+    DEFAULT_STAGE_A_XFAMILY_MODELS,
+    DEFAULT_STAGE_B_BUDGET_MODEL,
+    DEFAULT_STAGE_B_ESCALATION_MODEL,
+    STRATIFIED72_ZENODO_DOI,
+    build_audit_context_graph,
+    recommend_stage_ab_cascade,
+)
 from sml.sator_square import probe_sator_companions
 from sml.tenet_cli import _dispatch_main
 
@@ -382,3 +389,34 @@ def test_advisory_sync_90d_pvr_redaction(tmp_path: Path) -> None:
     buf = io.StringIO()
     with redirect_stdout(buf):
         assert _dispatch_main(base_argv + ["--check"]) == 0
+
+
+def test_recommend_stage_ab_cascade_stratified72() -> None:
+    for att, fk in ((1, ""), (2, ""), (1, "compile_error"), (2, "compile_error")):
+        rec = recommend_stage_ab_cascade(att, failure_kind=fk)
+        assert rec["stage_b_attempt"] == att
+        assert rec["stage_b_model"] == DEFAULT_STAGE_B_BUDGET_MODEL
+        assert rec["escalated"] is False
+        assert rec["failure_kind"] == fk
+        assert rec["stage_a_models"] == list(DEFAULT_STAGE_A_XFAMILY_MODELS)
+        assert len(rec["stage_a_models"]) == 3
+        assert any("glm-5.3" in m for m in rec["stage_a_models"])
+        assert rec["benchmark_doi"] == "10.5281/zenodo.25465508"
+        assert rec["benchmark_doi"] == STRATIFIED72_ZENODO_DOI
+
+    for att in (3, 4):
+        rec = recommend_stage_ab_cascade(att, failure_kind="compile_error")
+        assert rec["stage_b_attempt"] == att
+        assert rec["stage_b_model"] == DEFAULT_STAGE_B_ESCALATION_MODEL
+        assert rec["escalated"] is True
+        assert rec["stage_a_models"] == list(DEFAULT_STAGE_A_XFAMILY_MODELS)
+
+    rec = recommend_stage_ab_cascade(2, failure_kind="semantic_assertion_mismatch")
+    assert rec["stage_b_attempt"] == 2
+    assert rec["stage_b_model"] == DEFAULT_STAGE_B_ESCALATION_MODEL
+    assert rec["escalated"] is True
+    assert rec["failure_kind"] == "semantic_assertion_mismatch"
+    assert rec["stage_a_models"] == list(DEFAULT_STAGE_A_XFAMILY_MODELS)
+    assert rec["benchmark_doi"] == "10.5281/zenodo.25465508"
+    assert len(rec["stage_a_models"]) == 3
+    assert any("glm-5.3" in m for m in rec["stage_a_models"])

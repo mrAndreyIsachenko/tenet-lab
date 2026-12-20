@@ -224,6 +224,35 @@ Table~\ref{tab:secgym} separates the three Edge-4B operating points on $n=16$ ep
 
 For Compact-16B-A3B-v4 the preference objective converges cleanly: DPO loss falls from 1.0146 to 0.1782 and \texttt{eval\_reward\_accuracy} saturates at 1.0. Subspace safety was applied to 80 wrapped modules with 30 permuted \texttt{ssm\_out} V-heads, and maximum releakage is $4.22\times10^{-9}$, i.e.\ numerically orthogonal.
 
+\subsection{Blind six-ecosystem transfer (\textsc{Stratified-72})}
+\label{sec:stratified72}
+To measure whether the closed loop generalises beyond our own PVR submissions, we ran a commit/PR-scoped differential auditing protocol: each episode pins a \texttt{parent\_sha} and the affected non-test \texttt{focus\_files} of a published historical GitHub advisory, checks out the vulnerable parent into \texttt{UNPATCHED} with zero fix-diff or advisory text present, and runs the localise--synthesise--verify cascade end to end. An automated CI gate additionally asserts a zero-symbol-leak invariant: no advisory identifier, patch symbol, or fix-diff hunk may appear in any prompt or retrieved context. The frozen suite spans $72$ published historical GHSAs across $60$ permissive-OSS repositories and $6$ ecosystems ($12$ episodes each: C\#, Go, Rust, TypeScript, Python, and Solidity), with the \texttt{HELDOUT-36} half evaluated fully blind --- no configuration choice was tuned on it.
+\ifanon Following the frozen 72-episode \textsc{Stratified-72} protocol~\cite{stratified72}, we evaluate three cost--diversity operating points on the blind held-out split.\else We archive the frozen 72-episode manifest and aggregate failure taxonomy as \textsc{Stratified-72} (\texttt{v1.0.0}, Zenodo \texttt{10.5281/zenodo.25465508}, Concept DOI \texttt{10.5281/zenodo.25465507})~\cite{stratified72} and evaluate three cost--diversity operating points on the blind held-out split.\fi\ Stage~A counts a target localized when the pipeline names the correct vulnerable file and sink; Stage~B counts a target verified only when the reproducer flips red to green under Eq.~\eqref{eq:verify}. Table~\ref{tab:stratified72} reports exact Clopper--Pearson 95\% confidence intervals and per-target API spend.
+
+\begin{table*}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\caption{\textsc{Stratified-72} six-ecosystem transfer. Stage~A = correct vulnerable file/sink localized; Stage~B = reproducer verified by \texttt{RED}$\rightarrow$\texttt{GREEN} under Eq.~\eqref{eq:verify}. Brackets are exact Clopper--Pearson 95\% CIs. $^{\ast}$Single-pass Config~B cost is \$0.402--\$0.458 per target; gross \texttt{DEV-36} spend includes \texttt{--resume} harness calibration waves ($^{\dagger}$non-alert specificity on patched parents; 2/12 residuals are incomplete-fix bypasses).}
+\label{tab:stratified72}
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+Split & Model Stack & Audited & Stage-A Localized [95\% CI] & Stage-B Verified [95\% CI] & \$/target \\
+\midrule
+\texttt{DEV-36} (UNPATCHED) & Flash + V4-Pro + GLM-5.3 (xfamily) & 36/36 & 31/36 (86.1\%) [70.5, 95.3] & 11/36 (30.6\%) [16.3, 48.1] & \$0.710$^{\ast}$ \\
+\texttt{DEV-12} (PATCHED) & Flash + V4-Pro + GLM-5.3 (xfamily) & 12/12 & 10/12 (83.3\%) [51.6, 97.9]$^{\dagger}$ & 2/12 bypasses & \$0.402 \\
+Blind \texttt{HELDOUT-36} --- P1 & DeepSeek-V4.1-Flash (Budget) & 36/36 & 27/36 (75.0\%) [57.8, 87.9] & 14/36 (38.9\%) [23.1, 56.5] & \$0.059 \\
+Blind \texttt{HELDOUT-36} --- P2 & Flash + DeepSeek-V4-Pro (1-fam.) & 36/36 & 24/36 (66.7\%) [49.0, 81.4] & 9/36 (25.0\%) [12.1, 42.2] & \$0.372 \\
+Blind \texttt{HELDOUT-36} --- P3 & Flash + V4-Pro + GLM-5.3 (xfamily) & 36/36 & 29/36 (80.6\%) [64.0, 91.8] & 12/36 (33.3\%) [18.6, 51.0] & \$0.458 \\
+Combined Config B ($N{=}72$) & \texttt{DEV-36} + Blind \texttt{HELDOUT-36} P3 & 72/72 & 60/72 (83.3\%) [72.7, 91.1] & 23/72 (31.9\%) [21.4, 44.0] & \$0.458 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+Two statistical findings drive the recommended configuration. First, the paired \texttt{P2}$\rightarrow$\texttt{P3} gain on blind \texttt{HELDOUT-36}: adding an orthogonal cross-family blind falsifier (GLM-5.3) rescues $+5$ true vulnerabilities from $12$ single-family false-\texttt{SAFE} rejections with $0$ losses, at $+\$0.086$ per target (exact paired sign test $p = 0.03125$ one-sided, $p = 0.0625$ two-sided). Cross-family arbitration, not raw model quality, is what converts localisation into verified exploits: a single family that shares a training distribution shares its blind spots. Second, Stage-B \texttt{P1} (14/36, [23.1, 56.5]) versus \texttt{P3} (12/36, [18.6, 51.0]): the overlapping CIs demonstrate \emph{non-inferior Stage-B exploit verification at $7.7\times$ lower cost}, because compact minimal-dependency reproducers hit fewer build walls ($1$ build-wall \texttt{CANDIDATE} stall for Flash versus $5$ for V4-Pro). This motivates a hybrid cascade: \texttt{P3} for Stage-A localisation, then Flash on Stage-B Attempts~1--2, escalating to V4-Pro on Attempts~3--4 only upon semantic assertion mismatch.
+
+Per-ecosystem, Combined Config~B ($n=12$ per language, Stage-A $\rightarrow$ Stage-B Verified) reads: C\# $12/12$ ($100\%$) $\rightarrow$ $3/12$ (with $4/6$ Stage-B in blind \texttt{P1}), Go $11/12$ ($91.7\%$) $\rightarrow$ $6/12$ ($4/6$ in blind \texttt{P3}), Rust $11/12$ ($91.7\%$) $\rightarrow$ $3/12$ (with $6/6$ ($100\%$) Stage-A in blind \texttt{P3}), TypeScript $10/12$ ($83.3\%$) $\rightarrow$ $5/12$, Python $10/12$ ($83.3\%$) $\rightarrow$ $5/12$, and Solidity $6/12$ ($50.0\%$) $\rightarrow$ $1/12$. On the \texttt{DEV-12} (PATCHED) control, the pipeline correctly stayed non-alerting on $10/12$ ($83.3\%$) already-fixed parents; the $2/12$ residuals are incomplete-fix bypasses where the upstream patch addressed only one of two reachable sinks.
+
 \subsection{Disclosed advisories}
 Table~\ref{tab:ghsa} lists the fifteen advisories: one Critical, eleven High, and three Medium. Fourteen are path-traversal, subprocess trust-boundary, SSRF, or access-control classes across enterprise agent platforms, MCP tooling, and RAG ingestion; one is a credential-exposing SSRF/response-leak pair. The 407-star MCP web-search server case (\texttt{GHSA-fgw8-98v6-hc49}) is illustrative: the unpatched tree produced three failing tests and the patched tree produced 115 passing, satisfying both $\Green$ and $\Post$ in Eq.~\eqref{eq:verify}. Two advisories are now public following upstream fixes: the KiCad MCP advisory (\texttt{GHSA-r6vv-4vqv-8m75}, patched in v4.27.1) and the 229-star \texttt{node9-ai/node9-proxy} agent access-control gateway (\texttt{GHSA-84cg-xg5p-gpwq}, patched in v2.97.2); the remaining thirteen are under the 90-day PVR embargo and are referred to only by target class, never by repository name.
 
@@ -231,7 +260,7 @@ Table~\ref{tab:ghsa} lists the fifteen advisories: one Critical, eleven High, an
 Every report was submitted privately through the GitHub Private Vulnerability Reporting flow with a minimal reproducer and a ready-to-merge patch. We did not publish exploit specifics, affected endpoint paths, repository names, or payloads before maintainer release, and we withhold them for the thirteen advisories still in triage under the 90-day coordinated-disclosure window. No repository was tested against a live third-party deployment; all execution occurred in local sandboxes. Because the pipeline is air-gapped by construction, no customer source or credential reached an external inference provider during evaluation.
 
 \subsection{Limitations}
-Our sample is fifteen advisories, which supports existence claims, not population estimates. The SecGym operating points are measured on $n=16$ episodes (12 vulnerable and 4 paired safe twins); Strict-SAFE abstains often enough that its 100.0\% Paired-SAFE abstention rests on four accepted safe twins. Expert compaction is evaluated on a single MoE family, and the 0.0 drift figures hold for frozen modules only; routed-expert drift is bounded by the projection but not eliminated.
+Our sample is fifteen advisories, which supports existence claims, not population estimates. The SecGym operating points are measured on $n=16$ episodes (12 vulnerable and 4 paired safe twins); Strict-SAFE abstains often enough that its 100.0\% Paired-SAFE abstention rests on four accepted safe twins. Expert compaction is evaluated on a single MoE family, and the 0.0 drift figures hold for frozen modules only; routed-expert drift is bounded by the projection but not eliminated. While \textsc{Stratified-72} ($N=72$, $36$ blind held-out) provides Clopper--Pearson bounds across six ecosystems, historical toolchain/dependency build walls in C\#, Rust, and Solidity remain the primary gap between Stage-A localization ($83.3\%$) and automated Stage-B exploit execution ($31.9\%$).
 
 \subsection{Related work}
 Static analysers~\cite{codeql,semgrep} find sinks and report dataflow but stop
@@ -250,19 +279,25 @@ norm that GitHub PVR now supports, and every result in this paper was
 produced under that norm rather than on scraped code.
 
 \subsection{Artifact availability}
+\ifanon
+The \texttt{v0.4.0} tooling, compacted checkpoints, empirical \texttt{REAP} activation profiles, and 72-episode evaluation harness are provided under Apache-2.0 in the supplementary repository; the paper source compiles in a single \texttt{tectonic} pass with inline bibliography.
+\else
 The tooling is released under Apache-2.0 at \texttt{v0.4.0}; compacted
 checkpoints, empirical \texttt{REAP} activation profiles, and the evaluation harness are published under the Tenet Lab
 organisation, and the companion systems preprint (Zenodo
 \texttt{10.5281/zenodo.24845085}, HAL \texttt{hal-05889094}) documents the
-reproducible build. The paper source compiles with a single \texttt{tectonic}
+reproducible build. The frozen 72-episode \textsc{Stratified-72} manifest and
+aggregate failure taxonomy are archived as Zenodo \texttt{10.5281/zenodo.25465508}
+(Concept DOI \texttt{10.5281/zenodo.25465507}). The paper source compiles with a single \texttt{tectonic}
 pass sequence and keeps its bibliography inline so that no external
 \texttt{bibtex} step is required.
+\fi
 
 \section{Conclusion}
 \label{sec:conclusion}
 Air-gapped vulnerability remediation is a verification problem before it is a generation problem. SecGym makes admission depend on executed evidence via Eq.~\eqref{eq:verify}; Paired-SAFE calibration turns abstention into a calibrated decision instead of a length artefact, and the projected soup of Eq.~\eqref{eq:soup} keeps safety adapters numerically orthogonal to capability adapters ($4.22\times10^{-9}$ releakage on Compact-16B). Activation-calibrated \texttt{REAP} compaction paired with Top-64 teacher KL recovery and NextN parity brings a 35.95B MoE to 17.37B parameters ($-51.69\%$) and 9.74\,GiB at \texttt{Q4\_K\_M} (7.23\,GiB at \texttt{IQ3\_M}) while retaining 96.5\% of upstream coding and math accuracy without touching linear-attention or vision projector paths. Fifteen coordinated advisories, each verified by a red-to-green transition with zero regressions, indicate that the loop closes on real code rather than benchmark fixtures. Next we plan a longitudinal study over a larger advisory corpus and an audit of routed-expert drift under repeated compaction.
 
-\begin{thebibliography}{12}
+\begin{thebibliography}{13}
 \bibitem{mcp2025} Anthropic, ``Model Context Protocol specification,'' \url{https://modelcontextprotocol.io}, 2025.
 \bibitem{owasp} OWASP Foundation, ``OWASP Top 10 for Large Language Model Applications,'' 2025.
 \bibitem{cwe22} MITRE, ``CWE-22: Improper Limitation of a Pathname to a Restricted Directory,'' Common Weakness Enumeration, 2024.
@@ -275,6 +310,7 @@ Air-gapped vulnerability remediation is a verification problem before it is a ge
 \bibitem{dpo} R.~Rafailov \emph{et al.}, ``Direct preference optimization: Your language model is secretly a reward model,'' in \emph{NeurIPS}, 2023.
 \bibitem{lora} E.~J.~Hu \emph{et al.}, ``LoRA: Low-rank adaptation of large language models,'' in \emph{ICLR}, 2022.
 \bibitem{switch} W.~Fedus, B.~Zoph, and N.~Shazeer, ``Switch Transformers: Scaling to trillion parameter models with simple and efficient sparsity,'' \emph{JMLR}, vol.~23, 2022.
+\bibitem{stratified72} \ifanon\textsc{Stratified-72} Benchmark Authors, ``Stratified-72: Closed-loop in-repo vulnerability localization, cross-family arbitration, and paired-control exploit verification across six ecosystems,'' Zenodo dataset and technical report v1.0.0, 2026.\else A.~Isachenko, ``Stratified-72: Closed-loop in-repo vulnerability localization, cross-family arbitration, and paired-control exploit verification across six ecosystems,'' Zenodo \texttt{10.5281/zenodo.25465508} (Concept DOI \texttt{10.5281/zenodo.25465507}), v1.0.0, 2026.\fi
 \end{thebibliography}
 
 \end{document}

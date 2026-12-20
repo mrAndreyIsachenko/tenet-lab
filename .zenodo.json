@@ -49,6 +49,16 @@
       "identifier": "10.5281/zenodo.24945467",
       "relation": "isSupplementTo",
       "scheme": "doi"
+    },
+    {
+      "identifier": "10.5281/zenodo.25465508",
+      "relation": "isSupplementTo",
+      "scheme": "doi"
+    },
+    {
+      "identifier": "10.5281/zenodo.25465507",
+      "relation": "references",
+      "scheme": "doi"
     }
   ],
   "description": "Reference implementation, pre-registered experimental manifests (H1-H26), streaming REAP MoE compaction, CKA-GGUF / Strata-MLX mixed-precision recipes, and Tenet Audit / SecGym air-gapped vulnerability verification suites."

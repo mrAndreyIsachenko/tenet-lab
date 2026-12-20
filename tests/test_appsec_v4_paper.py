@@ -41,6 +41,10 @@ MEASURED = (
     "87.5",
     "96.8",
     "31.1",
+    "10.5281/zenodo.25465508",
+    "60/72",
+    "23/72",
+    "0.03125",
 )
 
 
@@ -69,6 +73,50 @@ def test_all_advisories_cited() -> None:
 @pytest.mark.parametrize("number", MEASURED)
 def test_measured_numbers_present(number: str) -> None:
     assert number in _tex(), f"measured value {number!r} not reported in paper"
+
+
+def test_stratified72_transfer_reported() -> None:
+    text = _tex()
+    for token in (
+        "Stratified-72",
+        "HELDOUT-36",
+        "stratified72",
+        "0.0625",
+        "7.7\\times",
+        "0.059",
+        "0.372",
+        "0.458",
+        "0.710",
+        "0.402",
+    ):
+        assert token in text, f"Stratified-72 detail {token!r} not reported in paper"
+    assert "\\begin{thebibliography}{13}" in text, "bibliography must have 13 entries"
+    assert text.count("\\ifanon") >= 3, "anonymization guards missing"
+
+
+def test_tectonic_builds_anonymous_double_blind_pdf(tmp_path) -> None:
+    tectonic = shutil.which("tectonic") or "/opt/homebrew/bin/tectonic"
+    assert Path(tectonic).is_file(), f"tectonic binary not found: {tectonic}"
+
+    assert TEX.is_file(), f"missing paper source: {TEX}"
+    anon_tex = tmp_path / "main.tex"
+    anon_tex.write_text(
+        TEX.read_text(encoding="utf-8").replace("\\anonfalse", "\\anontrue"),
+        encoding="utf-8",
+    )
+    proc = subprocess.run(
+        [tectonic, "--keep-logs", "main.tex"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, (
+        "anonymous (double-blind) build failed: "
+        f"{(proc.stderr or proc.stdout).strip().splitlines()[-3:]}"
+    )
+    out_pdf = tmp_path / "main.pdf"
+    assert out_pdf.is_file(), f"tectonic did not produce {out_pdf}"
+    assert out_pdf.stat().st_size > 40_000, f"PDF too small: {out_pdf.stat().st_size} bytes"
 
 
 def _assert_pdf_size() -> None:

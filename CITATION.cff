@@ -52,3 +52,11 @@ references:
     family-names: Isachenko
   year: 2026
   doi: 10.5281/zenodo.24945467
+- type: dataset
+  title: 'Stratified-72: Closed-Loop In-Repo Vulnerability Localization, Cross-Family
+    Arbitration, and Paired-Control Exploit Verification Across Six Ecosystems'
+  authors:
+  - given-names: Andrey
+    family-names: Isachenko
+  year: 2026
+  doi: 10.5281/zenodo.25465508
