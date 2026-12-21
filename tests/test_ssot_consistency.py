@@ -163,19 +163,21 @@ def test_deploy_pages_bundles_all_paper_pdfs() -> None:
     citations = _load_facts()["citations"]
     deploy = _read(".github/workflows/deploy-pages.yml")
     sitemap = _read("site/sitemap.xml")
-    for key in ("v3_paper_pdf", "v4_paper_pdf", "v5_paper_pdf"):
+    for key in ("v3_paper_pdf", "v4_paper_pdf", "v5_paper_pdf", "stratified72_paper_pdf"):
         source = REPO_ROOT / citations[key]
         assert source.is_file(), f"{citations[key]} is missing"
         assert source.stat().st_size > 40_000, f"{citations[key]} unpublished"
         assert citations[key] in deploy, f"deploy-pages.yml misses {citations[key]}"
-    for key in ("v3_site_pdf", "v4_site_pdf", "v5_site_pdf"):
+    for key in ("v3_site_pdf", "v4_site_pdf", "v5_site_pdf", "stratified72_site_pdf"):
         site_pdf = citations[key]
         assert site_pdf in deploy, f"deploy-pages.yml does not bundle {site_pdf}"
         assert Path(site_pdf).name in sitemap, f"sitemap.xml misses {site_pdf}"
     for site_html in (
+        "papers/index.html",
         "papers/strata-lancet-v3.html",
         "papers/tenet-appsec-v4.html",
         "papers/engram-moe-v5.html",
+        "papers/stratified-72.html",
     ):
         html_file = REPO_ROOT / "site" / site_html
         assert html_file.is_file() and html_file.stat().st_size > 1_000, (
@@ -246,7 +248,15 @@ def test_pvr_90day_embargo_withholds_triage_repo_names() -> None:
         slugs.add(repo)
 
     texts = [("configs/project_facts.toml", _read("configs/project_facts.toml"))]
-    for rel in ("README.md", "site/index.html", "site/llms.txt", PAPER_TEX, JOSS_MD):
+    for rel in (
+        "README.md",
+        "site/index.html",
+        "site/llms.txt",
+        "site/papers/index.html",
+        "site/papers/stratified-72.html",
+        PAPER_TEX,
+        JOSS_MD,
+    ):
         texts.append((rel, _read(rel)))
     texts.extend(_grant_texts())
 
