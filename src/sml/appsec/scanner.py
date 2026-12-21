@@ -224,6 +224,65 @@ def _attr_chain(node: ast.AST) -> str:
     return ".".join(reversed(parts))
 
 
+_NUMERIC_CALL_LEAVES: frozenset[str] = frozenset(
+    {
+        "int",
+        "float",
+        "len",
+        "sum",
+        "max",
+        "min",
+        "abs",
+        "round",
+        "norm",
+        "amax",
+        "amin",
+        "mean",
+        "std",
+        "clamp",
+        "clamp_min",
+        "clamp_max",
+        "sqrt",
+        "exp",
+        "log",
+        "log2",
+        "log10",
+        "ceil",
+        "floor",
+    }
+)
+_NUMERIC_TYPE_NAMES: frozenset[str] = frozenset({"int", "float", "complex", "Tensor"})
+_NUMERIC_ATTR_LEAVES: frozenset[str] = frozenset({"st_size", "nbytes", "numel", "ndim"})
+
+
+def _is_numeric_expr(node: ast.AST, numeric_vars: set[str]) -> bool:
+    if isinstance(node, ast.Constant):
+        return isinstance(node.value, (int, float, complex))
+    if isinstance(node, ast.Name):
+        return node.id in numeric_vars
+    if isinstance(node, ast.Attribute):
+        return node.attr in _NUMERIC_ATTR_LEAVES
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+        return True
+    if isinstance(node, ast.BinOp):
+        if isinstance(node.op, (ast.Sub, ast.FloorDiv, ast.Pow, ast.MatMult)):
+            return True
+        if isinstance(node.op, (ast.Add, ast.Mult, ast.Div, ast.Mod)):
+            return _is_numeric_expr(node.left, numeric_vars) or _is_numeric_expr(
+                node.right, numeric_vars
+            )
+    if isinstance(node, ast.IfExp):
+        return _is_numeric_expr(node.body, numeric_vars) or _is_numeric_expr(
+            node.orelse, numeric_vars
+        )
+    if isinstance(node, ast.Call):
+        chain = _attr_chain(node.func)
+        leaf = chain.rsplit(".", 1)[-1]
+        if leaf in _NUMERIC_CALL_LEAVES or chain.startswith(("math.", "torch.", "np.", "numpy.")):
+            return True
+    return False
+
+
 _TOOL_DECORATOR_LEAVES: frozenset[str] = frozenset(
     {
         "tool",
@@ -563,9 +622,14 @@ def _scan_function_node(
     found: list[SinkCandidate] = []
     param_names = [a.arg for a in fn_node.args.args if a.arg not in {"self", "cls"}]
 
-    # Track local variables assigned from dynamic f-strings / % / + / .format
+    # Track local variables assigned from dynamic f-strings / % / + / .format or numeric math
     dynamic_str_vars: set[str] = set()
     safe_placeholder_vars: set[str] = set()
+    numeric_vars: set[str] = {
+        a.arg
+        for a in fn_node.args.args
+        if isinstance(a.annotation, ast.Name) and a.annotation.id in _NUMERIC_TYPE_NAMES
+    }
     has_path_join = False
     path_join_line = fn_node.lineno
     has_file_io = False
@@ -581,6 +645,10 @@ def _scan_function_node(
 
     for node in ast.walk(fn_node):
         if isinstance(node, ast.Assign):
+            if _is_numeric_expr(node.value, numeric_vars):
+                for tgt in node.targets:
+                    if isinstance(tgt, ast.Name):
+                        numeric_vars.add(tgt.id)
             if _is_qmark_placeholder_expr(node.value, safe_placeholder_vars) or (
                 isinstance(node.value, ast.JoinedStr)
                 and all(
@@ -596,15 +664,16 @@ def _scan_function_node(
                 for tgt in node.targets:
                     if isinstance(tgt, ast.Name):
                         dynamic_str_vars.add(tgt.id)
-        elif (
-            isinstance(node, ast.AnnAssign)
-            and node.value is not None
-            and isinstance(node.target, ast.Name)
-        ):
-            if _is_qmark_placeholder_expr(node.value, safe_placeholder_vars):
-                safe_placeholder_vars.add(node.target.id)
-            elif _expr_is_dynamic_string(node.value, dynamic_str_vars):
-                dynamic_str_vars.add(node.target.id)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            if (
+                isinstance(node.annotation, ast.Name) and node.annotation.id in _NUMERIC_TYPE_NAMES
+            ) or (node.value is not None and _is_numeric_expr(node.value, numeric_vars)):
+                numeric_vars.add(node.target.id)
+            if node.value is not None:
+                if _is_qmark_placeholder_expr(node.value, safe_placeholder_vars):
+                    safe_placeholder_vars.add(node.target.id)
+                elif _expr_is_dynamic_string(node.value, dynamic_str_vars):
+                    dynamic_str_vars.add(node.target.id)
 
     for node in ast.walk(fn_node):
         # 1. CWE-89 SQL Injection
@@ -628,11 +697,14 @@ def _scan_function_node(
                     )
                 )
 
-        # 2. CWE-22 Path Traversal (ignore constant literal RHS like `root / "config.json"`)
+        # 2. CWE-22 Path Traversal (ignore constant literal RHS like `root / "config.json"`
+        # and arithmetic divisions like `alpha / rank` or `total_bytes / 1024**3`)
         if (
             isinstance(node, ast.BinOp)
             and isinstance(node.op, ast.Div)
             and not _is_str_constant(node.right)
+            and not _is_numeric_expr(node.left, numeric_vars)
+            and not _is_numeric_expr(node.right, numeric_vars)
         ):
             has_path_join = True
             path_join_line = getattr(node, "lineno", path_join_line)

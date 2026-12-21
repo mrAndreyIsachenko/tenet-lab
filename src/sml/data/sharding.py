@@ -303,7 +303,7 @@ class ShardedDataset:
         # Verify checksums if requested
         if verify_checksums:
             for shard in self.shards:
-                filepath = self.manifest_path.parent / shard.filename
+                filepath = self._resolve_shard_path(shard.filename)
                 with open(filepath, "rb") as f:
                     file_hash = hashlib.sha256(f.read()).hexdigest()
                 if file_hash != shard.sha256:
@@ -318,11 +318,18 @@ class ShardedDataset:
             raise ValueError(f"Split '{split}' has fewer than 2 tokens ({len(self.tokens)})")
         self._cursor = 0
 
+    def _resolve_shard_path(self, filename: str) -> Path:
+        base_dir = self.manifest_path.parent.resolve()
+        filepath = (base_dir / filename).resolve()
+        if not filepath.is_relative_to(base_dir):
+            raise ValueError(f"Shard filename escapes manifest directory: {filename!r}")
+        return filepath
+
     def _load_tokens(self) -> np.ndarray:
         """Load all tokens from shards into a contiguous uint16 array."""
         token_arrays = []
         for shard in self.shards:
-            filepath = self.manifest_path.parent / shard.filename
+            filepath = self._resolve_shard_path(shard.filename)
             token_array = np.memmap(filepath, dtype=np.uint16, mode="r")
             token_arrays.append(np.asarray(token_array, dtype=np.uint16))
         return np.concatenate(token_arrays) if token_arrays else np.array([], dtype=np.uint16)

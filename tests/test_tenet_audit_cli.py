@@ -71,10 +71,46 @@ def test_ast_sink_scanner_detects_vulnerable_and_ignores_remediated(tmp_path: Pa
         '        raise PermissionError("denied")\n'
         "    return doc\n\n"
         "def parse_cfg_safe(raw: str):\n"
-        "    return yaml.load(raw, Loader=yaml.SafeLoader)\n",
+        "    return yaml.load(raw, Loader=yaml.SafeLoader)\n\n"
+        "def load_lora_scale(adapter_path: Path) -> float:\n"
+        '    cfg = (adapter_path / "adapter_config.json").read_text(encoding="utf-8")\n'
+        "    alpha = float(len(cfg))\n"
+        "    rank = int(16)\n"
+        "    return alpha / rank\n",
         encoding="utf-8",
     )
     assert scan_python_sinks(safe_file) == []
+
+
+def test_secgym_and_sharding_reject_dotdot_path_traversal(tmp_path: Path) -> None:
+    """Defense-in-depth containment guards reject mid-path `..` segments."""
+    from sml.adaptation.secgym import _write_module_tree
+    from sml.data.sharding import ShardedDataset, ShardInfo, ShardManifest
+
+    with pytest.raises(ValueError, match="escapes sandbox root"):
+        _write_module_tree(tmp_path / "sandbox", "pkg/../../escape.py", "x = 1\n")
+
+    manifest_path = tmp_path / "shards" / "manifest.json"
+    manifest_path.parent.mkdir(parents=True)
+    manifest = ShardManifest(
+        dataset_name="t",
+        vocab_size=256,
+        eos_token_id=1,
+        tokenizer_sha256="0" * 64,
+        bytes_per_token_by_split={"train": 4.0},
+        shards=[
+            ShardInfo(
+                filename="../escape.bin",
+                split="train",
+                num_tokens=4,
+                num_bytes_utf8=16,
+                sha256="0" * 64,
+            )
+        ],
+    )
+    manifest.save(manifest_path)
+    with pytest.raises(ValueError, match="escapes manifest directory"):
+        ShardedDataset(manifest_path, split="train", seq_len=2, verify_checksums=True)
 
 
 def test_tenet_audit_closed_loop_rejects_regression_and_exports_verified_patch(

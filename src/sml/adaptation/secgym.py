@@ -495,12 +495,17 @@ if __name__ == "__main__":
 
 
 def _write_module_tree(root: Path, rel_file_path: str, source_code: str) -> str:
+    root_resolved = root.resolve()
     clean_rel = Path(rel_file_path.strip().lstrip("./"))
-    full_path = root / clean_rel
+    if not clean_rel.parts:
+        raise ValueError(f"Empty module relative path: {rel_file_path!r}")
+    full_path = (root_resolved / clean_rel).resolve()
+    if not full_path.is_relative_to(root_resolved):
+        raise ValueError(f"Module relative path escapes sandbox root: {rel_file_path!r}")
     full_path.parent.mkdir(parents=True, exist_ok=True)
 
     cur = full_path.parent
-    while cur != root and cur.is_relative_to(root):
+    while cur != root_resolved and cur.is_relative_to(root_resolved):
         init_py = cur / "__init__.py"
         if not init_py.exists():
             init_py.write_text("", encoding="utf-8")
