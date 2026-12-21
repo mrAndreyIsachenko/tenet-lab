@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Edere — Silent GitHub PR Gate for AI-Written Code (by Tenet Lab)</title>
+  <meta name="description" content="Edere is a zero-nitpick GitHub App that catches silent AI agent test tampering, Fix-Bypass regressions, and cross-file Caller/Sibling invariant breaks before merge. Public OSS $0, 10 private PRs free.">
+  <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large">
+  <link rel="canonical" href="https://tenet-lab.org/edere.html">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="icon" type="image/x-icon" href="/favicon.ico" sizes="48x48">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Tenet Lab">
+  <meta property="og:title" content="Edere — Silent GitHub PR Gate for AI-Written Code">
+  <meta property="og:description" content="Zero-nitpick GitHub App that catches silent AI agent test tampering, Fix-Bypass regressions, and cross-file Caller/Sibling invariant breaks before merge.">
+  <meta property="og:url" content="https://tenet-lab.org/edere.html">
+  <meta property="og:image" content="https://tenet-lab.org/og-card.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Edere — Silent GitHub PR Gate for AI-Written Code">
+  <meta name="twitter:description" content="Zero-nitpick GitHub PR gate for AI-written code: agent sabotage shield, Fix-Bypass hunter, and cross-file invariant checks.">
+  <meta name="twitter:image" content="https://tenet-lab.org/og-card.png">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "Edere PR Gate",
+    "alternateName": "edere-guard",
+    "applicationCategory": "DeveloperApplication",
+    "operatingSystem": "GitHub App (Cloud, Read-only Contents)",
+    "softwareVersion": "0.4.0",
+    "url": "https://tenet-lab.org/edere.html",
+    "installUrl": "https://github.com/apps/edere-guard",
+    "publisher": {
+      "@type": "ResearchOrganization",
+      "name": "Tenet Lab",
+      "url": "https://tenet-lab.org/"
+    },
+    "description": "Zero-nitpick GitHub App that catches silent AI agent test tampering, Fix-Bypass regressions, and cross-file Caller / Sibling invariant breaks before merge.",
+    "offers": {
+      "@type": "AggregateOffer",
+      "lowPrice": "0",
+      "highPrice": "29",
+      "priceCurrency": "USD"
+    }
+  }
+  </script>
+
+  <style>
+    :root {
+      --bg: #fcfcfa;
+      --surface: #ffffff;
+      --ink: #16181d;
+      --muted: #525866;
+      --border: #e2e4e9;
+      --accent: #1a365d;
+      --accent-soft: #eef2f7;
+      --code-bg: #f3f4f6;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      line-height: 1.62;
+      font-size: 16px;
+      -webkit-font-smoothing: antialiased;
+    }
+    .container {
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 48px 24px 72px;
+    }
+    header {
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 28px;
+      margin-bottom: 36px;
+    }
+    .eyebrow {
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin-bottom: 8px;
+    }
+    h1 {
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 33px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      margin: 0 0 12px;
+      line-height: 1.22;
+    }
+    .lead {
+      font-size: 17px;
+      color: var(--muted);
+      margin: 0 0 20px;
+      max-width: 780px;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    h2 {
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 21px;
+      margin: 36px 0 14px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--border);
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 20px 22px;
+      margin-bottom: 16px;
+    }
+    .paper-title {
+      font-weight: 600;
+      font-size: 17px;
+      line-height: 1.4;
+      margin: 0 0 6px;
+    }
+    .meta {
+      font-size: 14px;
+      color: var(--muted);
+      margin: 0 0 12px;
+    }
+    .pill-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+    }
+    .pill {
+      display: inline-block;
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 5px 11px;
+      border-radius: 4px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid #d5dfec;
+    }
+    a.pill-cta, button.pill-cta {
+      display: inline-block;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 7px 13px;
+      border-radius: 4px;
+      background: var(--accent);
+      color: #ffffff;
+      border: 1px solid var(--accent);
+      cursor: pointer;
+      text-decoration: none;
+    }
+    a.pill-cta:hover, button.pill-cta:hover {
+      opacity: 0.9;
+      text-decoration: none;
+    }
+    a.pill-cta.secondary, button.pill-cta.secondary {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid #c2d1e5;
+    }
+    a.pill:not(.pill-cta) {
+      font-size: 13px;
+      font-weight: 600;
+      padding: 7px 12px;
+      border-radius: 4px;
+    }
+    code, pre {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 13.5px;
+    }
+    pre {
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 14px 16px;
+      overflow-x: auto;
+      margin: 12px 0 0;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+      gap: 14px;
+    }
+    .pricing-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 14px;
+      align-items: stretch;
+    }
+    .pricing-grid .card {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      margin-bottom: 0;
+    }
+    .card-featured {
+      border-color: var(--accent);
+      box-shadow: 0 2px 10px rgba(26, 54, 93, 0.06);
+    }
+    .price-tag {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--accent);
+      margin: 4px 0 8px;
+    }
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      margin-top: 12px;
+      font-size: 13.5px;
+    }
+    .field input, .field select {
+      font-family: inherit;
+      font-size: 14px;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      background: #ffffff;
+      color: var(--ink);
+    }
+    .status {
+      margin-top: 14px;
+      padding: 10px 12px;
+      border-radius: 5px;
+      background: var(--accent-soft);
+      border: 1px solid #d5dfec;
+      font-size: 13.5px;
+      display: none;
+    }
+    footer {
+      margin-top: 48px;
+      padding-top: 20px;
+      border-top: 1px solid var(--border);
+      font-size: 13.5px;
+      color: var(--muted);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .footer-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .legal-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 16px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="eyebrow">Sator Square PR Verification Product &middot; Powered by Tenet Lab</div>
+      <h1>Edere — Silent PR Gate for AI-Written Code</h1>
+      <p class="lead">
+        Zero-nitpick GitHub App that catches silent AI agent test tampering (deleted assertions &amp; skipped tests),
+        Fix-Bypass regressions, and cross-file Caller / Sibling invariant breaks before merge.
+      </p>
+      <div class="pill-row">
+        <a class="pill-cta" href="https://github.com/apps/edere-guard">Install Edere on GitHub (10 Private PRs Free) &rarr;</a>
+        <a class="pill-cta secondary" href="#pricing">Pricing ($0 OSS / $19 Pack)</a>
+        <a class="pill" href="/">Tenet Lab Research &amp; 15 GHSAs</a>
+      </div>
+    </header>
+
+    <section id="why">
+      <h2>Why Engineering Teams Use Edere Instead of Chatty PR Bots</h2>
+      <div class="grid">
+        <div class="card">
+          <p class="paper-title">Silent Pass, Zero Nitpicks</p>
+          <p style="font-size: 14px; margin: 0;">
+            0 style or formatting comments. If cross-file invariants hold, Edere sets a quiet green Check Run.
+            If it posts 1 comment, there is a real multi-file logic/auth break with a 1-click suggestion patch.
+          </p>
+        </div>
+        <div class="card">
+          <p class="paper-title">Layer-0 Agent Sabotage Shield ($0, &lt;200 ms)</p>
+          <p style="font-size: 14px; margin: 0;">
+            Deterministically catches coding agents (Cursor, Claude Code, Codex) deleting <code>assert</code> statements,
+            skipping tests to force green builds, dropping duplicate dict keys, or introducing cyclic MCP <code>$ref</code> schemas.
+          </p>
+        </div>
+        <div class="card">
+          <p class="paper-title">Fix-Bypass &amp; Cross-File Sibling Hunter</p>
+          <p style="font-size: 14px; margin: 0;">
+            Inspects <code>Diff + Callers + Interface Siblings</code> across Python, TypeScript, Go, Rust, C#, and Solidity
+            (80.6%–83.3% recall on Stratified-72, DOI 10.5281/zenodo.25465508) and verifies follow-up fix commits cannot be bypassed.
+          </p>
+        </div>
+        <div class="card">
+          <p class="paper-title">Strict Read-Only Code Permissions</p>
+          <p style="font-size: 14px; margin: 0;">
+            Requests <code>Contents: Read-only</code> (zero write access to repository branches). Reproduce findings offline
+            in your own CI with <code>uvx ereme-box diff-test --lang auto --offline-net</code>.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <section id="pricing">
+      <h2>Simple Pricing — Zero Per-Seat Tax</h2>
+      <div class="pricing-grid">
+        <div class="card">
+          <div>
+            <p class="paper-title">Public Open Source</p>
+            <p class="price-tag">$0</p>
+            <p style="font-size: 14px; margin: 0;">Unlimited public repository PR checks.</p>
+          </div>
+          <div class="pill-row">
+            <a class="pill-cta secondary" href="https://github.com/apps/edere-guard">Install Free &rarr;</a>
+          </div>
+        </div>
+        <div class="card card-featured">
+          <div>
+            <p class="paper-title">Private Repo 50-PR Pack</p>
+            <p class="price-tag">$19</p>
+            <p style="font-size: 14px; margin: 0;">
+              First 10 private code PRs free on install; non-code/docs commits cost 0 credits;
+              top up 50 code PR audits for $19.
+            </p>
+          </div>
+          <div class="pill-row">
+            <a class="pill-cta" href="#unlock">Unlock 50-PR Pack &rarr;</a>
+          </div>
+        </div>
+        <div class="card">
+          <div>
+            <p class="paper-title">Private Repo Unlimited</p>
+            <p class="price-tag">$29/mo</p>
+            <p style="font-size: 14px; margin: 0;">
+              Flat per-repository subscription for unlimited developers, plus optional Team/VPC custom
+              <code>Paired-SAFE RLVR</code> repo-tuned LoRA adapter.
+            </p>
+          </div>
+          <div class="pill-row">
+            <a class="pill-cta secondary" href="#unlock">Unlock Unlimited &rarr;</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="unlock">
+      <h2>Unlock Private Repo Quota / Team Access</h2>
+      <div class="card">
+        <p class="meta" style="margin: 0;">
+          Already installed Edere? Paste your installation ID and repository slug to request quota unlock or team access.
+          <strong>$0 charged during beta.</strong>
+        </p>
+        <form id="unlock-form">
+          <div class="field">
+            <label for="installation-id"><strong>Installation ID</strong></label>
+            <input id="installation-id" name="installation_id" type="number" min="1" required placeholder="e.g. 12345678">
+          </div>
+          <div class="field">
+            <label for="repo-slug"><strong>Repository Slug</strong></label>
+            <input id="repo-slug" name="repo_slug" type="text" required placeholder="owner/repo">
+          </div>
+          <div class="field">
+            <label for="unlock-email"><strong>Work or Developer Email</strong></label>
+            <input id="unlock-email" name="email" type="email" required placeholder="you@company.com">
+          </div>
+          <div class="field">
+            <label for="unlock-plan"><strong>Plan</strong></label>
+            <select id="unlock-plan" name="plan">
+              <option value="pack_50_19usd">Private Repo 50-PR Pack ($19)</option>
+              <option value="repo_unlimited_29usd">Private Repo Unlimited ($29/mo)</option>
+              <option value="team_rlvr_vpc">Team / VPC Custom Paired-SAFE RLVR</option>
+            </select>
+          </div>
+          <div class="pill-row">
+            <button id="unlock-submit" class="pill-cta" type="submit">Request Quota Unlock &rarr;</button>
+          </div>
+          <div id="unlock-status" class="status"></div>
+        </form>
+      </div>
+    </section>
+
+    <footer>
+      <div class="footer-row">
+        <div class="legal-links">
+          <a href="/">Tenet Lab Home</a>
+          <a href="/legal.html">Legal Notice</a>
+          <a href="/terms.html">Terms of Service</a>
+          <a href="/privacy.html">Privacy Policy</a>
+          <a href="/refunds.html">Refund &amp; Cancellation Policy</a>
+        </div>
+        <div><a href="https://tenet-lab.org">tenet-lab.org</a> &middot; <a href="https://foundry.tenet-lab.org">foundry.tenet-lab.org</a></div>
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    (function initUnlockForm() {
+      const FOUNDRY_UNLOCK_API = "https://foundry.tenet-lab.org/api/v1/edere/unlock";
+      const params = new URLSearchParams(window.location.search);
+      const installEl = document.getElementById("installation-id");
+      const repoEl = document.getElementById("repo-slug");
+      const emailEl = document.getElementById("unlock-email");
+      const planEl = document.getElementById("unlock-plan");
+      const statusEl = document.getElementById("unlock-status");
+      const submitBtn = document.getElementById("unlock-submit");
+      const form = document.getElementById("unlock-form");
+
+      if (params.get("installation_id")) installEl.value = params.get("installation_id");
+      if (params.get("repo")) repoEl.value = params.get("repo");
+
+      if (params.get("unlock") === "1") {
+        const target = document.getElementById("unlock");
+        if (target && typeof target.scrollIntoView === "function") {
+          target.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      }
+
+      form.addEventListener("submit", async function(ev) {
+        ev.preventDefault();
+        const payload = {
+          installation_id: Number(installEl.value),
+          repo_slug: repoEl.value.trim(),
+          email: emailEl.value.trim(),
+          plan: planEl.value
+        };
+        statusEl.style.display = "block";
+        statusEl.textContent = "Submitting quota unlock request...";
+        if (submitBtn) submitBtn.disabled = true;
+        try {
+          const resp = await fetch(FOUNDRY_UNLOCK_API, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+          });
+          if (!resp.ok) throw new Error("HTTP " + resp.status);
+          statusEl.innerHTML = "<strong>$0 charged during beta — quota unlock request recorded</strong> for <code>" +
+            String(payload.repo_slug).replace(/[&<>"']/g, function(c) {
+              return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+            }) +
+            "</code>. We will email activation details to <strong>" + payload.email.replace(/[&<>"']/g, function(c) {
+              return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+            }) + "</strong>.";
+          if (submitBtn) submitBtn.textContent = "Request Recorded \u2713";
+        } catch (err) {
+          statusEl.textContent = "Network capture unavailable — email andrey.isachenko@tenet-lab.org with your installation ID, repo slug, and plan.";
+          if (submitBtn) submitBtn.disabled = false;
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
