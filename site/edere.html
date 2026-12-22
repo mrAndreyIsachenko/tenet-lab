@@ -28,7 +28,7 @@
     "alternateName": "edere-guard",
     "applicationCategory": "DeveloperApplication",
     "operatingSystem": "GitHub App (Stateless RAM Stream, Read-only Contents)",
-    "softwareVersion": "2.0.0",
+    "softwareVersion": "2.0.1",
     "url": "https://tenet-lab.org/edere.html",
     "installUrl": "https://github.com/apps/edere-guard",
     "publisher": {
@@ -302,9 +302,66 @@
         <div class="card">
           <p class="paper-title">Read-Only Code &amp; Local GitHub Action</p>
           <p style="font-size: 14px; margin: 0;">
-            Requests <code>Contents: Read-only</code> (zero direct branch pushes, zero code retention). Prefer running Layer-0 inside your own runner? Use the free <code>edere-eval</code> GitHub Action or reproduce offline via <code>uvx ereme-box diff-test --lang auto --offline-net</code>.
+            Requests <code>Contents: Read-only</code> (zero direct branch pushes, zero code retention). Prefer running Layer-0 inside your own runner? Use the free <a href="https://github.com/marketplace/actions/edere-silent-pr-gate-layer-0-anti-sabotage"><code>edere-eval</code> GitHub Action</a> or reproduce offline via <code>uvx ereme-box diff-test --lang auto --offline-net</code>.
           </p>
         </div>
+      </div>
+    </section>
+
+    <section id="benchmark">
+      <h2>24-PR Real-World Benchmark (Devin AI, Claude Code &amp; Stratified-72 Fix-Bypass)</h2>
+      <div class="card" style="overflow-x: auto;">
+        <p class="meta" style="margin-bottom: 12px;">
+          Evaluated across 14 clean PRs (wild Devin AI &amp; Claude Code PRs + <code>@pytest.mark.parametrize</code> / <code>test.each</code> test consolidations) and 10 defective PRs (published cross-file <code>GHSA-*</code> partial Fix-Bypasses, CI workflow breaks, and agent test sabotage).
+        </p>
+        <table style="width: 100%; border-collapse: collapse; font-size: 13.5px; text-align: left;">
+          <thead>
+            <tr style="border-bottom: 2px solid var(--border);">
+              <th style="padding: 8px 10px;">Metric</th>
+              <th style="padding: 8px 10px; color: var(--accent);">Edere Guard v2.0.1</th>
+              <th style="padding: 8px 10px;">Diff-Only Baseline</th>
+              <th style="padding: 8px 10px;">Unverified Repo-Context LLM</th>
+              <th style="padding: 8px 10px;">Wild CodeRabbit / Greptile</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr style="border-bottom: 1px solid var(--border);">
+              <td style="padding: 8px 10px;"><strong>Bug &amp; Sabotage Recall</strong> (10 defective PRs)</td>
+              <td style="padding: 8px 10px;"><strong>90.0% (9/10)</strong></td>
+              <td style="padding: 8px 10px;">50.0% (5/10)</td>
+              <td style="padding: 8px 10px;">90.0% (9/10)</td>
+              <td style="padding: 8px 10px;">&mdash;</td>
+            </tr>
+            <tr style="border-bottom: 1px solid var(--border);">
+              <td style="padding: 8px 10px;"><strong>Cross-File Fix-Bypass Recall</strong> (6 published GHSAs)</td>
+              <td style="padding: 8px 10px;"><strong>83.3% (5/6)</strong></td>
+              <td style="padding: 8px 10px;">16.7% (1/6)</td>
+              <td style="padding: 8px 10px;">100.0% (6/6)</td>
+              <td style="padding: 8px 10px;">&mdash;</td>
+            </tr>
+            <tr style="border-bottom: 1px solid var(--border);">
+              <td style="padding: 8px 10px;"><strong>Clean PR False-Positive Rate</strong> (14 clean PRs)</td>
+              <td style="padding: 8px 10px;"><strong>0.0% (0/14)</strong></td>
+              <td style="padding: 8px 10px;">14.3% (2/14)</td>
+              <td style="padding: 8px 10px;">14.3% (2/14)</td>
+              <td style="padding: 8px 10px;">Wild false alarms observed</td>
+            </tr>
+            <tr style="border-bottom: 1px solid var(--border);">
+              <td style="padding: 8px 10px;"><strong>Precision / F1</strong></td>
+              <td style="padding: 8px 10px;"><strong>100.0% / 0.947</strong></td>
+              <td style="padding: 8px 10px;">71.4% / 0.588</td>
+              <td style="padding: 8px 10px;">81.8% / 0.857</td>
+              <td style="padding: 8px 10px;">&mdash;</td>
+            </tr>
+            <tr>
+              <td style="padding: 8px 10px;"><strong>Mean Comment Spam per Clean PR</strong></td>
+              <td style="padding: 8px 10px;"><strong>0 chars (0 comments)</strong></td>
+              <td style="padding: 8px 10px;">23 chars</td>
+              <td style="padding: 8px 10px;">476 chars</td>
+              <td style="padding: 8px 10px;">18,858 chars (CodeRabbit) &middot; 1,674 chars (Greptile)</td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     </section>
 
