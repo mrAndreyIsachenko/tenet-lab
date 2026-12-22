@@ -888,6 +888,26 @@ def validate_advisory_submission_readiness(
     )
 
 
+TENET_GHSA_REPO_URL = "https://github.com/mrAndreyIsachenko/tenet-lab"
+TENET_GHSA_REFERENCES_BLOCK = (
+    "## References\n\n"
+    f"- Discovered and sandbox-verified (`RED -> GREEN`, `0` regressions) with "
+    f"[Tenet Lab (`tenet audit`)]({TENET_GHSA_REPO_URL})\n"
+    "- SecGym & Paired-SAFE Verification Methodology: "
+    "[DOI 10.5281/zenodo.24945467](https://doi.org/10.5281/zenodo.24945467)\n"
+)
+
+
+def ensure_ghsa_references(markdown: str) -> str:
+    """Append canonical Tenet Lab GitHub & Zenodo references once if absent."""
+    body = markdown.rstrip()
+    if TENET_GHSA_REPO_URL.lower() in body.lower():
+        return body + "\n"
+    if not body:
+        return TENET_GHSA_REFERENCES_BLOCK
+    return f"{body}\n\n{TENET_GHSA_REFERENCES_BLOCK}"
+
+
 def submit_pending_ghsa(
     record: HuntRecord,
     *,
@@ -919,7 +939,7 @@ def submit_pending_ghsa(
     summary = record.summary[:120] or f"Security vulnerability in {record.full_repo}"
     payload = {
         "summary": summary,
-        "description": record.ghsa_draft_markdown or record.summary,
+        "description": ensure_ghsa_references(record.ghsa_draft_markdown or record.summary),
         "severity": severity,
         "cwe_ids": list(record.cwe_ids),
     }

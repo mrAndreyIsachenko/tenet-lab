@@ -12,6 +12,7 @@ from sml.appsec.flywheel import (
     HuntRecord,
     PatchTarget,
     discover_verified_hunts,
+    ensure_ghsa_references,
     probe_public_disclosure,
     submit_pending_ghsa,
     sync_flywheel_datasets,
@@ -208,9 +209,11 @@ def test_base_eval_strips_forbidden_training_targets(tmp_path: Path) -> None:
 def test_submit_pending_ghsa_enforces_human_approval(tmp_path: Path) -> None:
     record = _record(tmp_path, "submit-target", None, "d.py", "OLD", "NEW")
     calls: list[str] = []
+    sent_payloads: list[dict] = []
 
     def fake_post(url: str, payload: dict, headers: dict) -> dict:
         calls.append(url)
+        sent_payloads.append(payload)
         return {"ghsa_id": "GHSA-new-0000-9999", "html_url": "https://x", "state": "draft"}
 
     receipt_path = record.advisory_dir / "submitted_ghsa_receipt.json"
@@ -224,6 +227,10 @@ def test_submit_pending_ghsa_enforces_human_approval(tmp_path: Path) -> None:
         record, token="t", approve_fn=lambda _: True, http_post_fn=fake_post
     )
     assert result is not None and len(calls) == 1 and receipt_path.exists()
+    desc = sent_payloads[0]["description"]
+    assert "https://github.com/mrAndreyIsachenko/tenet-lab" in desc
+    assert "10.5281/zenodo.24945467" in desc
+    assert ensure_ghsa_references(desc) == desc
     saved_receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
     assert saved_receipt["ghsa_id"] == "GHSA-new-0000-9999"
     assert saved_receipt["state"] == "triage"
