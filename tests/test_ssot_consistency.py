@@ -251,6 +251,7 @@ def test_pvr_90day_embargo_withholds_triage_repo_names() -> None:
     for rel in (
         "README.md",
         "site/index.html",
+        "site/edere.html",
         "site/llms.txt",
         "site/papers/index.html",
         "site/papers/stratified-72.html",
@@ -308,3 +309,13 @@ def test_joss_and_zenodo_lineage_match_ssot() -> None:
     assert citations["stratified72_concept_doi"] in rel_ids
     for tex_rel in ("paper/tenet_appsec_v4/main.tex", "paper/engram_moe_v5/main.tex"):
         assert r"\newif\ifanon" in _read(tex_rel), f"{tex_rel} missing \\ifanon Double-Blind toggle"
+
+
+def test_edere_storefront_v2_contracts_match_ssot() -> None:
+    facts = _load_facts()
+    edere_html = _read("site/edere.html")
+    assert facts["citations"]["stratified72_zenodo_doi"] in edere_html
+    assert "https://github.com/apps/edere-guard" in edere_html
+    assert "https://foundry.tenet-lab.org/api/v1/edere/unlock" in edere_html
+    assert "Contents: Read-only" in edere_html
+    assert "up to 5 pushes/PR included" in edere_html

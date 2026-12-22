@@ -27,8 +27,8 @@
     "name": "Edere PR Gate",
     "alternateName": "edere-guard",
     "applicationCategory": "DeveloperApplication",
-    "operatingSystem": "GitHub App (Cloud, Read-only Contents)",
-    "softwareVersion": "0.4.1",
+    "operatingSystem": "GitHub App (Stateless RAM Stream, Read-only Contents)",
+    "softwareVersion": "2.0.0",
     "url": "https://tenet-lab.org/edere.html",
     "installUrl": "https://github.com/apps/edere-guard",
     "publisher": {
@@ -279,31 +279,30 @@
       <h2>Why Engineering Teams Use Edere Instead of Chatty PR Bots</h2>
       <div class="grid">
         <div class="card">
-          <p class="paper-title">Silent Pass, Zero Nitpicks</p>
+          <p class="paper-title">Silent Pass &amp; Citation-Verified Reviews</p>
           <p style="font-size: 14px; margin: 0;">
-            0 style or formatting comments. If cross-file invariants hold, Edere sets a quiet green Check Run.
-            If it posts 1 comment, there is a real multi-file logic/auth break with a 1-click suggestion patch.
+            0 style or walkthrough spam. Clean PRs get a quiet green Check Run; confirmed breaks get 1 line-anchored
+            GitHub PR Review with a 1-click <strong>Commit suggestion</strong> patch, gated by a deterministic Python Evidence Verifier (0 hallucinated callers).
           </p>
         </div>
         <div class="card">
-          <p class="paper-title">Layer-0 Agent Sabotage Shield ($0, &lt;200 ms)</p>
+          <p class="paper-title">Parametrize-Aware Layer-0 ($0, &lt;200 ms)</p>
           <p style="font-size: 14px; margin: 0;">
-            Deterministically catches coding agents (Cursor, Claude Code, Codex) deleting <code>assert</code> statements,
-            skipping tests to force green builds, dropping duplicate dict keys, or introducing cyclic MCP <code>$ref</code> schemas.
+            Catches coding agents (Cursor, Claude Code, Codex) deleting assertions, adding test skips, duplicating dict keys,
+            or creating cyclic MCP <code>$ref</code> schemas—while allowing legitimate <code>@pytest.mark.parametrize</code> refactors and maintainer <code>Approve Refactor</code> / <code>edere:allow</code> overrides.
           </p>
         </div>
         <div class="card">
-          <p class="paper-title">Fix-Bypass &amp; Cross-File Sibling Hunter</p>
+          <p class="paper-title">Stateless Repo-Wide Caller &amp; Fix-Bypass Hunter</p>
           <p style="font-size: 14px; margin: 0;">
-            Inspects <code>Diff + Callers + Interface Siblings</code> across Python, TypeScript, Go, Rust, C#, and Solidity
-            (80.6%–83.3% recall on Stratified-72, DOI 10.5281/zenodo.25465508) and verifies follow-up fix commits cannot be bypassed.
+            Streams repository code in RAM (0 disk storage) to inspect <code>Diff + Untouched Callers + Siblings</code> plus trusted <code>base_sha</code> <code>.edere.toml</code> / <code>AGENTS.md</code> invariants
+            (80.6%–83.3% recall on Stratified-72, DOI 10.5281/zenodo.25465508).
           </p>
         </div>
         <div class="card">
-          <p class="paper-title">Strict Read-Only Code Permissions</p>
+          <p class="paper-title">Read-Only Code &amp; Local GitHub Action</p>
           <p style="font-size: 14px; margin: 0;">
-            Requests <code>Contents: Read-only</code> (zero write access to repository branches). Reproduce findings offline
-            in your own CI with <code>uvx ereme-box diff-test --lang auto --offline-net</code>.
+            Requests <code>Contents: Read-only</code> (zero direct branch pushes, zero code retention). Prefer running Layer-0 inside your own runner? Use the free <code>edere-eval</code> GitHub Action or reproduce offline via <code>uvx ereme-box diff-test --lang auto --offline-net</code>.
           </p>
         </div>
       </div>
@@ -327,8 +326,8 @@
             <p class="paper-title">Private Repo 50-PR Pack</p>
             <p class="price-tag">$19</p>
             <p style="font-size: 14px; margin: 0;">
-              First 10 private code PRs free on install; non-code/docs commits cost 0 credits;
-              top up 50 code PR audits for $19.
+              First 10 unique private code PRs free on install (up to 5 pushes/PR included; Draft PRs, Layer-0 blocks &amp; docs diffs cost 0 credits);
+              top up 50 code PRs for $19.
             </p>
           </div>
           <div class="pill-row">
