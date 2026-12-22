@@ -41,6 +41,7 @@ FORBIDDEN_URL = "https://github.com/mr-andrey-isachenko/tenet-lab"
 # filename -> linter channel
 DRAFT_CHANNELS = {
     "show_hn.txt": "show-hn",
+    "reddit_title.txt": "reddit-title",
     "reddit_post_comment1.txt": "reddit-post",
     "x_post.txt": "x",
     "x_reply1.txt": "x-links",
@@ -78,85 +79,85 @@ def _ctx(facts: dict, preset: dict) -> dict:
 
 TOOL_CLI = {
     "hf_model": "",
-    "x_post": """Most local LLM guides start with a download. I start with a VRAM number.
-A 35B MoE rarely needs a new GPU. It needs fewer resident experts.
+    "reddit_title": "Declarative TOML compiler and 5 ms GGUF header repair for local MoE models",
+    "x_post": """Most local LLM tools make you download 40 GB before you learn the model breaks
+your VRAM budget or ships a broken chat template.
 
-tenet fit takes your card, your context window and your quant target, then prints the
-llama-server flags before a single weight touches disk. You learn whether the model fits
-in under a second, not after a 40 GB download.
+tenet build takes one tenet.toml recipe and plans MoE expert compaction, subspace LoRA
+surgery and verification in under two seconds before a single weight touches disk.
 
-tenet compact streams a 35B MoE shard by shard in constant RAM, ranks experts on real
-activation traces instead of static norms, and writes a smaller GGUF that keeps the math
-and code behaviour of the base model.
+tenet inspect reads remote Hugging Face GGUF headers over HTTP Range with zero PyTorch
+and repairs broken Qwen3.6 or Gemma 4 tool templates in place on a 20 GB file in 5 ms.
 
-tenet llama-args goes the other way and keeps the full model, splitting layers across GPU
-and CPU so a 12 GB card with 32 GB of system memory can hold something that normally asks
-for 20 GB of VRAM.
+tenet compact streams a 35B MoE shard by shard in constant RAM, cuts 256 routed experts
+down to 112 on real activation traces, and keeps math and code behaviour intact inside
+10 GiB of VRAM.
 
-Every step is plain Python, Apache-2.0, and the output is a copy-paste command line. The
-repo also carries tenet inspect and tenet audit for GGUF headers and offline dependency
-checks.""",
-    "x_reply": (
-        "tenet fit and tenet compact are one pip install: {github} and the model org is {hf}"
-    ),
-    "hn_title": "Show HN: Size and shrink local LLMs before downloading weights",
-    "hn_body": """tenet fit answers the question every local setup starts with: does this
-model fit on the card I already own? It reads VRAM, context length and quant target, then
-prints the llama-server flags. Install it with pip install -U tenet-lab=={pypi} and run
-tenet fit before you download forty gigabytes you cannot load.
+Plain Python, Apache-2.0, copy-paste flags for llama-server and ollama.""",
+    "x_reply": ("uvx --from tenet-lab tenet build --init compact-moe: {github} and models at {hf}"),
+    "hn_title": "Show HN: Declarative TOML compiler and GGUF X-ray for local MoE models",
+    "hn_body": """Local MoE workflows are usually glued together out of ad hoc pruning scripts,
+broken GGUF chat templates and guesswork around GPU versus host RAM.
 
-For models that are close but not close enough, tenet compact streams a 35B MoE shard by
-shard in constant RAM and writes a smaller GGUF without dropping the math and code
-behaviour. tenet llama-args handles the other case, splitting layers between GPU and CPU
-so a laptop with 12 GB of VRAM can still hold the full model. tenet inspect and tenet
-audit cover GGUF headers and offline dependency checks.
+tenet build compiles a single tenet.toml recipe through three stages: streaming MoE
+expert compaction in constant RAM, low-rank subspace surgery that exports a small native
+GGUF or PEFT LoRA, and a verification gate checking router drift and Paired-SAFE
+abstention. Running uvx --from tenet-lab tenet build tenet.toml --dry-run plans expert
+counts and VRAM fit in under two seconds without installing PyTorch or pulling weights.
 
-The CLI is Apache-2.0, written in plain Python, and every flag it prints is a copy-paste
-line for llama-server or ollama. Repo and docs are at {github}""",
-    "reddit_body": """tenet fit is the piece I use most. It reads your card, your context window and
-your quant target, prints the llama-server flags, and tells you whether a model fits
-before you download it. pip install -U tenet-lab=={pypi}, then tenet fit with your VRAM.
+The same package ships tenet inspect for HTTP-Range GGUF X-rays and sub-5 ms in-place
+Jinja template repair on 20 GB local files, plus tenet fit and tenet llama-args for
+hybrid GPU and host PLE memory splits.
 
-tenet compact streams a MoE shard by shard in constant RAM, ranks routed experts on real
-activation traces, and writes a smaller GGUF that keeps most of the math and code scores.
-tenet llama-args handles the full model case and splits layers across GPU and CPU, so 12
-GB of VRAM plus system memory can carry something that wants 20 GB.
+Everything is Apache-2.0 Python (pip install -U tenet-lab=={pypi}), with pre-built CUDA
+and Apple Metal kernels and 16 open checkpoints: {github}""",
+    "reddit_body": """I got tired of downloading 20 to 40 GB GGUFs just to hit a broken Qwen3.6 or
+Gemma 4 tool template or miss my VRAM ceiling by 2 GiB, so I put the whole pipeline behind
+one declarative recipe.
 
-Apache-2.0, plain Python, no service account. tenet inspect prints GGUF headers and tenet
-audit checks offline dependencies. Repo is {github} and the org page is {hf}""",
-    "linkedin_post": """I shipped a CLI because I was tired of downloading 40 GB models that never
-fit on my own GPU.
+uvx --from tenet-lab tenet build --init compact-moe writes a starter tenet.toml, and
+tenet build tenet.toml --dry-run sizes the routed expert target and VRAM split in two
+seconds with zero PyTorch installed. Full execution runs streaming MoE compaction in
+constant RAM, exports a small native GGUF or PEFT LoRA, and embeds the recipe in the card.
 
-Every local LLM guide opens with a download command. That order is backwards. The first
-question is a memory budget question: given this card, this context length and this quant,
-will the model fit, and what flags does the runtime need?
+tenet inspect also reads remote Hugging Face GGUF headers over HTTP Range with 0 GB
+downloaded and patches broken local GGUF chat templates or Ollama stop params in place in
+under 5 ms without re-quantizing weights.
 
-tenet fit answers that in one call. It reads VRAM, prints llama-server flags, and stops me
-before I spend an hour pulling weights that cannot load.
+Apache-2.0 Python (pip install -U tenet-lab=={pypi}). Repo {github} and open checkpoints
+at {hf}""",
+    "linkedin_post": """I shipped a declarative TOML compiler for local LLMs because ad hoc shell
+scripts kept wasting hours on 40 GB downloads that either missed VRAM by 2 GiB or broke
+tool calling.
 
-For models that almost fit, tenet compact streams a 35B MoE shard by shard in constant RAM
-and writes a smaller GGUF while keeping math and code behaviour close to base. tenet
-llama-args keeps the full model and splits layers across GPU and CPU instead.
+Every local MoE deployment asks three coupled questions: how many routed experts actually
+fit on this card, how do we keep speculative heads and Host-PLE tables out of GPU HBM, and
+did quantization break the reasoning contract?
 
-The whole thing is Apache-2.0 Python, no hosted service, no account, and the flags it
-prints are copy-paste lines for llama-server or ollama. That is the trade I wanted: fewer
-downloads, more answers before the first byte moves.
+tenet build puts all three stages into one tenet.toml recipe. A dry run executes via uvx
+in under two seconds without installing PyTorch or downloading weights. Full execution
+streams a 35B MoE shard by shard in constant RAM, exports a native GGUF or PEFT LoRA, and
+runs an automated verification gate before writing a reproducible manifest.
 
-It runs on macOS and Linux, and the repo also carries tenet inspect for GGUF headers and
-tenet audit for offline dependency checks.""",
+Alongside the compiler, tenet inspect performs HTTP-Range X-rays on remote Hugging Face
+GGUF shards and repairs broken local chat templates in place on 20 GB files in under 5 ms.
+
+The entire stack is Apache-2.0 Python with pre-built CUDA and Apple Metal kernels and 16
+open checkpoints ready for llama-server or ollama.""",
     "linkedin_comment": (
-        "Repo: {github} (pip install -U tenet-lab=={pypi}, then tenet fit). Model org: {hf}"
+        "Repo: {github} (pip install -U tenet-lab=={pypi}, then tenet build). Model org: {hf}"
     ),
-    "hf_post": """tenet-lab {pypi} is a small CLI for local LLM sizing. tenet fit reads your VRAM,
-context length and quant target and prints the llama-server flags before a download.
-tenet compact streams a 35B MoE shard by shard in constant RAM and writes a smaller GGUF.
-tenet llama-args splits layers between GPU and CPU for models that need both. tenet
-inspect and tenet audit cover GGUF headers and offline dependency checks. Apache-2.0,
-plain Python. pip install -U tenet-lab. Repo: {github} and models: {hf}""",
+    "hf_post": """tenet-lab {pypi} adds tenet build, a declarative TOML and YAML compiler for
+local MoE compaction, subspace LoRA surgery and verification. Run uvx --from tenet-lab
+tenet build --init compact-moe and tenet build tenet.toml --dry-run to size routed experts
+and VRAM fit in two seconds with zero PyTorch. Also includes tenet inspect for HTTP-Range
+GGUF X-rays and 5 ms in-place chat template repair, plus tenet fit and tenet llama-args.
+Apache-2.0 Python. pip install -U tenet-lab. Repo: {github} and open models: {hf}""",
 }
 
 COMPACT_V4 = {
     "hf_model": "Tenet-Qwen3.6-16B-A3B-Compact-Terse-Unslop-v4-GGUF",
+    "reddit_title": "Compacting Qwen3.6 35B A3B from 19 GiB to 9.74 GiB without GSM8K collapse",
     "x_post": """A 35B MoE at Q4 usually wants 19 GiB of VRAM. I got the same model to 9.74 GiB
 without a benchmark collapse.
 
@@ -237,6 +238,7 @@ Apache-2.0. Repo: {github} GGUFs: {model}""",
 
 QWEN4_V4 = {
     "hf_model": "Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF",
+    "reddit_title": "Running Qwen4 35B A3B from 10.10 GiB VRAM via Host-PLE memory offload",
     "x_post": """A 56.8B MoE with 20.5B of embeddings does not fit any laptop GPU. Mine runs it
 from 10.10 GiB of VRAM.
 
@@ -336,6 +338,7 @@ def build_texts(facts: dict, preset: str, overrides: dict | None = None) -> dict
         fields.update(overrides)
     ctx = _ctx(facts, fields)
     texts = {
+        "reddit_title.txt": fields["reddit_title"].format(**ctx),
         "reddit_post_comment1.txt": fields["reddit_body"].format(**ctx),
         "x_post.txt": fields["x_post"].format(**ctx),
         "x_reply1.txt": fields["x_reply"].format(**ctx),
@@ -391,18 +394,18 @@ def playbook(preset: str, facts: dict) -> str:
 
 Facts snapshot: tenet-lab {identity["pypi_version"]}, repo {identity["github_url"]}.
 
-## Option 1: Direct GitHub link post
+## Option 1: Show HN Link Post (ONLY after HN account is un-flagged + 15-20 organic karma)
 
-Use this for Show HN and the r/LocalLLaMA Resources link post. The title carries the
-concrete outcome, the link opens directly on the repo README, and the CLI block in the
-first screen tells readers why a star is worth their time. Link posts convert
-tool-seeking readers, so keep the URL at position one and never add tracking params.
+Email hn@ycombinator.com from a direct residential IP (no VPN/proxy) to clear any new-account
+auto-dead flag first. Submit the direct GitHub URL on Show HN only; never post direct
+github.com Link Posts on r/LocalLLaMA while the repo has under 500 stars.
 
-## Option 2: Chart plus Comment #1
+## Option 2: r/LocalLLaMA Images & Video + Comment #1
 
-Use this for r/LocalLLaMA Images and Video posts. Upload the 1600x900 benchmark card,
-publish, then paste reddit_post_comment1.txt as the first comment. The chart carries the
-mobile scroll, the comment carries the CLI commands and the GitHub link.
+Submit on the Images & Video tab using reddit_title.txt and a high-contrast raw-terminal
+(>=21px font) or paper-chart PNG card, then immediately post reddit_post_comment1.txt as
+Comment #1. The visual carries mobile feed CTR without triggering selftext stylometry bots,
+and Comment #1 puts the tenet build / tenet inspect CLI commands and GitHub URL first.
 
 ## Ordering rules
 

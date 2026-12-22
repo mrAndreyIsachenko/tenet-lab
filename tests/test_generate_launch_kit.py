@@ -63,6 +63,8 @@ def test_presets_generate_full_kit(tmp_path: Path, preset: str) -> None:
     out_dir = tmp_path / preset
     assert gen.main(["--preset", preset, "--out-dir", str(out_dir)]) == 0
     _assert_kit(out_dir)
+    if preset == "tool-cli":
+        assert "tenet build" in (out_dir / "show_hn.txt").read_text(encoding="utf-8")
 
 
 def test_custom_spec_overrides_preset(tmp_path: Path) -> None:

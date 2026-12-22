@@ -37,7 +37,8 @@ _EXTRACT_URLS_RE = re.compile(r"https?://\S+")
 _COMMERCIAL_URL_RE = re.compile(r"(?i)(?:[?&]buy=|#pricing\b|polar\.sh|utm_source=)")
 _TENET_CLI_RE = re.compile(
     r"\b(?:pip\s+install\s+(?:-U\s+)?tenet-lab"
-    r"|tenet\s+(?:fit|compact|quant|llama-args|audit|inspect|doctor|lint))\b"
+    r"|uvx\s+--from\s+tenet-lab"
+    r"|tenet\s+(?:build|fit|compact|quant|llama-args|audit|inspect|doctor|lint))\b"
 )
 
 _HEADING_RE = re.compile(r"^\s*#{1,6}\s+", re.M)
