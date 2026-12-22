@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import json
+import sys
 from pathlib import Path
 
 from sml.tenet_cli import _build_lint_parser, _build_llama_args_parser, build_parser
@@ -27,6 +28,19 @@ def test_colab_notebook_structure_and_ast() -> None:
     for cell in code_cells:
         src = "".join(cell["source"])
         ast.parse(src, filename=f"{COLAB_NOTEBOOK.name}:{cell.get('id', 'cell')}")
+
+    markdown = "".join("".join(c["source"]) for c in cells if c["cell_type"] == "markdown")
+    assert "0.3.5" not in markdown
+    assert "heretic" not in markdown
+    assert "huggingface.co/tenet-lab" in markdown
+    assert "build" in markdown
+
+
+def test_build_parser_parses_recipe_dry_run(monkeypatch) -> None:
+    monkeypatch.setattr(sys, "argv", ["tenet", "build"])
+    parsed = build_parser().parse_args(["recipes/qwen4_16b_compact.toml", "--dry-run"])
+    assert parsed.recipe == "recipes/qwen4_16b_compact.toml"
+    assert parsed.dry_run is True
 
 
 def test_colab_notebook_cli_flags_match_parsers() -> None:

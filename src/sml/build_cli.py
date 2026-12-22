@@ -239,9 +239,23 @@ def _paired_safe_gate(verify: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
         ok = float(lint["r_clean"]) >= float(verify["min_clean_rate"])
         return ok, {"mode": "eval_jsonl", "r_clean": lint["r_clean"], "ok": ok}
     clean = list(
-        inspect_response_defects("<think>Check bounds.</think>\nSAFE", artifact_type="none")
+        inspect_response_defects(
+            "<think>Verify query parameterization and boundary guards.</think>\n"
+            "SAFE: parameterized query binds user inputs via driver placeholders "
+            "with strict schema validation and zero untrusted SQL interpolation.",
+            require_think=True,
+            max_cot_words=verify["max_cot_words"],
+            artifact_type="none",
+        )
     )
-    unclosed = list(inspect_response_defects("<think>loop", artifact_type="none"))
+    unclosed = list(
+        inspect_response_defects(
+            "<think>unterminated reasoning loop",
+            require_think=True,
+            max_cot_words=verify["max_cot_words"],
+            artifact_type="none",
+        )
+    )
     ok = not clean and bool(unclosed)
     return ok, {"mode": "contract", "clean_defects": clean, "unclosed_defects": unclosed, "ok": ok}
 

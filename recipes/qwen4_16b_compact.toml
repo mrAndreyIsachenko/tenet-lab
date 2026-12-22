@@ -1,0 +1,22 @@
+# Canonical Tenet compact-MoE recipe for Qwen4-35B-A3B
+schema_version = "tenet.recipe.v1"
+model = "Qwen/Qwen4-35B-A3B"
+output_dir = "./qwen4-16b-compact-out"
+
+[compact]
+enabled = true
+fit_vram_gib = 12.0
+quant = "Q4_K_M"
+ctx_size = 16384
+verify_ple = true
+
+[surgery]
+enabled = true
+preset = "terse-think"
+export_mode = "lora"
+lora_format = "gguf"
+
+[verify]
+provider_readiness = true
+paired_safe_gate = true
+max_cot_words = 120

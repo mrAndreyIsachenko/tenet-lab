@@ -1,33 +1,34 @@
-# Tenet Lab (`tenet-lab`) — Zero-PyTorch GGUF X-Ray, Local LLM Weight Surgery & Sparse MoE Compaction CLI
+# Tenet Lab (`tenet-lab`) — Declarative, Execution-Verified LLM Compaction & Weight Surgery
 
-**Zero-download GGUF header & `chat_template` X-ray with `<5 ms` in-place repair (`tenet inspect`), `llama.cpp` / `Ollama` VRAM & multi-slot flag planning (`tenet fit`, `tenet llama-args`), reproducible local weight surgery and `~4–35 MB` native `.gguf` LoRA export (`tenet_report.json`, `tenet.inspector.v1`), `~52%` Sparse MoE compaction plus `CKA-GGUF` / `MLX` / `FP8` export, and zero-torch dataset/code linting (`tenet lint`, `tenet audit`, `Apache-2.0`). Trim verbose `<think>` loops and sycophantic filler on Dense, Sparse MoE, and Looped MoE models (`3B`–`125B`) or export a `~4–35 MB` native `llama.cpp` `.gguf` LoRA in `~60s` while preserving task accuracy and safety boundaries.**
+**A 3-floor model compiler built around the model itself: (1) Declarative Recipes (`tenet build tenet.toml` / `.yml`) that drive `~52%` streaming Sparse MoE compaction, `<think>` & filler subspace surgery, and `~4–35 MB` native `.gguf` / PEFT LoRA or `CKA-GGUF` / `MLX` / `FP8` export; (2) Disaggregated `Host-PLE` memory with custom CUDA/Metal kernels ([`tenet-lab/compact-moe`](https://huggingface.co/kernels/tenet-lab/compact-moe), [`tenet-lab/quant-snap-lancet`](https://huggingface.co/kernels/tenet-lab/quant-snap-lancet)) plus zero-PyTorch GGUF HTTP-Range X-ray & `<5 ms` header repair (`tenet inspect`); and (3) a Sandbox & `Paired-SAFE` verification gate (`0` router drift, FP8/Q4 crest `<= 3.20`, [`SecGym-Eval`](https://github.com/tenet-lab/SecGym-Eval) `0`-FP abstention).**
 
 [![PyPI](https://img.shields.io/pypi/v/tenet-lab.svg)](https://pypi.org/project/tenet-lab/)
 [![CI](https://github.com/mrAndreyIsachenko/tenet-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/mrAndreyIsachenko/tenet-lab/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Hugging Face Org](https://img.shields.io/badge/HF_Org-tenet--lab-orange.svg)](https://huggingface.co/tenet-lab)
-[![GitHub Marketplace](https://img.shields.io/badge/Marketplace-Tenet_Audit_SARIF_Action-2088FF.svg?logo=github-actions&logoColor=white)](https://github.com/marketplace/actions/tenet-audit-python-mcp-security-scanner)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/mrAndreyIsachenko/tenet-lab/blob/main/notebooks/tenet_1click_colab_t4.ipynb)
 [![v4 Paper DOI](https://img.shields.io/badge/v4_Paper_DOI-10.5281%2Fzenodo.24945467-007ec6.svg)](https://doi.org/10.5281/zenodo.24945467)
 [![Website](https://img.shields.io/badge/Website-tenet--lab.org-0F172A.svg)](https://tenet-lab.org)
 
 <p align="center">
   <strong>Jump to:</strong>
-  <a href="#10-second-zero-gpu-preflight-uvx--no-pytorch-download"><strong>10-Second Zero-GPU GGUF X-Ray (<code>uvx</code>)</strong></a> ·
-  <a href="#quickstart--one-recommended-path-pip-install-tenet-lab">Local LLM &amp; MoE CLI Quickstart</a> ·
-  <a href="#official-tenet-v4-releases--verified-devsecops-track-record-huggingfacecotenet-lab">Tenet v4 Checkpoints &amp; Open Adapters</a> ·
-  <a href="#github-action-and-sarif-security-gate">GitHub Action &amp; SARIF 2.1.0 CI Gate (<code>tenet audit</code>)</a>
+  <a href="#30-second-quickstart--5s-zero-pytorch-plan--1-click-colab-t4"><strong>30-Second Quickstart (5s Zero-PyTorch Plan &amp; 1-Click Colab T4)</strong></a> ·
+  <a href="#declarative-model-compiler-tenet-build-tenettoml">Declarative Model Compiler (<code>tenet build</code>)</a> ·
+  <a href="#official-tenet-v4-releases--verified-devsecops-track-record-huggingfacecotenet-lab">Tenet v4 Checkpoints &amp; Open Adapters</a>
 </p>
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/mrAndreyIsachenko/tenet-lab/main/assets/tenet-square.svg" alt="Tenet Sator Square (G = Gᵀ) & Live CLI Preview" width="880" />
 </p>
 
-## 10-Second Zero-GPU Preflight (`uvx` — No PyTorch Download)
+## 30-Second Quickstart — 5s Zero-PyTorch Plan & 1-Click Colab T4
 
 ```bash
+# Path A — declarative plan in 5s (0 GB weights downloaded, no PyTorch):
+uvx --from "git+https://github.com/mrAndreyIsachenko/tenet-lab" tenet build --init compact-moe -o tenet.toml && uvx --from "git+https://github.com/mrAndreyIsachenko/tenet-lab" tenet build tenet.toml --dry-run
+
 # 0 GB weights downloaded: multi-shard hf:// Engram/PLE/router/MTP bpw + hybrid GPU/CPU fit + chat_template X-ray (~2s)
 uvx --from tenet-lab tenet inspect hf://unsloth/Qwen4-35B-A3B-GGUF --file UD-IQ3_XXS --vram-gib 16 --require-tools
-uvx --from tenet-lab tenet inspect https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF/blob/main/gemma-4-26B-A4B-it-UD-Q8_K_XL.gguf
 
 # Repair broken Qwen3.6 / Gemma-4 agentic chat_template in a local 20 GB .gguf header in <5 ms in-place (0 weight re-quantization)
 uvx --from tenet-lab tenet inspect ./Qwen3.6-35B-A3B-UD-Q4_K_M.gguf --fix-template --in-place
@@ -37,97 +38,65 @@ uvx --from tenet-lab tenet inspect hf.co/unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_M 
 # Size weights + emit safe OpenCode / Claude Code llama-server flags (--kv-unified, Metal f16 KV, safe MTP, CPU PLE)
 uvx --from tenet-lab tenet fit Qwen/Qwen4-35B-A3B --vram 24 --concurrency 4 --ctx-size 16384
 uvx --from tenet-lab tenet llama-args qwen4-16b --vram 16 --agent opencode --concurrency 4 --mtp safe
+```
 
-# <1s zero-torch Python/SQL/MCP CWE sink scan
-uvx --from tenet-lab tenet audit ./src --scan-only --json
+```bash
+# Path B — 1-Click Free Colab T4 (https://colab.research.google.com/github/mrAndreyIsachenko/tenet-lab/blob/main/notebooks/tenet_1click_colab_t4.ipynb)
+pip install "tenet-lab[bnb]"
+tenet build recipes/qwen4_16b_compact.toml
 ```
 
 > **Agent skill:** install [`skills/tenet/SKILL.md`](skills/tenet/SKILL.md) into Claude Code (`~/.claude/skills/tenet/SKILL.md`), OpenCode (`~/.config/opencode/skills/tenet/SKILL.md`), or Codex to give coding agents these zero-torch preflight checks automatically.
 
 ---
 
-## Quickstart — One Recommended Path (`pip install tenet-lab`)
+## Declarative Model Compiler (`tenet build tenet.toml`)
 
-Choose a supported checkpoint, check hardware & disk requirements before downloading weights (`~50 KB` metadata preflight), export a compact `.gguf` LoRA with `--preset terse-think` (concise `<think>` and zero sycophantic filler while preserving task quality and safety boundaries), and inspect or reproduce `tenet_report.json` (`tenet.inspector.v1`, separating `measured`, `not_run`, and `failed` metrics):
+One `tenet.toml` (or `.yml`) recipe declares the whole pipeline — compaction, surgery, and verification — and `tenet build` executes the stages in order, emits `build_manifest.json`, and embeds the recipe in the output for deterministic replay:
+
+```toml
+# Tenet starter recipe (compact-moe)
+schema_version = "tenet.recipe.v1"
+model = "Qwen/Qwen4-35B-A3B"
+output_dir = "./compact-moe-out"
+
+[compact]
+enabled = true
+fit_vram_gib = 12.0
+quant = "Q4_K_M"
+ctx_size = 16384
+verify_ple = true
+
+[surgery]
+enabled = true
+preset = "terse-think"
+export_mode = "lora"
+lora_format = "gguf"
+
+[verify]
+provider_readiness = true
+paired_safe_gate = true
+max_cot_words = 120
+```
 
 ```bash
-pip install "tenet-lab[bnb]"
+# Plan (dry-run) or execute a declarative recipe
+tenet build --init compact-moe -o tenet.toml
+tenet build tenet.toml --dry-run
+tenet build recipes/qwen4_16b_compact.toml
 
-# 1. Zero-download preflight (~50 KB metadata fetch; checks VRAM, RAM & disk before fetching weights)
-tenet Qwen/Qwen3-8B --preset terse-think --load-in-4bit --export-lora --lora-format gguf --dry-run
-
-# 2. Calibrate on a 16 GB CUDA GPU (or omit --load-in-4bit on BF16 / Apple Silicon MPS)
-#    Outputs a ~4 MB native llama.cpp .gguf LoRA + reproducible tenet_report.json
-tenet Qwen/Qwen3-8B --preset terse-think --load-in-4bit --export-lora --lora-format gguf --lora-dir ./Qwen3-8B-Terse-LoRA
-
-# 3. Deterministically reproduce any build from its tenet_report.json manifest
+# Deterministically reproduce any build from its tenet_report.json manifest
 tenet --reproduce ./Qwen3-8B-Terse-LoRA/tenet_report.json --output-dir ./reproduced
+
+# Direct CLI equivalents & shortest-path diagnostics
+tenet compact Qwen/Qwen3.6-35B-A3B --fit-vram 12 --output-dir ./compact-16b --ollama tenet-qwen36 --terse
+tenet doctor
+tenet lint ./my_dataset.jsonl --json
 ```
 
 > **Preset note:** `--preset terse-think` and `--preset unslop-only` target reasoning conciseness and filler removal while keeping safety boundaries intact; `--preset default` is an exploratory research preset that also removes dual-use refusal directions (see explicit `tenet.h2h.v1` gate disclosures below).
 
-### GGUF Health X-Ray (`tenet inspect`), Local MoE Compaction (`tenet fit` / `tenet compact`), Security Auditing (`tenet audit`) & Diagnostics (`tenet doctor`)
-
-```bash
-# Instant zero-download MoE router / shared_expert / MTP quantization X-ray (<1s, 0 GB weights downloaded)
-tenet inspect tenet-lab/Tenet-Gemma-4-14B-A4B-Compact-Terse-Unslop-v4-GGUF
-
-# Diagnose local GPU/Metal VRAM, Ollama daemon, llama.cpp toolchain & Hugging Face cache (<1s, zero-torch)
-tenet doctor
-tenet upgrade --check
-eval "$(tenet completions zsh)"
-
-# Zero-download VRAM & MoE expert sizer (<1s, fetches only config.json — 0 GB weights downloaded)
-tenet fit google/gemma-4-26B-A4B-it --vram 12
-
-# MoE expert compaction: auto-solve target experts for 12 GiB VRAM, export CKA-GGUF & register in Ollama
-tenet compact Qwen/Qwen3.6-35B-A3B --fit-vram 12 --output-dir ./compact-16b --ollama tenet-qwen36 --terse
-
-# Zero-torch AST sink triage (CWE-89/22/918/639/78/502) & SFT/DPO dataset linting (<1s on CPU)
-tenet audit ./src --scan-only --json
-tenet lint ./my_dataset.jsonl --json
-
-# Air-gapped Source -> Red pytest reproducer -> Green SEARCH/REPLACE patch verification
-tenet audit ./src --api-base http://127.0.0.1:8000/v1 --candidates 4 --out-dir ./audit_report
-```
-
-### GitHub Action and SARIF Security Gate
-
-Drop `.github/workflows/tenet-audit.yml` into any Python, SQL, or MCP repository ([GitHub Marketplace listing](https://github.com/marketplace/actions/tenet-audit-python-mcp-security-scanner)) to publish native **Security → Code scanning** alerts (`CWE-89`, `CWE-22`, `CWE-918`, `CWE-639`, `CWE-78`, `CWE-502`) on every PR in `<1s` with zero GPU/LLM dependencies — or connect a self-hosted [**open `Tenet SecGym v4` LoRA adapters**](https://huggingface.co/tenet-lab) runner for offline `RED pytest -> GREEN patch` verification:
-
-```yaml
-name: Tenet Audit (Python & MCP SARIF)
-on: [push, pull_request]
-
-permissions:
-  contents: read
-  security-events: write
-
-jobs:
-  tenet-audit:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Run Tenet Audit & emit SARIF 2.1.0
-        id: audit
-        uses: mrAndreyIsachenko/tenet-lab@v0.4.0
-        with:
-          path: "."
-          scan-only: "true"          # Free <1s zero-torch AST sink triage
-          sarif-file: "tenet-audit.sarif"
-          fail-on: "verified"
-          # Upgrade to air-gapped pytest reproducer + patch verification (AppSec-Pro v4):
-          # scan-only: "false"
-          # api-base: "http://127.0.0.1:8000/v1"
-          # model: "tenet-appsec-pro"
-
-      - name: Upload SARIF to GitHub Code Scanning
-        if: always()
-        uses: github/codeql-action/upload-sarif@v3
-        with:
-          sarif_file: ${{ steps.audit.outputs.sarif-file }}
-```
+> **Security note:** repository PR gating now lives in [`Edere`](https://tenet-lab.org/edere.html); offline model evaluation uses `tenet audit`.
 
 <details>
 <summary><strong>More CLI workflows: Sator Square Umbrella (<code>v0.4.0</code>), Full MoE checkpoints, Host-PLE verifier &amp; hybrid VRAM planner</strong></summary>

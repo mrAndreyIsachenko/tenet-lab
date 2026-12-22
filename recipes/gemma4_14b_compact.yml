@@ -1,0 +1,22 @@
+# Canonical Tenet compact-MoE recipe for Gemma-4-26B-A4B
+schema_version: tenet.recipe.v1
+model: google/gemma-4-26B-A4B-it
+output_dir: ./gemma4-14b-compact-out
+
+compact:
+  enabled: true
+  target_experts: 72
+  quant: Q4_K_M
+  ctx_size: 16384
+  verify_ple: true
+
+surgery:
+  enabled: true
+  preset: terse-think
+  export_mode: lora
+  lora_format: gguf
+
+verify:
+  provider_readiness: true
+  paired_safe_gate: true
+  max_cot_words: 120
