@@ -23,20 +23,17 @@ GITHUB_STAR_BADGE = (
     "[![GitHub Stars](https://img.shields.io/github/stars/mrAndreyIsachenko/tenet-lab"
     "?style=social&label=Star%20tenet-lab)](https://github.com/mrAndreyIsachenko/tenet-lab)"
 )
-PRO_PACK_BADGE = (
-    "[![AppSec Pro Pack](https://img.shields.io/badge/AppSec_Pro_Pack-%2449_All_4_Models-1a365d.svg)]"
-    "(https://tenet-lab.org/?buy=pro_pack&utm_source=hf_card#pricing)"
+SECGYM_BADGE = (
+    "[![SecGym-Eval](https://img.shields.io/badge/Benchmark-SecGym--Eval-0f766e.svg)]"
+    "(https://huggingface.co/datasets/tenet-lab/SecGym-Eval)"
 )
-PRO_PACK_BULLET = (
-    "- **Optional Stage-2 `AppSec-Pro v4` Pack & Team Air-Gapped CI "
-    "([`tenet-lab.org/#pricing`](https://tenet-lab.org/#pricing)):** "
-    "Subspace-orthogonal white-box vulnerability patching `.gguf` & PEFT LoRA + "
-    "air-gapped `pytest` Docker runner — "
-    "[**`AppSec Pro Pack` ($49 one-time, all 4 models)**]"
-    "(https://tenet-lab.org/?buy=pro_pack&utm_source=hf_card#pricing) "
-    "(`87.5%` `SecGym v0.3` `pass@4`, `83.3%` `vuln_pass@4`, `100.0%` `Paired-SAFE`) and "
-    "[**`Team Air-Gapped CI` ($249/mo or $2,400/yr, unlimited devs & repos)**]"
-    "(https://tenet-lab.org/?buy=team_ci_monthly&utm_source=hf_card#pricing)."
+OPEN_ADAPTERS_BULLET = (
+    "- **Open Stage-2 `SecGym v4` Adapters (`Apache-2.0`):** "
+    "Subspace-orthogonal white-box vulnerability patching `.gguf` & PEFT LoRA adapters "
+    "(`87.5%` `SecGym` `pass@4`, `83.3%` `vuln_pass@4`, `100.0%` `Paired-SAFE`) "
+    "published openly in [`huggingface.co/tenet-lab`](https://huggingface.co/tenet-lab) — "
+    "reproducible via [`mrAndreyIsachenko/tenet-lab`]"
+    "(https://github.com/mrAndreyIsachenko/tenet-lab)."
 )
 BADGE_LINE = " ".join(
     (
@@ -55,7 +52,7 @@ BADGE_LINE = " ".join(
         "[![HF Collection](https://img.shields.io/badge/HF_Collection-Tenet_v4-FFD21E.svg)]"
         "(https://huggingface.co/collections/tenet-lab/"
         "tenet-v4-compact-moe-edge-cka-gguf-and-air-gapped-appsec-6b19215fdd229aa9a132f55c)",
-        PRO_PACK_BADGE,
+        SECGYM_BADGE,
     )
 )
 from sml.hub.model_card import TENET_CTA_MARKER, build_tenet_cta_block  # noqa: E402
@@ -176,14 +173,19 @@ def _upgrade_versions(body: str) -> str:
         "and `10` privately reported advisories under 90-day PVR maintainer triage",
     )
     body = re.sub(
-        r"\[!\[AppSec Pro Add-On\]\(https://img\.shields\.io/badge/[^)]+\)\]"
+        r"\[!\[AppSec Pro (?:Pack|Add-On)\]\(https://img\.shields\.io/badge/[^)]+\)\]"
         r"\(https://tenet-lab\.org/\?buy=[a-z0-9_]+&utm_source=hf_card#pricing\)",
-        PRO_PACK_BADGE,
+        "",
         body,
     )
+    body = "\n".join(
+        re.sub(r" {2,}", " ", line).rstrip() if "img.shields.io" in line else line
+        for line in body.split("\n")
+    )
     body = re.sub(
-        r"^- \*\*Optional Stage-2 `AppSec-Pro v4` SwiGLU/GeGLU Add-Ons[^\n]*$",
-        PRO_PACK_BULLET,
+        r"^- \*\*Optional Stage-2 `AppSec-Pro v4` "
+        r"(?:SwiGLU/GeGLU Add-Ons|Pack & Team Air-Gapped CI)[^\n]*$",
+        lambda _match: OPEN_ADAPTERS_BULLET,
         body,
         flags=re.MULTILINE,
     )
@@ -237,7 +239,7 @@ def main(argv: list[str] | None = None) -> int:
 
     api = HfApi(token=_load_token(args.env_file))
     repos = tuple(args.repos) if args.repos else V4_REPOS
-    commit = "docs(card): unify AppSec Pro Pack ($49 all 4 models) & Team CI pricing links"
+    commit = "docs(card): remove retired pricing links and link open SecGym v4 artifacts"
     for repo_id in repos:
         path = hf_hub_download(repo_id=repo_id, filename="README.md")
         raw = Path(path).read_text(encoding="utf-8")

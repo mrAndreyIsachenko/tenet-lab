@@ -29,7 +29,7 @@ except ImportError:
     def build_tenet_cta_block(_repo_id: str = "") -> str:
         return (
             "> **Tenet Lab & AppSec Pro v4:** [https://tenet-lab.org](https://tenet-lab.org) · "
-            "[Pro Pack & Team Air-Gapped CI](https://tenet-lab.org/#pricing)"
+            "[Open SecGym v4 Adapters](https://huggingface.co/tenet-lab) · [Edere PR Gate](https://tenet-lab.org/edere.html)"
         )
 
 
@@ -1157,9 +1157,9 @@ def _render_readme(published: Sequence[Mapping[str, Any]], manifest: Mapping[str
         ),
         "```",
         "",
-        "- **Offline `Tenet AppSec Pro v4` Pack ($49, all 4 models) & Team Air-Gapped CI "
-        "($249/mo):** [https://tenet-lab.org/#pricing](https://tenet-lab.org/#pricing) "
-        "([direct pack checkout](https://tenet-lab.org/?buy=pro_pack&utm_source=hf_card#pricing))",
+        "- **Open Stage-2 `SecGym v4` LoRA Adapters (`Apache-2.0`):** "
+        "[https://huggingface.co/tenet-lab](https://huggingface.co/tenet-lab) "
+        "([CLI & source](https://github.com/mrAndreyIsachenko/tenet-lab))",
         "- **Technical Preprint (`v4`):** "
         "[DOI: 10.5281/zenodo.24945467](https://doi.org/10.5281/zenodo.24945467)",
         "",

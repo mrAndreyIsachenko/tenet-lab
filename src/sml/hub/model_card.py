@@ -1890,9 +1890,9 @@ _TENET_BADGE_WEBSITE = (
     "[![Website](https://img.shields.io/badge/Website-tenet--lab.org-0F172A.svg)]"
     "(https://tenet-lab.org)"
 )
-_TENET_BADGE_PRO_PACK = (
-    "[![AppSec Pro Pack](https://img.shields.io/badge/AppSec_Pro_Pack-%2449_All_4_Models-1a365d.svg)]"
-    "(https://tenet-lab.org/?buy=pro_pack&utm_source=hf_card#pricing)"
+_TENET_BADGE_SECGYM = (
+    "[![SecGym-Eval](https://img.shields.io/badge/Benchmark-SecGym--Eval-0f766e.svg)]"
+    "(https://huggingface.co/datasets/tenet-lab/SecGym-Eval)"
 )
 _TENET_COMPACT_V4_LINE = (
     "> - 🗜️ **Compact / Edge v4 GGUFs (4–16 GB GPU / Mac):** "
@@ -1909,14 +1909,12 @@ _TENET_COMPACT_V4_LINE = (
     "[Qwen3.5-4B (`2.6 GiB`)](https://huggingface.co/tenet-lab/"
     "Tenet-Qwen3.5-4B-Terse-Unslop-v4-GGUF)"
 )
-_TENET_EARLY_ACCESS_LINE = (
-    "> - 🎁 **Early Access ($0, No Card):** "
-    "[**$15 Free Foundry GPU Credits**]"
-    "(https://tenet-lab.org/?early=foundry_credits_15&utm_source=hf_card#early-access) · "
-    "[**Free Sandbox Repo Security Audit (11 GHSAs)**]"
-    "(https://tenet-lab.org/?early=free_repo_audit&utm_source=hf_card#early-access) · "
-    "[**B2B Custom MoE Compaction (-50% GPU Cost)**]"
-    "(https://tenet-lab.org/?early=custom_moe_b2b&utm_source=hf_card#early-access)"
+_TENET_OPEN_ECOSYSTEM_LINE = (
+    "> - 🧩 **Open Kernels, Adapters & Benchmarks (`Apache-2.0`):** "
+    "[**CUDA & Metal MoE Kernels**](https://huggingface.co/tenet-lab) "
+    "(`compact-moe`, `quant-snap-lancet`) · "
+    "[**`SecGym-Eval` Benchmark**](https://github.com/tenet-lab/SecGym-Eval) · "
+    "[**Edere PR Gate (Free Public OSS)**](https://tenet-lab.org/edere.html)"
 )
 
 
@@ -1942,7 +1940,7 @@ def build_tenet_badge_line(collection_version: str = "v4") -> str:
             _TENET_BADGE_REPORT,
             _TENET_BADGE_WEBSITE,
             collection_badge,
-            _TENET_BADGE_PRO_PACK,
+            _TENET_BADGE_SECGYM,
         )
     )
 
@@ -2034,7 +2032,7 @@ def build_tenet_cta_block(
     lines.append(line1)
     if include_compact_v4_links:
         lines.append(_TENET_COMPACT_V4_LINE)
-    lines.append(_TENET_EARLY_ACCESS_LINE)
+    lines.append(_TENET_OPEN_ECOSYSTEM_LINE)
     return "\n".join(lines) + "\n\n"
 
 

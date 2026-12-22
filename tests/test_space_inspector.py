@@ -372,16 +372,19 @@ def test_inspector_funnel_banner_and_top_gguf_frontmatter() -> None:
         "https://github.com/mrAndreyIsachenko/tenet-lab",
         "https://huggingface.co/spaces/tenet-lab/tenet-fit-and-secgym",
         "https://huggingface.co/tenet-lab/Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF",
-        "early=foundry_credits_15",
-        "early=free_repo_audit",
-        "early=custom_moe_b2b",
-        "buy=pro_pack",
-        "buy=team_ci_monthly",
-        "utm_source=hf_inspector_space",
+        "https://github.com/tenet-lab/SecGym-Eval",
+        "https://tenet-lab.org/edere.html",
         'target="_blank"',
     ):
         assert required in banner, f"missing {required!r} in render_inspector_funnel_banner()"
     assert "github.com/mr-andrey-isachenko/tenet-lab" not in banner
+
+    readme_text = README_PATH.read_text(encoding="utf-8")
+    for forbidden in ("?buy=", "#pricing"):
+        assert forbidden not in banner, (
+            f"forbidden {forbidden!r} in render_inspector_funnel_banner()"
+        )
+        assert forbidden not in readme_text, f"forbidden {forbidden!r} in README.md"
 
     frontmatter = README_PATH.read_text(encoding="utf-8").split("---", 2)[1]
     for top_gguf in (

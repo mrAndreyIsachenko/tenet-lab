@@ -20,7 +20,7 @@ from sml.appsec.flywheel import (
 from sml.appsec.ts_scanner import scan_typescript_sinks
 from sml.audit_cli import run_audit_cli
 
-_PRICING_URL = "https://tenet-lab.org/#pricing"
+_OPEN_ADAPTERS_URL = "https://huggingface.co/tenet-lab"
 
 
 def _write(path: Path, text: str) -> Path:
@@ -274,11 +274,11 @@ def _vuln_module(tmp_path: Path) -> Path:
 def test_audit_cli_scan_only_prints_pro_tip_not_in_json(tmp_path: Path, capsys) -> None:
     vuln_py = _vuln_module(tmp_path)
     assert run_audit_cli([str(vuln_py), "--scan-only"]) == 0
-    assert _PRICING_URL in capsys.readouterr().out
+    assert _OPEN_ADAPTERS_URL in capsys.readouterr().out
 
     assert run_audit_cli([str(vuln_py), "--scan-only", "--json"]) == 0
     machine = capsys.readouterr().out
-    assert _PRICING_URL not in machine
+    assert _OPEN_ADAPTERS_URL not in machine
     parsed = json.loads(machine)
     assert parsed["sink_count"] > 0
     assert machine.strip() == json.dumps(parsed, indent=2, sort_keys=True)

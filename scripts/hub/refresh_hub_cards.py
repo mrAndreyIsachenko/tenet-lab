@@ -801,9 +801,9 @@ _SECGYM_OLD_PRICING = (
     "[https://tenet-lab.org/#pricing](https://tenet-lab.org/#pricing)"
 )
 _SECGYM_NEW_PRICING = (
-    "- **Offline `Tenet AppSec Pro v4` Pack ($49, all 4 models) & Team Air-Gapped CI "
-    "($249/mo):** <https://tenet-lab.org/?buy=pro_pack&utm_source=hf_card#pricing> "
-    "([pricing](https://tenet-lab.org/#pricing))"
+    "- **Open Stage-2 `SecGym v4` LoRA Adapters (`Apache-2.0`):** "
+    "<https://huggingface.co/tenet-lab> "
+    "([CLI & source](https://github.com/mrAndreyIsachenko/tenet-lab))"
 )
 
 
@@ -839,6 +839,12 @@ def _refresh_custom_dataset_chrome(
 
     if repo_id.endswith("SecGym-Eval"):
         body = body.replace(_SECGYM_OLD_PRICING, _SECGYM_NEW_PRICING)
+        body = re.sub(
+            r"^- \*\*Offline `Tenet AppSec Pro v4` Pack \(\$49[^\n]*$",
+            lambda _match: _SECGYM_NEW_PRICING,
+            body,
+            flags=re.MULTILINE,
+        )
         body = re.sub(
             r"`1`\*\* published, \*\*`6`\*\* in triage",
             "`1`** published, **`10`** in 90-day PVR triage — `11` Official GHSAs total",

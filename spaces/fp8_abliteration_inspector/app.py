@@ -5223,11 +5223,6 @@ def render_inspector_funnel_banner() -> str:
         "font-weight:600;text-decoration:none;border:1px solid #1d4d63;"
         "background:#0e2a3d;color:#5eead4;"
     )
-    buy = (
-        "display:inline-block;padding:6px 11px;border-radius:8px;font-size:12px;"
-        "font-weight:600;text-decoration:none;border:1px solid #784820;"
-        "background:#2a1a0e;color:#fbbf24;"
-    )
     return (
         '<div style="border:1px solid #334155;border-radius:12px;padding:12px 14px;'
         'background:#0b1120;margin:6px 0 12px 0;">'
@@ -5245,21 +5240,12 @@ def render_inspector_funnel_banner() -> str:
         'target="_blank" rel="noopener">v4 Paper DOI <b>10.5281/zenodo.24945467</b></a>'
         "</div>"
         '<div style="display:flex;flex-wrap:wrap;gap:8px;">'
-        f'<a style="{cta}" href="https://tenet-lab.org/'
-        '?early=foundry_credits_15&amp;utm_source=hf_inspector_space#early-access" '
-        'target="_blank" rel="noopener">🎁 $15 Free Foundry GPU Credits</a>'
-        f'<a style="{cta}" href="https://tenet-lab.org/'
-        '?early=free_repo_audit&amp;utm_source=hf_inspector_space#early-access" '
-        'target="_blank" rel="noopener">🛡️ Free Sandbox Repo Security Audit (11 GHSAs)</a>'
-        f'<a style="{cta}" href="https://tenet-lab.org/'
-        '?early=custom_moe_b2b&amp;utm_source=hf_inspector_space#early-access" '
-        'target="_blank" rel="noopener">⚡ B2B Custom MoE Compaction (-50% GPU)</a>'
-        f'<a style="{buy}" href="https://tenet-lab.org/'
-        '?buy=pro_pack&amp;utm_source=hf_inspector_space#pricing" '
-        'target="_blank" rel="noopener">AppSec Pro Pack ($49, All 4 Models)</a>'
-        f'<a style="{buy}" href="https://tenet-lab.org/'
-        '?buy=team_ci_monthly&amp;utm_source=hf_inspector_space#pricing" '
-        'target="_blank" rel="noopener">Team Air-Gapped CI ($249/mo)</a>'
+        f'<a style="{cta}" href="https://huggingface.co/tenet-lab" '
+        'target="_blank" rel="noopener">🧩 Open Tenet v4 Adapters &amp; CUDA/Metal Kernels</a>'
+        f'<a style="{cta}" href="https://github.com/tenet-lab/SecGym-Eval" '
+        'target="_blank" rel="noopener">🛡️ SecGym-Eval Benchmark (15 GHSAs)</a>'
+        f'<a style="{cta}" href="https://tenet-lab.org/edere.html" '
+        'target="_blank" rel="noopener">⚡ Edere Silent GitHub PR Gate (Free Public OSS)</a>'
         "</div></div>"
     )
 

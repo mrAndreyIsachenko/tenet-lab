@@ -146,19 +146,13 @@ def _assert_upgraded(repo_id: str, out: str) -> None:
     assert "<!-- tenet-github-cta -->" in body
     assert "\n> - ⚡ " in body
     assert "\n> - 🗜️ " in body
-    assert "\n> - 🎁 " in body
-    assert "buy=pro_pack" in body
-    for retired_sku in (
-        "buy=edge_4b",
-        "buy=gemma4_e4b",
-        "buy=compact_16b",
-        "buy=gemma4_14b",
-        "buy=team_5seat",
-    ):
-        assert retired_sku not in out
-    for early_key in ("foundry_credits_15", "free_repo_audit", "custom_moe_b2b"):
-        assert f"early={early_key}" in body
-    assert body.count("Early Access ($0, No Card)") == 1
+    assert "\n> - 🧩 " in body
+    assert "Benchmark-SecGym--Eval" in out
+    assert "https://tenet-lab.org/edere.html" in body
+    assert "?buy=" not in out
+    assert "#pricing" not in out
+    assert "?early=" not in out
+    assert "#early-access" not in out
     assert "- **CLI & Source Repository" in body
     assert "https://github.com/mrAndreyIsachenko/tenet-lab" in body
     assert "0.3.9" not in out
@@ -239,6 +233,13 @@ def test_upgrade_consolidates_legacy_5sku_appsec_links_idempotently() -> None:
     legacy = _compact_card().replace(COLAB, f"{COLAB} {legacy_badge}") + f"\n{legacy_bullet}\n"
     out = upgrade_v4_model_card(COMPACT_REPO, legacy)
     _assert_upgraded(COMPACT_REPO, out)
-    assert "buy=team_ci_monthly" in out
+    assert "Open Stage-2 `SecGym v4` Adapters" in out
+    assert "Edge-4B Pro" not in out
+    assert "5-Seat Team Pack" not in out
+    assert "?buy=" not in out
+    assert "#pricing" not in out
+    assert "buy=edge_4b" not in out
+    assert "buy=team_5seat" not in out
+    assert "$39" not in out
     assert "$149" not in out
     assert "%2439" not in out

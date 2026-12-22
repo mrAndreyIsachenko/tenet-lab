@@ -986,12 +986,14 @@ def test_solo_lab_support_callout_is_above_the_fold() -> None:
     assert "<!-- tenet-github-cta -->" in card
     assert "\n> - ⚡ " in card
     assert "\n> - 🗜️ " in card
-    assert "\n> - 🎁 " in card
-    assert "Early Access ($0, No Card)" in card
+    assert "\n> - 🧩 " in card
+    assert "Benchmark-SecGym--Eval" in card
+    assert "https://tenet-lab.org/edere.html" in card
+    assert "?buy=" not in card
+    assert "#pricing" not in card
     assert "Star%20tenet-lab" in card
     assert "v4_Paper_DOI" in card
     assert "Systems_Report_DOI" in card
-    assert "AppSec_Pro_Pack" in card
     assert "https://foundry.tenet-lab.org" in card
     assert "tenet-lab/Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF" in card
     assert "tenet-lab/Tenet-Qwen3.6-16B-A3B-Compact-Terse-Unslop-v4-GGUF" in card
@@ -1022,7 +1024,11 @@ def test_solo_lab_support_callout_is_above_the_fold() -> None:
     )
     assert gguf_card.index("pip install -U tenet-lab") < gguf_card.index("## Quant ladder")
     assert gguf_card.index("<!-- tenet-github-cta -->") < gguf_card.index("## Quant ladder")
-    assert gguf_card.count("Early Access ($0, No Card)") == 1
+    assert "\n> - 🧩 " in gguf_card
+    assert "Benchmark-SecGym--Eval" in gguf_card
+    assert "https://tenet-lab.org/edere.html" in gguf_card
+    assert "?buy=" not in gguf_card
+    assert "#pricing" not in gguf_card
 
     # Idempotent normalization of legacy headers, bullets, and badge blocks.
     legacy = f"""# {MODEL_ID}

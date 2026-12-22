@@ -341,7 +341,7 @@ pre{background:#060d18;border:1px solid var(--line);border-radius:9px;padding:10
 <header><div class="wrap">
 <h1>Tenet v4 — VRAM Sizer &amp; Air-Gapped SecGym Explorer</h1>
 <div class="links"><a class="pill" href="__GITHUB__">★ Star <b>mrAndreyIsachenko/tenet-lab</b> on GitHub</a><a class="pill" href="https://pypi.org/project/tenet-lab/">PyPI <b>tenet-lab v__PYPI__</b></a><a class="pill" href="https://doi.org/__DOI4__">Zenodo v4 <b>__DOI4__</b></a><a class="pill" href="https://doi.org/__DOI3__">Zenodo v3 <b>__DOI3__</b></a><a class="pill" href="__COLL__">HF <b>Tenet v4 Collection</b></a></div>
-<div class="funnel"><a href="__WEBSITE__/?early=foundry_credits_15&amp;utm_source=hf_space#early-access">$15 Free Foundry Credits</a><a href="__WEBSITE__/?early=free_repo_audit&amp;utm_source=hf_space#early-access">Free Sandbox Repo Audit</a><a href="__WEBSITE__/?early=custom_moe_b2b&amp;utm_source=hf_space#early-access">B2B Custom MoE</a><a class="buy" href="__WEBSITE__/?buy=pro_pack&amp;utm_source=hf_space#pricing">AppSec Pro Pack ($49, All 4 Models)</a><a class="buy" href="__WEBSITE__/?buy=team_ci_monthly&amp;utm_source=hf_space#pricing">Team Air-Gapped CI ($249/mo)</a></div>
+<div class="funnel"><a href="https://huggingface.co/tenet-lab">Open Tenet v4 Adapters &amp; Kernels (Apache-2.0)</a><a href="https://github.com/tenet-lab/SecGym-Eval">SecGym-Eval Benchmark</a><a href="__WEBSITE__/edere.html">Edere Silent GitHub PR Gate (Free Public OSS)</a></div>
 </div></header>
 <main class="wrap">
 <div class="tabs"><button class="tab on" data-tab="sizer">VRAM &amp; PLE-Split Sizer (tenet fit / llama-args)</button><button class="tab" data-tab="secgym">Air-Gapped SecGym &amp; 11-GHSA Explorer</button></div>

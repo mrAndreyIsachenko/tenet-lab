@@ -348,7 +348,7 @@ def run_audit_cli(
             )
             print(
                 f"        tenet audit {args.path} --api-base http://127.0.0.1:8080/v1  "
-                "(Tenet AppSec Pro weights: https://tenet-lab.org/#pricing)"
+                "(Open SecGym v4 adapters: https://huggingface.co/tenet-lab)"
             )
 
     if args.fail_on == "verified" and int(report["verified_count"]) > 0:

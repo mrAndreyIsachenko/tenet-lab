@@ -39,12 +39,11 @@ PLE_SPECS = {
     "tenet-lab/Tenet-Qwen4-35B-A3B-Terse-Unslop-v4-GGUF",
 }
 FUNNEL = (
-    "buy=pro_pack",
-    "buy=team_ci_monthly",
-    "early=foundry_credits_15",
-    "early=free_repo_audit",
-    "early=custom_moe_b2b",
+    "https://huggingface.co/tenet-lab",
+    "https://github.com/tenet-lab/SecGym-Eval",
+    "/edere.html",
 )
+FORBIDDEN_FUNNEL = ("?buy=", "?early=", "#pricing", "#early-access")
 
 
 def _facts() -> dict[str, Any]:
@@ -110,7 +109,7 @@ def test_space_bundle_frontmatter_and_hub_links(tmp_path: Path) -> None:
 
 
 def test_space_html_payload_ssot_and_funnel_ctas(tmp_path: Path) -> None:
-    _, html = _bundle(tmp_path)
+    readme, html = _bundle(tmp_path)
     data = _payload(html)
     facts = _facts()
     identity = facts["identity"]
@@ -133,6 +132,9 @@ def test_space_html_payload_ssot_and_funnel_ctas(tmp_path: Path) -> None:
     assert facts["citations"]["v3_zenodo_doi"] in html
     for marker in FUNNEL:
         assert marker in html, f"index.html is missing funnel marker {marker}"
+    for label, text in (("README.md", readme), ("index.html", html)):
+        for forbidden in FORBIDDEN_FUNNEL:
+            assert forbidden not in text, f"{label} contains forbidden funnel marker {forbidden!r}"
 
 
 def test_space_grant_safe_and_90day_pvr_guard(tmp_path: Path) -> None:
