@@ -25,7 +25,7 @@
 
 ```bash
 # Path A — declarative plan in 5s (0 GB weights downloaded, no PyTorch):
-uvx --from "git+https://github.com/mrAndreyIsachenko/tenet-lab" tenet build --init compact-moe -o tenet.toml && uvx --from "git+https://github.com/mrAndreyIsachenko/tenet-lab" tenet build tenet.toml --dry-run
+uvx --from tenet-lab tenet build --init compact-moe -o tenet.toml && uvx --from tenet-lab tenet build tenet.toml --dry-run
 
 # 0 GB weights downloaded: multi-shard hf:// Engram/PLE/router/MTP bpw + hybrid GPU/CPU fit + chat_template X-ray (~2s)
 uvx --from tenet-lab tenet inspect hf://unsloth/Qwen4-35B-A3B-GGUF --file UD-IQ3_XXS --vram-gib 16 --require-tools
@@ -99,7 +99,7 @@ tenet lint ./my_dataset.jsonl --json
 > **Security note:** repository PR gating now lives in [`Edere`](https://tenet-lab.org/edere.html); offline model evaluation uses `tenet audit`.
 
 <details>
-<summary><strong>More CLI workflows: Sator Square Umbrella (<code>v0.4.0</code>), Full MoE checkpoints, Host-PLE verifier &amp; hybrid VRAM planner</strong></summary>
+<summary><strong>More CLI workflows: Sator Square Umbrella (<code>v0.4.1</code>), Full MoE checkpoints, Host-PLE verifier &amp; hybrid VRAM planner</strong></summary>
 
 ```bash
 # Install Sator Square Umbrella (pulls ereme-box>=0.3.0 & edere-eval>=0.3.0 zero-dep companions)

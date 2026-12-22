@@ -156,7 +156,7 @@ def _assert_upgraded(repo_id: str, out: str) -> None:
     assert "- **CLI & Source Repository" in body
     assert "https://github.com/mrAndreyIsachenko/tenet-lab" in body
     assert "0.3.9" not in out
-    assert "0.4.0" in body
+    assert "0.4.1" in body
     lowered = out.lower()
     assert "abliterat" not in lowered
     assert "uncensored" not in lowered
