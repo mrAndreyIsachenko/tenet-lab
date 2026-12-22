@@ -33,6 +33,7 @@ OLLAMA_TIMEOUT_SECONDS = 0.35
 SUBCOMMANDS = (
     "fit",
     "compact",
+    "build",
     "inspect",
     "quant",
     "llama-args",

@@ -199,6 +199,7 @@ _MAIN_EPILOG = """\
 subcommands:
   fit          Zero-download VRAM & MoE expert sizer (no weights downloaded)
   compact      Stream-prune MoE experts; optional CKA-GGUF & Ollama Modelfile
+  build        Declarative 3-stage model compiler (compact -> surgery -> verify)
   advisory     Run advisory checks and recommendations
   quant        CKA-GGUF (--tensor-type) & Strata-MLX quantization
   llama-args   Auto-VRAM Strata hybrid VRAM/RAM offload flags
@@ -329,6 +330,10 @@ def build_parser() -> argparse.ArgumentParser:
         from sml.surgery.compact import build_compact_parser
 
         return build_compact_parser()
+    if sys.argv[1:2] == ["build"]:
+        from sml.build_cli import build_build_parser
+
+        return build_build_parser()
     if sys.argv[1:2] == ["lint"]:
         return _build_lint_parser()
     if sys.argv[1:2] == ["quant"]:
@@ -848,6 +853,12 @@ def _run_inspect(argv: Sequence[str]) -> int:
     return run_inspect_cli(list(argv))
 
 
+def _run_build(argv: Sequence[str]) -> int:
+    from sml.build_cli import run_build_cli
+
+    return run_build_cli(list(argv))
+
+
 def _run_doctor(argv: Sequence[str]) -> int:
     from sml.doctor_cli import run_doctor_cli
 
@@ -886,6 +897,8 @@ def _dispatch_main(args_list: list[str]) -> int:
         return _run_fit(args_list[1:])
     if args_list[0] == "compact":
         return _run_compact(args_list[1:])
+    if args_list[0] == "build":
+        return _run_build(args_list[1:])
     if args_list[0] == "lint":
         return _run_lint(args_list[1:])
     if args_list[0] in ("about", "square"):
