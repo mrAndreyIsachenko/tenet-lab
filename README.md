@@ -99,7 +99,7 @@ tenet lint ./my_dataset.jsonl --json
 > **Security note:** repository PR gating now lives in [`Edere`](https://tenet-lab.org/edere.html); offline model evaluation uses `tenet audit`.
 
 <details>
-<summary><strong>More CLI workflows: Sator Square Umbrella (<code>v0.4.1</code>), Full MoE checkpoints, Host-PLE verifier &amp; hybrid VRAM planner</strong></summary>
+<summary><strong>More CLI workflows: Sator Square Umbrella (<code>v0.4.2</code>), Full MoE checkpoints, Host-PLE verifier &amp; hybrid VRAM planner</strong></summary>
 
 ```bash
 # Install Sator Square Umbrella (pulls ereme-box>=0.3.0 & edere-eval>=0.3.0 zero-dep companions)

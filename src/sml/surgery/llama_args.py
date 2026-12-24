@@ -706,6 +706,30 @@ def inspect_gguf_header(gguf_path: Path | str) -> dict[str, Any]:
         if isinstance(block_count, int) and block_count > 0
         else ((max(seen_layers) + 1) if seen_layers else max(1, len(per_layer_expert_bytes)))
     )
+    effective_kv_layers: int | None = None
+    layer_pattern = _read_gguf_scalar(reader, f"{arch}.layer_pattern") if arch else None
+    if isinstance(layer_pattern, str) and "*" in layer_pattern:
+        kv_mode = str(
+            (_read_gguf_scalar(reader, f"{arch}.recurrent_kv_cache_mode") if arch else None)
+            or "per_loop"
+        ).lower()
+        kv_loops = 1 if kv_mode == "last_loop" else num_loops
+        in_cnt = _read_gguf_scalar(reader, f"{arch}.input_layer_count") if arch else None
+        rec_cnt = _read_gguf_scalar(reader, f"{arch}.recurrent_layer_count") if arch else None
+        rec_start = int(in_cnt) if isinstance(in_cnt, int) and in_cnt >= 0 else 0
+        rec_len = int(rec_cnt) if isinstance(rec_cnt, int) and rec_cnt > 0 else 0
+        if 0 < rec_len <= len(layer_pattern):
+            rec_end = min(len(layer_pattern), rec_start + rec_len)
+            non_rec_kv = sum(
+                1
+                for i, ch in enumerate(layer_pattern)
+                if (i < rec_start or i >= rec_end) and ch == "*"
+            )
+            rec_kv = sum(1 for ch in layer_pattern[rec_start:rec_end] if ch == "*")
+            effective_kv_layers = max(1, non_rec_kv + rec_kv * kv_loops)
+        else:
+            effective_kv_layers = max(1, layer_pattern.count("*") * kv_loops)
+        kv_ratio = effective_kv_layers / float(max(1, num_layers * num_loops))
     expert_layout = (
         "packed_3d" if packed_hits > 0 else ("unpacked_2d" if unpacked_hits > 0 else "dense")
     )
@@ -713,6 +737,7 @@ def inspect_gguf_header(gguf_path: Path | str) -> dict[str, Any]:
         "arch": arch,
         "num_layers": num_layers,
         "num_loops": num_loops,
+        "effective_kv_layers": effective_kv_layers,
         "num_kv_heads": int(kv_heads) if isinstance(kv_heads, int) and kv_heads > 0 else 8,
         "head_dim": int(key_len) if isinstance(key_len, int) and key_len > 0 else 128,
         "kv_layer_ratio": float(kv_ratio),
@@ -784,26 +809,24 @@ def _specs_from_hf_config(cfg_path: Path) -> dict[str, Any] | None:
         or text_cfg.get("intermediate_size")
         or hidden * 4
     )
-    embd_params = 2.0 * vocab * hidden
-    attn_params = float(num_layers) * (
-        2.0 * hidden * hidden + 2.0 * hidden * num_kv_heads * head_dim
-    )
+    from sml.surgery.fit_planner import estimate_dense_and_kv_topology
+
+    tie_embd = bool(text_cfg.get("tie_word_embeddings", raw_cfg.get("tie_word_embeddings", False)))
+    embd_params = (1.0 if tie_embd else 2.0) * vocab * hidden
+    topo = estimate_dense_and_kv_topology(text_cfg, raw_cfg)
     if is_moe:
+        attn_params = float(num_layers) * (
+            2.0 * hidden * hidden + 2.0 * hidden * num_kv_heads * head_dim
+        )
         routed_params = float(num_layers) * float(num_experts) * 3.0 * hidden * moe_inter
         shared_params = float(num_layers) * 3.0 * hidden * min(dense_inter, moe_inter * 2)
         total_params = embd_params + attn_params + shared_params + routed_params
     else:
         routed_params = 0.0
-        total_params = embd_params + attn_params + float(num_layers) * 3.0 * hidden * dense_inter
+        total_params = embd_params + float(topo["dense_layer_params"])
 
-    layer_types = text_cfg.get("layer_types")
-    if isinstance(layer_types, list) and layer_types:
-        full_cnt = sum(1 for t in layer_types if "linear" not in str(t).lower())
-        kv_ratio = max(0.1, full_cnt / len(layer_types))
-    elif "linear_conv_kernel_dim" in text_cfg:
-        kv_ratio = 0.25
-    else:
-        kv_ratio = 1.0
+    kv_ratio = float(topo["kv_layer_ratio"])
+    effective_kv_layers = int(topo["effective_kv_layers"]) if kv_ratio == 1.0 else None
     ple_embed_dim = int(text_cfg.get("ple_embed_dim") or 0)
     ngram_base = int(text_cfg.get("ngram_vocab_size_base") or 0)
     ple_specs: dict[str, Any] = {}
@@ -822,6 +845,8 @@ def _specs_from_hf_config(cfg_path: Path) -> dict[str, Any] | None:
         "total_params_b": total_params / 1e9,
         "routed_params_b": routed_params / 1e9,
         "num_layers": num_layers,
+        "num_loops": int(topo["num_loops"]),
+        "effective_kv_layers": effective_kv_layers,
         "num_kv_heads": num_kv_heads,
         "head_dim": head_dim,
         "kv_layer_ratio": kv_ratio,
@@ -1024,6 +1049,12 @@ def build_llama_offload_plan(
         num_loops = max(1, int(spec.get("num_loops", 1) or 1))
 
     kv_layers = max(1, math.ceil(num_layers * kv_ratio))
+    raw_eff_kv = (gguf_meta if gguf_meta is not None else spec).get("effective_kv_layers")
+    eff_kv_layers = (
+        int(raw_eff_kv)
+        if isinstance(raw_eff_kv, int) and raw_eff_kv > 0
+        else (kv_layers * num_loops)
+    )
     total_ctx_tokens = eff_ctx * slots
     reserve_bytes = (1536 * _MIB) if resolved_backend in ("metal", "mlx") else (768 * _MIB)
     usable_bytes = max(256 * _MIB, int(eff_vram * _GIB) - reserve_bytes)
@@ -1035,9 +1066,7 @@ def build_llama_offload_plan(
         if profile_kv in _KV_BYTES_PER_ELEM:
             norm_kv = profile_kv
         elif resolved_backend == "metal":
-            f16_kv_bytes = int(
-                2 * kv_layers * num_kv_heads * head_dim * total_ctx_tokens * 2.0 * num_loops
-            )
+            f16_kv_bytes = int(2 * eff_kv_layers * num_kv_heads * head_dim * total_ctx_tokens * 2.0)
             fits_f16 = total_model_vram_bytes + f16_kv_bytes <= usable_bytes
             small_model = float(spec.get("total_params_b", 8.0)) < 30.0
             extra_headroom = total_model_vram_bytes + f16_kv_bytes <= usable_bytes - int(3.0 * _GIB)
@@ -1054,9 +1083,7 @@ def build_llama_offload_plan(
             "(gemma-4 #47); prefer --kv-quant f16 if memory permits."
         )
     kv_bpe = _KV_BYTES_PER_ELEM.get(norm_kv, 1.0625)
-    kv_cache_bytes = int(
-        2 * kv_layers * num_kv_heads * head_dim * total_ctx_tokens * kv_bpe * num_loops
-    )
+    kv_cache_bytes = int(2 * eff_kv_layers * num_kv_heads * head_dim * total_ctx_tokens * kv_bpe)
 
     hot_counts = strata_meta.get("hot_counts_by_layer") or {}
     edited_set = set(strata_meta.get("edited_layers") or recipe_selected_layers)

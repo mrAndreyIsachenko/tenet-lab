@@ -1283,6 +1283,66 @@ def _collect_findings(
     return findings
 
 
+def _collect_looped_findings(reader: Any, architecture: str) -> list[dict[str, str]]:
+    findings: list[dict[str, str]] = []
+    num_loops = _metadata_int(reader, f"{architecture}.num_loops") or 0
+    recurrent_layers = _metadata_int(reader, f"{architecture}.recurrent_layer_count") or 0
+    if num_loops <= 1 and recurrent_layers <= 0:
+        return findings
+
+    min_gate_bpw: float | None = None
+    min_attn_bpw: float | None = None
+    for tensor in getattr(reader, "tensors", None) or []:
+        name = str(tensor.name)
+        shape = getattr(tensor, "shape", ()) or ()
+        n_bytes = int(getattr(tensor, "n_bytes", 0) or 0)
+        n_elements = int(getattr(tensor, "n_elements", 0) or 0)
+        if n_elements <= 0:
+            continue
+        bpw = (float(n_bytes) * 8.0) / max(n_elements, 1)
+        is_gate = ("loop_" in name and name.endswith(".weight")) or name.endswith(
+            ("ssm_alpha.weight", "ssm_beta.weight", "state_update.weight")
+        )
+        if len(shape) >= 2 and n_elements >= 65536 and is_gate:
+            min_gate_bpw = bpw if min_gate_bpw is None else min(min_gate_bpw, bpw)
+        if any(
+            tok in name
+            for tok in (
+                ".attn_q.weight",
+                ".attn_k.weight",
+                ".attn_v.weight",
+                ".attn_output.weight",
+            )
+        ):
+            min_attn_bpw = bpw if min_attn_bpw is None else min(min_attn_bpw, bpw)
+
+    if min_gate_bpw is not None and min_gate_bpw < 7.8:
+        findings.append(
+            {
+                "severity": "WARN",
+                "code": "looped_gates_sub_q8",
+                "message": (
+                    f"Looped conditioning/state gates quantized to {min_gate_bpw:.2f} bpw; "
+                    "llama-imatrix skips ne[1]=1 loop vectors, keep "
+                    "loop_*/ssm_alpha/ssm_beta at Q8_0+ (tenet quant --loop-safe)."
+                ),
+            }
+        )
+    if min_attn_bpw is not None and min_attn_bpw < 4.0:
+        findings.append(
+            {
+                "severity": "WARN",
+                "code": "looped_anchor_sub_q4",
+                "message": (
+                    f"Looped model attention projection quantized to {min_attn_bpw:.2f} bpw "
+                    "(<4.0 bpw); sub-4-bit attention anchors compound worst-token "
+                    "probability flips across recurrence loops."
+                ),
+            }
+        )
+    return findings
+
+
 POISONED_OLLAMA_STOPS = frozenset(
     {
         "<think>",
@@ -1771,6 +1831,7 @@ def inspect_gguf_target(
     is_moe = roles["routed_experts"]["tensor_count"] > 0
     has_mtp_head = roles["mtp_nextn"]["tensor_count"] > 0
     architecture, block_count, context_length = _parse_metadata(reader)
+    looped_findings = _collect_looped_findings(reader, architecture)
     raw_template = _extract_chat_template(reader)
     chat_template, template_findings = _audit_chat_template(
         raw_template,
@@ -1782,6 +1843,7 @@ def inspect_gguf_target(
     findings = (
         ollama_findings
         + _collect_findings(roles, is_moe, has_mtp_head, resolved_file=resolved_files[0])
+        + looped_findings
         + template_findings
     )
     if any(item["severity"] == "CRITICAL" for item in findings):
@@ -1792,21 +1854,26 @@ def inspect_gguf_target(
         verdict = "PASS"
 
     has_engram_ple = roles["engram_ple"]["tensor_count"] > 0
-    engram_tensor_bytes = roles["engram_ple"]["tensor_bytes"]
+    ple_table_bytes = sum(
+        int(item["n_bytes"])
+        for item in role_tensors.get("engram_ple", [])
+        if "per_layer_token_embd" in str(item["name"]).lower()
+    )
+    offloadable_engram_bytes = (
+        ple_table_bytes if ple_table_bytes > 0 else int(roles["engram_ple"]["tensor_bytes"])
+    )
+    recommended_ot_flag: str | None = None
+    if has_engram_ple:
+        if ple_table_bytes > 0:
+            recommended_ot_flag = '-ot "per_layer_token_embd\\.weight=CPU"'
+        else:
+            recommended_ot_flag = '-ot "(engram|ngram|ple).*=CPU"'
     memory_fit: dict[str, Any] = {
         "total_weights_gib": round(total_bytes / (1024.0**3), 3),
-        "gpu_backbone_gib": round((total_bytes - engram_tensor_bytes) / (1024.0**3), 3),
-        "cpu_offloadable_engram_gib": roles["engram_ple"]["total_gib"],
-        "recommended_ot_flag": None,
+        "gpu_backbone_gib": round((total_bytes - offloadable_engram_bytes) / (1024.0**3), 3),
+        "cpu_offloadable_engram_gib": round(offloadable_engram_bytes / (1024.0**3), 3),
+        "recommended_ot_flag": recommended_ot_flag,
     }
-    if has_engram_ple:
-        if any(
-            "per_layer_token_embd" in str(item["name"])
-            for item in role_tensors.get("engram_ple", [])
-        ):
-            memory_fit["recommended_ot_flag"] = '-ot "per_layer_token_embd\\.weight=CPU"'
-        else:
-            memory_fit["recommended_ot_flag"] = '-ot "(engram|ngram|ple).*=CPU"'
     if vram_gib is not None:
         memory_fit["vram_budget_gib"] = float(vram_gib)
         memory_fit["kv_overhead_gib"] = 1.5

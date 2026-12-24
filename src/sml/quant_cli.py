@@ -147,7 +147,11 @@ def _layer_index(path: str) -> int | None:
 
 
 def build_tensor_type_args(
-    cka_recipe: dict[str, Any], target_quant: str, *, is_moe: bool = False
+    cka_recipe: dict[str, Any],
+    target_quant: str,
+    *,
+    is_moe: bool = False,
+    loop_safe: bool = False,
 ) -> list[str]:
     """Build ``--tensor-type`` CLI flags from a CKA recipe for a target quant."""
     target_quant_upper = target_quant.upper()
@@ -208,6 +212,28 @@ def build_tensor_type_args(
             )
     if bool(cka_recipe.get("has_ple")) and target_rank < QUANT_RANK["Q8_0"]:
         args.extend(["--tensor-type", "blk\\.[0-9]+\\.ple_.*=Q8_0"])
+    if (loop_safe or bool(cka_recipe.get("is_looped"))) and target_rank < QUANT_RANK["Q8_0"]:
+        existing = {arg for arg in args if not arg.startswith("--")}
+        loop_patterns = [
+            r"ssm_alpha\.weight=Q8_0",
+            r"ssm_beta\.weight=Q8_0",
+            r"loop_.*\.weight=Q8_0",
+            r"state_update\.weight=Q8_0",
+        ]
+        if target_rank <= QUANT_RANK["Q4_K_M"] and (
+            loop_safe or bool(cka_recipe.get("has_gdp_linear"))
+        ):
+            loop_patterns.extend(
+                [
+                    r"attn_v\.weight=Q5_K",
+                    r"attn_gate\.weight=Q5_K",
+                    r"ssm_out\.weight=Q5_K",
+                ]
+            )
+        for pattern in loop_patterns:
+            if pattern not in existing:
+                args.extend(["--tensor-type", pattern])
+                existing.add(pattern)
     return args
 
 
@@ -449,6 +475,8 @@ def _synthesize_cka_from_hf_config(
         "linear_attention" in layer_types or any(str(k).startswith("linear_") for k in eff)
     )
     has_ple = bool(eff.get("ple_layer_ids") or ())
+    num_loops = int(eff.get("n_recurrent_loops") or eff.get("num_loops") or 1)
+    n_rec = int(eff.get("n_recurrent_layers") or eff.get("recurrent_layer_count") or 0)
     num_experts = int(
         eff.get("num_experts") or eff.get("n_routed_experts") or eff.get("num_local_experts") or 0
     )
@@ -473,6 +501,9 @@ def _synthesize_cka_from_hf_config(
     }
     if has_ple:
         recipe["has_ple"] = True
+    if num_loops > 1 or n_rec > 0:
+        recipe["is_looped"] = True
+        recipe["has_gdp_linear"] = bool(has_linear)
     return recipe
 
 
@@ -606,6 +637,7 @@ def build_quant_plan(
     moe_override: bool | None = None,
     vlm_override: bool | None = None,
     quantize_bin: str = "llama-quantize",
+    loop_safe: bool = False,
 ) -> QuantPlan:
     """Build a deterministic ``gguf`` or ``mlx`` quantization plan."""
     bundle = resolve_quant_bundle(path_or_recipe)
@@ -619,7 +651,7 @@ def build_quant_plan(
 
     if backend == "gguf":
         quant_upper = target_quant.upper()
-        t_args = build_tensor_type_args(cka_recipe, quant_upper, is_moe=is_moe)
+        t_args = build_tensor_type_args(cka_recipe, quant_upper, is_moe=is_moe, loop_safe=loop_safe)
         resolved_in = (
             Path(input_gguf).expanduser()
             if input_gguf is not None

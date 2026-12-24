@@ -25,6 +25,7 @@ __all__ = [
     "RUNTIME_OVERHEAD_GIB",
     "build_fit_parser",
     "estimate_decode_tok_s",
+    "estimate_dense_and_kv_topology",
     "load_model_config_zero_download",
     "plan_hardware_fit",
     "render_fit_plan_table",
@@ -190,6 +191,8 @@ def load_model_config_zero_download(
 ) -> tuple[dict[str, Any], str]:
     """Load ``config.json`` without downloading weights; return ``(config, label)``."""
     raw = str(model_or_path).strip()
+    if raw.startswith("hf://"):
+        raw = raw[5:].strip("/")
     path = Path(raw).expanduser()
     if path.is_file():
         return json.loads(path.read_text(encoding="utf-8")), path.parent.name or raw
@@ -219,9 +222,20 @@ def load_model_config_zero_download(
             )
             readme = Path(readme_path).read_text(encoding="utf-8")
             match = re.search(r"^base_model:\s*([^\s]+)", readme, re.MULTILINE)
-            if not match:
-                raise exc
-            base_model = match.group(1).strip().strip("\"'")
+            if match:
+                base_model = match.group(1).strip().strip("\"'")
+            else:
+                candidates = re.findall(
+                    r"https://huggingface\.co/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)", readme
+                )
+                base_model = ""
+                for candidate in candidates:
+                    slug = candidate.rstrip(").,;")
+                    if slug.lower() != raw.lower() and not slug.lower().endswith("-gguf"):
+                        base_model = slug
+                        break
+                if not base_model:
+                    raise exc
             base_kwargs: dict[str, Any] = {"revision": revision} if revision else {}
             base_path = huggingface_hub.hf_hub_download(
                 repo_id=base_model, filename="config.json", **base_kwargs
@@ -284,6 +298,138 @@ def _first_int(configs: tuple[dict[str, Any], ...], keys: tuple[str, ...], defau
     return default
 
 
+def estimate_dense_and_kv_topology(
+    text_cfg: dict[str, Any], raw_cfg: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Estimate dense-layer params and effective KV-cache layer topology."""
+    rcfg = raw_cfg if isinstance(raw_cfg, dict) else {}
+    hidden = _int_setting(text_cfg, "hidden_size", 4096)
+    num_layers = _int_setting(text_cfg, "num_hidden_layers", 32)
+    num_heads = _int_setting(text_cfg, "num_attention_heads", 32)
+    num_kv_heads = _int_setting(text_cfg, "num_key_value_heads", num_heads)
+    head_dim = int(
+        text_cfg.get("head_dim")
+        or text_cfg.get("kv_channels")
+        or max(64, hidden // max(1, num_heads))
+    )
+    dense_inter = int(text_cfg.get("intermediate_size") or hidden * 4)
+
+    num_loops = max(
+        1,
+        _first_int(
+            (text_cfg, rcfg),
+            (
+                "num_loops",
+                "n_recurrent_loops",
+                "num_loop_steps",
+                "loop_steps",
+                "num_recurrent_steps",
+            ),
+            1,
+        ),
+    )
+    kv_mode = (
+        str(
+            text_cfg.get("recurrent_kv_cache_mode")
+            or rcfg.get("recurrent_kv_cache_mode")
+            or "per_loop"
+        )
+        .strip()
+        .lower()
+    )
+    kv_loops = 1 if kv_mode == "last_loop" else num_loops
+
+    def _is_full_kv_layer(t: Any) -> bool:
+        tag = str(t).strip().lower()
+        return (
+            bool(tag) and "linear" not in tag and tag not in {"mlp", "ffn", "mamba", "ssm", "conv"}
+        )
+
+    act = str(text_cfg.get("hidden_act") or rcfg.get("hidden_act") or "silu").strip().lower()
+    ffn_mult = (
+        2.0
+        if act in {"relu", "relu2", "gelu", "gelu_new", "gelu_fast", "gelu_pytorch_tanh"}
+        else 3.0
+    )
+    attn_per_layer = 2.0 * hidden * (num_heads * head_dim + num_kv_heads * head_dim)
+    layer_types = text_cfg.get("layer_types")
+    if not isinstance(layer_types, list):
+        layer_types = rcfg.get("layer_types")
+    is_split = isinstance(layer_types, list) and any(
+        str(t).strip().lower() in {"mlp", "ffn", "mamba", "ssm", "conv"} for t in layer_types
+    )
+
+    if is_split:
+        assert isinstance(layer_types, list)
+        mlp_cnt = sum(1 for t in layer_types if str(t).strip().lower() in {"mlp", "ffn"})
+        full_cnt = sum(1 for t in layer_types if _is_full_kv_layer(t))
+        lin_cnt = sum(1 for t in layer_types if "linear" in str(t).strip().lower())
+        n_v = _int_setting(text_cfg, "linear_num_value_heads", num_heads)
+        d_v = _int_setting(text_cfg, "linear_value_head_dim", head_dim)
+        n_k = _int_setting(text_cfg, "linear_num_key_heads", num_kv_heads)
+        d_k = _int_setting(text_cfg, "linear_key_head_dim", max(1, head_dim // 2))
+        hh = _int_setting(text_cfg, "linear_num_householder", 1)
+        conv_k = _int_setting(text_cfg, "linear_conv_kernel_dim", 4)
+        v_dim, k_dim = float(n_v * d_v), float(n_k * d_k)
+        lin_per_layer = float(hidden) * (
+            k_dim * (1.0 + hh) + v_dim * (2.0 + hh) + float(n_v) * (1.0 + hh)
+        ) + (k_dim * (1.0 + hh) + hh * v_dim) * float(conv_k)
+        dense_layer_params = (
+            mlp_cnt * ffn_mult * hidden * dense_inter
+            + full_cnt * attn_per_layer
+            + lin_cnt * lin_per_layer
+        )
+        cond_h = _first_int((text_cfg, rcfg), ("loop_conditioning_hidden_size",), 0)
+        if cond_h > 0:
+            rank = _first_int((text_cfg, rcfg), ("loop_adapter_rank",), cond_h)
+            n_in = _first_int((text_cfg, rcfg), ("n_input_layers", "input_layer_count"), 0)
+            cond_layers = max(0, num_layers - n_in)
+            dense_layer_params += cond_layers * (
+                3.0 * hidden * cond_h + 2.0 * hidden * rank + rank * cond_h
+            )
+    else:
+        dense_layer_params = float(num_layers) * (attn_per_layer + ffn_mult * hidden * dense_inter)
+
+    rec_start = _first_int((text_cfg, rcfg), ("n_input_layers", "input_layer_count"), 0)
+    rec_count = _first_int((text_cfg, rcfg), ("n_recurrent_layers", "recurrent_layer_count"), 0)
+    if isinstance(layer_types, list) and layer_types:
+        if len(layer_types) == num_layers and 0 < rec_count <= num_layers:
+            rec_end = min(num_layers, rec_start + rec_count)
+            non_rec_kv = sum(
+                1
+                for idx, t in enumerate(layer_types)
+                if (idx < rec_start or idx >= rec_end) and _is_full_kv_layer(t)
+            )
+            rec_kv = sum(1 for t in layer_types[rec_start:rec_end] if _is_full_kv_layer(t))
+            effective_kv_layers = max(1, non_rec_kv + rec_kv * kv_loops)
+            kv_layer_ratio = 1.0
+        elif is_split:
+            effective_kv_layers = max(
+                1, sum(1 for t in layer_types if _is_full_kv_layer(t)) * kv_loops
+            )
+            kv_layer_ratio = 1.0
+        else:
+            effective_kv_layers = int(num_layers) * int(kv_loops)
+            kv_layer_ratio = max(
+                0.1, sum(1 for t in layer_types if _is_full_kv_layer(t)) / len(layer_types)
+            )
+    else:
+        effective_kv_layers = int(num_layers) * int(kv_loops)
+        kv_layer_ratio = (
+            0.25
+            if ("linear_conv_kernel_dim" in text_cfg or "linear_key_head_dim" in text_cfg)
+            else 1.0
+        )
+
+    return {
+        "dense_layer_params": dense_layer_params,
+        "num_loops": num_loops,
+        "kv_loops": kv_loops,
+        "effective_kv_layers": effective_kv_layers,
+        "kv_layer_ratio": kv_layer_ratio,
+    }
+
+
 def plan_hardware_fit(
     model_or_path: str | Path,
     *,
@@ -339,15 +485,9 @@ def plan_hardware_fit(
     num_layers = _int_setting(text_cfg, "num_hidden_layers", 32)
     num_heads = _int_setting(text_cfg, "num_attention_heads", 32)
     num_kv_heads = _int_setting(text_cfg, "num_key_value_heads", num_heads)
-    num_loops = max(
-        1,
-        _first_int(
-            (text_cfg, raw_cfg),
-            ("num_loops", "num_loop_steps", "loop_steps", "num_recurrent_steps"),
-            1,
-        ),
-    )
-    effective_kv_layers = int(num_layers) * int(num_loops)
+    topo = estimate_dense_and_kv_topology(text_cfg, raw_cfg)
+    num_loops = int(topo["num_loops"])
+    effective_kv_layers = int(topo["effective_kv_layers"])
     head_dim = int(
         text_cfg.get("head_dim")
         or text_cfg.get("kv_channels")
@@ -399,9 +539,7 @@ def plan_hardware_fit(
             3.0 * hidden * float(moe_inter) + float(hidden)
         )
     else:
-        non_routed_params = embd_params + float(num_layers) * (
-            attn_per_layer + 3.0 * hidden * float(dense_inter)
-        )
+        non_routed_params = embd_params + float(topo["dense_layer_params"])
         per_expert_params = 0.0
 
     def _weights_gib(k: int, q: str) -> float:
@@ -412,14 +550,7 @@ def plan_hardware_fit(
             bits = (non_routed_params + float(k) * per_expert_params) * bpw
         return bits / 8.0 / _GIB
 
-    layer_types = text_cfg.get("layer_types")
-    if isinstance(layer_types, list) and layer_types:
-        full_attn = sum(1 for t in layer_types if "linear" not in str(t).lower())
-        kv_layer_ratio = max(0.1, full_attn / len(layer_types))
-    elif "linear_conv_kernel_dim" in text_cfg or "linear_key_head_dim" in text_cfg:
-        kv_layer_ratio = 0.25
-    else:
-        kv_layer_ratio = 1.0
+    kv_layer_ratio = float(topo["kv_layer_ratio"])
 
     kv_cache_per_slot_gib = (
         2.0

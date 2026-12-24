@@ -79,6 +79,11 @@ def _build_quant_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Strip incompatible 1D conv1d imatrix descriptors (llama.cpp #34062)",
     )
+    parser.add_argument(
+        "--loop-safe",
+        action="store_true",
+        help="Protect recurrent loop_*/ssm_alpha/ssm_beta gates (Q8_0) and GDP projections (Q5_K)",
+    )
     parser.add_argument("--quantize-bin", default="llama-quantize", help="llama-quantize binary")
     parser.add_argument("--moe", action=argparse.BooleanOptionalAction, default=None)
     parser.add_argument("--vlm", action=argparse.BooleanOptionalAction, default=None)
@@ -457,6 +462,7 @@ def _run_quant(argv: Sequence[str]) -> int:
             moe_override=args.moe,
             vlm_override=args.vlm,
             quantize_bin=args.quantize_bin,
+            loop_safe=bool(getattr(args, "loop_safe", False)),
         )
         if args.export_manifest is not None:
             manifest_payload = plan.mlx_manifest

@@ -1,0 +1,77 @@
+{
+  "experiment_id": "h19_dory2_4b_loopsafe_cka_gguf",
+  "date": "2026-12-24",
+  "upstream_model": "nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-BF16",
+  "upstream_gguf": "nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-GGUF",
+  "published_gguf_repo": "tenet-lab/Tenet-NVIDIA-Nemotron-Labs-Dory2.0-4B-LoopSafe-CKA-GGUF",
+  "llama_cpp_commit": "shan18/llama.cpp@c7a2009584dce855eb7dece379010e89f1ceb521",
+  "hardware": "Apple Silicon Metal (48 GiB unified RAM)",
+  "eval_corpus": "wikitext-2-raw/wiki.test.raw (16 chunks x 512 ctx, 4096 scored tokens)",
+  "calibration_corpus": "disjoint multi-domain wiki.train + code + math + XML tool_call (32 chunks x 512 ctx at dory2.num_loops=4)",
+  "upstream_bugs_found": [
+    {
+      "target": "nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-BF16/chat_template.jinja:145",
+      "pr_url": "https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-BF16/discussions/2",
+      "gguf_discussion_url": "https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-GGUF/discussions/1",
+      "code": "chat_template_python_bool_null_args"
+    },
+    {
+      "target": "ggml-org/llama.cpp#32766 (tools/imatrix/imatrix.cpp & src/llama-quant.cpp)",
+      "detail": "loop_condition has src1->ne[1] == 1 < 16 so llama-imatrix skips all 152 loop_gate/gamma/beta/adapter_gate tensors, and LLM_ARCH_DORY2 lacks ssm_alpha/ssm_beta/loop_* exclusions in llama-quant.cpp, dropping them to uncalibrated Q4_K (+44% Mean KLD)."
+    }
+  ],
+  "bf16_baseline": {
+    "size_gib": 7.67,
+    "bpw": 16.01,
+    "ppl_by_loops": {
+      "1": 14.0813,
+      "2": 13.4054,
+      "3": 13.2486,
+      "4": 13.1204
+    },
+    "mean_chunk_ppl_by_loops": {
+      "1": 14.024269,
+      "2": 13.348231,
+      "3": 13.192947,
+      "4": 13.064946
+    }
+  },
+  "arms": {
+    "stock_llama_cpp_q4_k_m_k4imatrix": {
+      "size_gib": 2.50,
+      "size_mib": 2561.58,
+      "bpw": 5.2204,
+      "by_loops": {
+        "1": {"mean_ppl": 14.151500, "delta_ppl": 0.127231, "mean_kld": 0.025402, "p99_kld": 0.219212, "max_kld": 1.008522, "max_dp_pct": 48.230, "same_top1_pct": 92.353},
+        "2": {"mean_ppl": 13.583282, "delta_ppl": 0.235051, "mean_kld": 0.026387, "p99_kld": 0.240029, "max_kld": 1.411788, "max_dp_pct": 30.707, "same_top1_pct": 92.353},
+        "3": {"mean_ppl": 13.441143, "delta_ppl": 0.248196, "mean_kld": 0.026558, "p99_kld": 0.237002, "max_kld": 1.318616, "max_dp_pct": 29.167, "same_top1_pct": 93.088},
+        "4": {"mean_ppl": 13.279193, "delta_ppl": 0.214247, "mean_kld": 0.026512, "p99_kld": 0.246373, "max_kld": 1.478585, "max_dp_pct": 28.285, "same_top1_pct": 93.088}
+      }
+    },
+    "maternion_q4_k_m": {
+      "size_gib": 2.57,
+      "size_mib": 2635.0,
+      "bpw": 5.36,
+      "chat_template_verdict": "WARN (chat_template_python_bool_null_args)",
+      "notable_sub_q4_tensors": ["blk.5.attn_q.weight (IQ3_XXS)", "blk.5.attn_k.weight (IQ3_XXS)", "22x blk.*.ffn_down.weight (IQ4_XS)"],
+      "by_loops": {
+        "1": {"mean_ppl": 14.166638, "delta_ppl": 0.142369, "mean_kld": 0.020292, "p99_kld": 0.199417, "max_kld": 0.983225, "max_dp_pct": 31.961, "same_top1_pct": 92.819},
+        "2": {"mean_ppl": 13.522286, "delta_ppl": 0.174055, "mean_kld": 0.018708, "p99_kld": 0.190215, "max_kld": 1.158546, "max_dp_pct": 33.974, "same_top1_pct": 94.461},
+        "3": {"mean_ppl": 13.353607, "delta_ppl": 0.160661, "mean_kld": 0.018321, "p99_kld": 0.187099, "max_kld": 1.187327, "max_dp_pct": 40.550, "same_top1_pct": 94.118},
+        "4": {"mean_ppl": 13.233671, "delta_ppl": 0.168725, "mean_kld": 0.018314, "p99_kld": 0.184761, "max_kld": 1.230312, "max_dp_pct": 45.491, "same_top1_pct": 94.265}
+      }
+    },
+    "tenet_gdp_loopsafe_cka_q4_k_m": {
+      "size_gib": 2.53,
+      "size_mib": 2590.75,
+      "bpw": 5.2798,
+      "chat_template_verdict": "PASS",
+      "by_loops": {
+        "1": {"mean_ppl": 14.172104, "delta_ppl": 0.147834, "mean_kld": 0.021004, "p99_kld": 0.205634, "max_kld": 0.892716, "max_dp_pct": 35.974, "same_top1_pct": 92.426},
+        "2": {"mean_ppl": 13.495271, "delta_ppl": 0.147040, "mean_kld": 0.019241, "p99_kld": 0.184437, "max_kld": 0.756625, "max_dp_pct": 35.975, "same_top1_pct": 93.015},
+        "3": {"mean_ppl": 13.325306, "delta_ppl": 0.132359, "mean_kld": 0.019259, "p99_kld": 0.189275, "max_kld": 1.165654, "max_dp_pct": 33.680, "same_top1_pct": 93.333},
+        "4": {"mean_ppl": 13.200155, "delta_ppl": 0.135209, "mean_kld": 0.019031, "p99_kld": 0.182000, "max_kld": 0.908735, "max_dp_pct": 27.889, "same_top1_pct": 94.069}
+      }
+    }
+  }
+}
