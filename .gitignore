@@ -81,6 +81,8 @@ results/h2h_heretic_v21/**/artifacts/
 !.env.example
 .harness/
 .pods/
+.agents/skills/*/SKILL.md
+.agents/rules/social-and-reddit-hygiene.md
 
 # Terraform & generated Ansible inventory
 .terraform/
