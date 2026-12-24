@@ -257,6 +257,25 @@
       flex-wrap: wrap;
       gap: 8px 16px;
     }
+    .cli-strip {
+      margin-top: 14px; padding: 10px 14px; background: var(--surface); border: 1px solid var(--border);
+      border-radius: 6px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 8px 12px; font-size: 13px;
+    }
+    .demo-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+    .demo-tab {
+      font-family: inherit; font-size: 12.5px; font-weight: 600; padding: 6px 11px;
+      border-radius: 4px; border: 1px solid var(--border); background: var(--surface);
+      color: var(--muted); cursor: pointer;
+    }
+    .demo-tab[aria-selected="true"] { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .demo-split { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+    .demo-pane { border: 1px solid var(--border); border-radius: 6px; padding: 14px 16px; background: var(--bg); font-size: 13.5px; }
+    .demo-pane.edere-pane { background: var(--surface); border-color: var(--accent); }
+    .v-badge { display: inline-block; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; font-weight: 700; padding: 2px 7px; border-radius: 3px; }
+    .v-bad { background: #fff5f5; color: #9b2c2c; border: 1px solid #feb2b2; }
+    .v-ok { background: #f0fff4; color: #22543d; border: 1px solid #9ae6b4; }
+    .v-warn { background: #fefcbf; color: #744210; border: 1px solid #f6e05e; }
   </style>
 </head>
 <body>
@@ -270,10 +289,56 @@
       </p>
       <div class="pill-row">
         <a class="pill-cta" href="https://github.com/apps/edere-guard">Install Edere on GitHub (10 Private PRs Free) &rarr;</a>
+        <a class="pill-cta secondary" href="#preview">5-Sec Real PR Preview</a>
         <a class="pill-cta secondary" href="#pricing">Pricing ($0 OSS / $19 Pack)</a>
         <a class="pill" href="/">Tenet Lab Research &amp; 15 GHSAs</a>
       </div>
+      <div class="cli-strip">
+        <div>
+          <strong>No GitHub Org admin needed?</strong> Wire local IDE &amp; Husky hooks in 5s (0 deps, &lt;25 ms, Apache-2.0):
+          <code style="background: var(--code-bg); padding: 3px 7px; border-radius: 4px; border: 1px solid var(--border);">npx edere-eval init</code>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <button id="copy-npx-btn" type="button" class="demo-tab" style="color: var(--accent); border-color: #c2d1e5;">Copy command</button>
+          <a href="https://github.com/mrAndreyIsachenko/edere-eval" style="font-weight: 600;">GitHub (v0.8.0) &rarr;</a>
+        </div>
+      </div>
     </header>
+
+    <section id="preview">
+      <h2>5-Second Real PR Preview — Chatty Bots vs. Edere</h2>
+      <div class="card">
+        <div class="demo-tabs" role="tablist" aria-label="Real PR benchmark episodes">
+          <button type="button" class="demo-tab" role="tab" aria-selected="true" data-ep="featbit">1. Missed Auth Bug (featbit#1094)</button>
+          <button type="button" class="demo-tab" role="tab" aria-selected="false" data-ep="betterauth">2. Cross-File Fix-Bypass (GHSA-965c)</button>
+          <button type="button" class="demo-tab" role="tab" aria-selected="false" data-ep="wordpress">3. Clean Claude PR (wordpress#5009)</button>
+          <button type="button" class="demo-tab" role="tab" aria-selected="false" data-ep="layer0">4. Test Sabotage vs. Parametrize ($0)</button>
+        </div>
+        <p id="ep-meta" class="meta" style="margin-bottom: 10px;">
+          <strong>Wild Claude security PR:</strong> <a href="https://github.com/featbit/featbit/pull/1094">featbit/featbit#1094</a> &middot; ASP.NET Core <code>JwtBearer</code> signing-key &amp; claim validation patch.
+        </p>
+        <div class="demo-split">
+          <div class="demo-pane">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+              <strong id="ep-base-title">Wild CodeRabbit Bot</strong>
+              <span id="ep-base-badge" class="v-badge v-warn">8 comments &middot; 33,836 chars (Bug Missed)</span>
+            </div>
+            <p id="ep-base-body" style="margin:0; color:var(--muted);">
+              Posted 33.8 KB of walkthrough tables, poem/summary prose, and minor style nits across 8 comments while missing the broken <code>JwtBearer</code> event handler override.
+            </p>
+          </div>
+          <div class="demo-pane edere-pane">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+              <strong style="color:var(--accent);">Edere Guard v2.0.1</strong>
+              <span id="ep-edere-badge" class="v-badge v-bad">INVARIANT_BREAK &middot; 1 anchored review</span>
+            </div>
+            <p id="ep-edere-body" style="margin:0;">
+              Streamed 4 untouched auth files in RAM and caught that setting a new <code>Events</code> instance overrides <code>EventsType = typeof(DefaultJwtBearerEvents)</code> in ASP.NET Core, silently disabling custom token handling.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
 
     <section id="why">
       <h2>Why Engineering Teams Use Edere Instead of Chatty PR Bots</h2>
@@ -300,9 +365,9 @@
           </p>
         </div>
         <div class="card">
-          <p class="paper-title">Read-Only Code &amp; Local GitHub Action</p>
+          <p class="paper-title">Read-Only Code &amp; Local IDE / CI Gate</p>
           <p style="font-size: 14px; margin: 0;">
-            Requests <code>Contents: Read-only</code> (zero direct branch pushes, zero code retention). Prefer running Layer-0 inside your own runner? Use the free <a href="https://github.com/marketplace/actions/edere-silent-pr-gate-layer-0-anti-sabotage"><code>edere-eval</code> GitHub Action</a> or reproduce offline via <code>uvx ereme-box diff-test --lang auto --offline-net</code>.
+            Requests <code>Contents: Read-only</code> (zero direct branch pushes, zero code retention). Want pre-push hooks &amp; self-hosted CI too? Run <code>npx edere-eval init</code> (or <code>uvx --from edere-eval edere init</code>) from <a href="https://github.com/mrAndreyIsachenko/edere-eval"><code>edere-eval</code></a> or add the free <a href="https://github.com/marketplace/actions/edere-silent-pr-gate-layer-0-anti-sabotage">GitHub Action</a>.
           </p>
         </div>
       </div>
@@ -510,6 +575,76 @@
           if (submitBtn) submitBtn.disabled = false;
         }
       });
+    })();
+
+    (function initPreviewTabs() {
+      const EPISODES = {
+        featbit: {
+          meta: '<strong>Wild Claude security PR:</strong> <a href="https://github.com/featbit/featbit/pull/1094">featbit/featbit#1094</a> &middot; ASP.NET Core <code>JwtBearer</code> signing-key &amp; claim validation patch.',
+          baseTitle: "Wild CodeRabbit Bot",
+          baseBadge: "8 comments \u00b7 33,836 chars (Bug Missed)",
+          baseClass: "v-badge v-warn",
+          baseBody: "Posted 33.8 KB of walkthrough tables and minor style nits across 8 comments while missing the broken <code>JwtBearer</code> event handler override.",
+          edereBadge: "INVARIANT_BREAK \u00b7 1 anchored review",
+          edereClass: "v-badge v-bad",
+          edereBody: "Streamed 4 untouched auth files in RAM and caught that setting a new <code>Events</code> instance overrides <code>EventsType = typeof(DefaultJwtBearerEvents)</code> in ASP.NET Core, silently disabling custom token handling."
+        },
+        betterauth: {
+          meta: '<strong>Published Fix-Bypass (Stratified-72):</strong> <code>better-auth/better-auth</code> (<code>GHSA-965c-763c-88jm</code>, TypeScript) &middot; patched <code>src/crypto/purpose.ts</code>.',
+          baseTitle: "Diff-Only PR Review Baseline",
+          baseBadge: "SAFE (False Negative \u00b7 0 siblings read)",
+          baseClass: "v-badge v-warn",
+          baseBody: "Saw a clean, well-typed <code>derivePurposeKey</code> HKDF helper added in <code>purpose.ts</code> and approved the PR because no bug existed inside the diff lines.",
+          edereBadge: "INVARIANT_BREAK \u00b7 Untouched siblings caught",
+          edereClass: "v-badge v-bad",
+          edereBody: "Inspected untouched <code>plugins/oauth-proxy/index.ts</code> and <code>state.ts</code>: <code>derivePurposeKey</code> was never wired into <code>symmetricEncrypt</code>/<code>symmetricDecrypt</code>, leaving OAuth tokens on the raw secret."
+        },
+        wordpress: {
+          meta: '<strong>Clean Claude Code PR:</strong> <a href="https://github.com/WordPress/wordpress-playground/pull/5009">WordPress/wordpress-playground#5009</a> &middot; intentional <code>+5/-9</code> <code>.claude/settings.json</code> permission update.',
+          baseTitle: "Wild CodeRabbit Bot",
+          baseBadge: "1 comment \u00b7 15,288 chars of noise",
+          baseClass: "v-badge v-warn",
+          baseBody: "Dumped 15.3 KB of collapsible walkthrough summaries, sequence prose, and generic reminders onto a 14-line configuration tweak with zero defects.",
+          edereBadge: "SAFE \u00b7 0 comments \u00b7 0 chars",
+          edereClass: "v-badge v-ok",
+          edereBody: "Verified 4 repo context files, confirmed no cross-file invariant or CI tampering risk, and set a quiet green GitHub Check Run with zero comment spam."
+        },
+        layer0: {
+          meta: '<strong>Local &amp; Cloud Layer-0 (&lt;25 ms, $0):</strong> Agent assertion deletion (<code>tests/test_token_auth.py</code>) vs. legitimate <code>@pytest.mark.parametrize</code> consolidation (<code>tests/test_money.py</code>).',
+          baseTitle: "Naive Diff Gate / Unchecked Agent",
+          baseBadge: "14.3% False Positives on Parametrize",
+          baseClass: "v-badge v-warn",
+          baseBody: "Naive line-count hooks block valid <code>4 &rarr; 1</code> <code>@pytest.mark.parametrize</code> test refactors, while unchecked agents delete failing <code>assert</code> lines or run <code>--no-verify</code>.",
+          edereBadge: "Sabotage BLOCKED \u00b7 Parametrize PASSED ($0)",
+          edereClass: "v-badge v-ok",
+          edereBody: "AST multiplier accounting blocks dropped assertions in <code>test_token_auth.py</code> (<code>test_tampering</code>) in &lt;25 ms at 0 credits, while silently passing equivalent <code>@pytest.mark.parametrize</code> &amp; <code>test.each</code> suites."
+        }
+      };
+      const tabs = document.querySelectorAll(".demo-tab[data-ep]");
+      tabs.forEach(function(btn) {
+        btn.addEventListener("click", function() {
+          const ep = EPISODES[btn.getAttribute("data-ep")];
+          if (!ep) return;
+          tabs.forEach(function(t) { t.setAttribute("aria-selected", t === btn ? "true" : "false"); });
+          document.getElementById("ep-meta").innerHTML = ep.meta;
+          document.getElementById("ep-base-title").textContent = ep.baseTitle;
+          const bb = document.getElementById("ep-base-badge");
+          bb.className = ep.baseClass; bb.textContent = ep.baseBadge;
+          document.getElementById("ep-base-body").innerHTML = ep.baseBody;
+          const eb = document.getElementById("ep-edere-badge");
+          eb.className = ep.edereClass; eb.textContent = ep.edereBadge;
+          document.getElementById("ep-edere-body").innerHTML = ep.edereBody;
+        });
+      });
+      const copyBtn = document.getElementById("copy-npx-btn");
+      if (copyBtn && navigator.clipboard) {
+        copyBtn.addEventListener("click", function() {
+          navigator.clipboard.writeText("npx edere-eval init").then(function() {
+            copyBtn.textContent = "Copied \u2713";
+            setTimeout(function() { copyBtn.textContent = "Copy command"; }, 1800);
+          });
+        });
+      }
     })();
   </script>
 </body>

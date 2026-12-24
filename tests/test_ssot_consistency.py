@@ -319,3 +319,12 @@ def test_edere_storefront_v2_contracts_match_ssot() -> None:
     assert "https://foundry.tenet-lab.org/api/v1/edere/unlock" in edere_html
     assert "Contents: Read-only" in edere_html
     assert "up to 5 pushes/PR included" in edere_html
+    assert "npx edere-eval init" in edere_html
+    assert "https://github.com/mrAndreyIsachenko/edere-eval" in edere_html
+    assert "uvx ereme-box diff-test" not in edere_html
+    for expected_ep in (
+        "featbit/featbit/pull/1094",
+        "GHSA-965c-763c-88jm",
+        "WordPress/wordpress-playground/pull/5009",
+    ):
+        assert expected_ep in edere_html
