@@ -886,7 +886,9 @@ def _run_completions(argv: Sequence[str]) -> int:
 def _dispatch_main(args_list: list[str]) -> int:
     """Dispatch a ``tenet`` argv list to its subcommand implementation."""
     if not args_list:
-        return _run_about([])
+        from sml.local_scan import run_local_scan_cli
+
+        return run_local_scan_cli()
     if args_list[0] == "advisory":
         return _run_advisory(args_list[1:])
     if args_list[0] == "inspect":

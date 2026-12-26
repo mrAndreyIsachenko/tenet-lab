@@ -53,7 +53,14 @@ def build_inspect_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "target",
+        nargs="?",
+        default=None,
         help="Local .gguf file path or Hugging Face repo ID (owner/repo)",
+    )
+    parser.add_argument(
+        "--hf-cache-dir",
+        default=None,
+        help="Override Hugging Face hub cache directory for zero-arg local scan",
     )
     parser.add_argument(
         "--file",
@@ -449,8 +456,25 @@ def _read_gguf(path: Path, gguf_mod: Any = None) -> Any:
                         contents=lambda v=sval: v,
                     )
                 elif vtype == 9:
+                    arr_val: Any = None
+                    if not key.startswith("tokenizer.") and pos + 12 <= map_size:
+                        elem_type = unpack_u32(mm, pos)[0]
+                        alen = unpack_u64(mm, pos + 4)[0]
+                        est = scalar_structs.get(elem_type)
+                        if (
+                            est is not None
+                            and alen <= 4096
+                            and pos + 12 + alen * est.size <= map_size
+                        ):
+                            arr_val = list(
+                                struct.unpack_from(
+                                    f"{endian}{alen}{_SCALAR_FMTS[elem_type]}", mm, pos + 12
+                                )
+                            )
                     pos = _skip_array(pos)
-                    fields[key] = types.SimpleNamespace(offset=entry_off, contents=lambda: None)
+                    fields[key] = types.SimpleNamespace(
+                        offset=entry_off, contents=lambda v=arr_val: v
+                    )
                 else:
                     raise ValueError(f"Unsupported GGUF metadata type {vtype}")
 
@@ -2021,6 +2045,23 @@ def render_inspect_report(report: dict[str, Any], console: Any) -> None:
 def run_inspect_cli(argv: Sequence[str]) -> int:
     """Execute ``tenet inspect`` and return 0, 1, or 78."""
     args = build_inspect_parser().parse_args(list(argv))
+    if args.target is None:
+        if args.fix_ollama or args.fix_template:
+            print(
+                "Error: --fix-ollama / --fix-template requires an explicit target",
+                file=sys.stderr,
+            )
+            return EX_CONFIG
+        from sml.local_scan import run_local_scan_cli
+
+        return run_local_scan_cli(
+            json_output=bool(args.json),
+            ollama_dir=args.ollama_dir,
+            hf_cache_dir=args.hf_cache_dir,
+            vram_gib=args.vram_gib,
+            require_tools=True if not argv else bool(args.require_tools) or True,
+            fail_on=args.fail_on,
+        )
     try:
         repair_info = None
         ollama_repair_info = None

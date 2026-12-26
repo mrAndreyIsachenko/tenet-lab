@@ -1,6 +1,8 @@
-# Tenet Lab (`tenet-lab`) — Declarative, Execution-Verified LLM Compaction & Weight Surgery
+# Tenet Lab (`tenet-lab`) — Instant GGUF / Ollama X-Ray, Hybrid-MoE Launcher & Declarative Model Compiler
 
-**A 3-floor model compiler built around the model itself: (1) Declarative Recipes (`tenet build tenet.toml` / `.yml`) that drive `~52%` streaming Sparse MoE compaction, `<think>` & filler subspace surgery, and `~4–35 MB` native `.gguf` / PEFT LoRA or `CKA-GGUF` / `MLX` / `FP8` export; (2) Disaggregated `Host-PLE` memory with custom CUDA/Metal kernels ([`tenet-lab/compact-moe`](https://huggingface.co/kernels/tenet-lab/compact-moe), [`tenet-lab/quant-snap-lancet`](https://huggingface.co/kernels/tenet-lab/quant-snap-lancet)) plus zero-PyTorch GGUF HTTP-Range X-ray & `<5 ms` header repair (`tenet inspect`); and (3) a Sandbox & `Paired-SAFE` verification gate (`0` router drift, FP8/Q4 crest `<= 3.20`, [`SecGym-Eval`](https://github.com/tenet-lab/SecGym-Eval) `0`-FP abstention).**
+**One zero-PyTorch command (`uvx tenet-lab`) scans your GPU/VRAM and local Ollama & Hugging Face GGUF cache in <2s — catching broken agentic `chat_template` tool-calling, poisoned Ollama `PARAMS` stop tokens, and over-quantized MoE routers/MTP heads, repairing 20 GB `.gguf` headers in-place in <5 ms, and printing exact hybrid VRAM/RAM `llama-server` flags (`--moe-cache-mib`, `-ot` CPU PLE/Engram, safe MTP).**
+
+Need the model itself to fit smaller hardware? **`tenet build tenet.toml`** compiles custom open-weight checkpoints end-to-end: (1) `~52%` streaming Sparse MoE compaction, `<think>` & filler subspace surgery, and `~4–35 MB` native `.gguf` / PEFT LoRA or `CKA-GGUF` / `MLX` / `FP8` export; (2) disaggregated `Host-PLE` memory with custom CUDA/Metal kernels ([`tenet-lab/compact-moe`](https://huggingface.co/kernels/tenet-lab/compact-moe), [`tenet-lab/quant-snap-lancet`](https://huggingface.co/kernels/tenet-lab/quant-snap-lancet)); and (3) a Sandbox & `Paired-SAFE` verification gate (`0` router drift, FP8/Q4 crest `<= 3.20`, [`SecGym-Eval`](https://github.com/tenet-lab/SecGym-Eval) `0`-FP abstention).
 
 [![PyPI](https://img.shields.io/pypi/v/tenet-lab.svg)](https://pypi.org/project/tenet-lab/)
 [![CI](https://github.com/mrAndreyIsachenko/tenet-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/mrAndreyIsachenko/tenet-lab/actions/workflows/ci.yml)
@@ -24,6 +26,9 @@
 ## 30-Second Quickstart — 5s Zero-PyTorch Plan & 1-Click Colab T4
 
 ```bash
+# Instant 0-arg local scan (0 GB downloaded, no PyTorch): auto-detect VRAM, X-ray local Ollama/HF GGUFs & print llama-server flags
+uvx tenet-lab
+
 # Path A — declarative plan in 5s (0 GB weights downloaded, no PyTorch):
 uvx --from tenet-lab tenet build --init compact-moe -o tenet.toml && uvx --from tenet-lab tenet build tenet.toml --dry-run
 

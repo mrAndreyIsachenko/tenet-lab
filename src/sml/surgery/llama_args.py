@@ -620,10 +620,10 @@ def _read_gguf_scalar(reader: Any, key: str) -> Any:
 
 def inspect_gguf_header(gguf_path: Path | str) -> dict[str, Any]:
     """Read exact tensor byte budgets from a GGUF header without loading weights."""
-    import gguf
+    from sml.inspect_cli import _read_gguf
 
     path = Path(gguf_path).expanduser()
-    reader = gguf.GGUFReader(str(path))
+    reader = _read_gguf(path)
     readers: list[Any] = [reader]
     shard_match = re.match(r"^(.*)-(\d{5})-of-(\d{5})\.gguf$", path.name, flags=re.IGNORECASE)
     if shard_match:
@@ -634,8 +634,8 @@ def inspect_gguf_header(gguf_path: Path | str) -> dict[str, Any]:
                 continue
             sibling = path.parent / f"{stem}-{idx:05d}-of-{total_shards:05d}.gguf"
             if sibling.is_file():
-                readers.append(gguf.GGUFReader(str(sibling)))
-    arch = str(_read_gguf_scalar(reader, gguf.Keys.General.ARCHITECTURE) or "")
+                readers.append(_read_gguf(sibling))
+    arch = str(_read_gguf_scalar(reader, "general.architecture") or "")
     embd_bytes = 0
     ple_bytes = 0
     fixed_layer_bytes = 0
@@ -1002,20 +1002,32 @@ def build_llama_offload_plan(
     )
     batch_size = int(profile_defaults.get("n_batch") or (256 if eff_vram <= 16.0 else 512))
 
+    default_slug = (
+        ("qwen4-16b-a3b" if eff_vram <= 16.5 else "qwen4-35b-a3b")
+        if (not target_str and resolved_gguf is None and resolved_strata is None)
+        else "35b-a3b"
+    )
     lookup_key = (
         target_str
         or str(strata_meta.get("model_name") or "")
         or str(strata_meta.get("base_model") or "")
-        or "35b-a3b"
+        or default_slug
     )
-    spec = _match_catalog_entry(lookup_key) or hf_cfg_specs or dict(TENET_SIZER_CATALOG["35b-a3b"])
+    spec = (
+        _match_catalog_entry(lookup_key) or hf_cfg_specs or dict(TENET_SIZER_CATALOG[default_slug])
+    )
     model_label = str(
         strata_meta.get("model_name")
         or (hf_cfg_specs or {}).get("model_id")
         or target_str
+        or (resolved_gguf.name if resolved_gguf is not None else "")
         or spec["model_id"]
     )
-    has_ple = bool((gguf_meta and gguf_meta.get("has_ple_engram")) or spec.get("has_ple_engram"))
+    has_ple = (
+        bool(gguf_meta.get("has_ple_engram"))
+        if gguf_meta is not None
+        else bool(spec.get("has_ple_engram"))
+    )
 
     if gguf_meta is not None:
         num_layers = int(gguf_meta["num_layers"])
@@ -1233,10 +1245,10 @@ def build_llama_offload_plan(
 
     lora_str = str(resolved_lora) if resolved_lora is not None else None
 
-    has_mtp = bool(
-        (gguf_meta and gguf_meta.get("has_mtp_head"))
-        or spec.get("has_mtp_head")
-        or "mtp" in model_label.lower()
+    has_mtp = (
+        bool(gguf_meta.get("has_mtp_head"))
+        if gguf_meta is not None
+        else bool(spec.get("has_mtp_head") or "mtp" in model_label.lower())
     )
     if draft_max is not None:
         effective_draft = max(0, int(draft_max))
