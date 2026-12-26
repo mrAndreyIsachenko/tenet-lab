@@ -100,7 +100,14 @@ def build_fit_parser() -> argparse.ArgumentParser:
         prog="tenet fit",
         description="Plan VRAM fit (and MoE expert compaction) without downloading weights.",
     )
-    parser.add_argument("model_or_path", help="HF repo id, config.json, or checkpoint directory")
+    parser.add_argument(
+        "model_or_path",
+        nargs="?",
+        default=None,
+        help=(
+            "HF repo id, config.json, or checkpoint directory (omit for auto-VRAM Qwen4 MoE fit)"
+        ),
+    )
     parser.add_argument("--vram", type=float, default=None, help="Override detected VRAM in GiB")
     parser.add_argument("--quant", default="Q4_K_M", help="Primary quant for the plan")
     parser.add_argument("--ctx-size", type=int, default=16384, help="Target context length")
@@ -431,7 +438,7 @@ def estimate_dense_and_kv_topology(
 
 
 def plan_hardware_fit(
-    model_or_path: str | Path,
+    model_or_path: str | Path | None = None,
     *,
     vram_gib: float | None = None,
     backend: str = "auto",
@@ -450,6 +457,10 @@ def plan_hardware_fit(
 
     if eff_vram <= 0:
         raise ValueError("effective VRAM must be positive")
+    if model_or_path is None or not str(model_or_path).strip():
+        auto_vram, _bk = detect_local_vram_gib(backend)
+        eff_v = float(vram_gib) if vram_gib is not None else auto_vram
+        model_or_path = "qwen4-16b-a3b" if eff_v <= 16.5 else "qwen4-35b-a3b"
     if ctx_size <= 0:
         raise ValueError("ctx_size must be positive")
     if kv_quant not in KV_BYTES_PER_ELEM:
