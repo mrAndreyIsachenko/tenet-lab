@@ -54,10 +54,18 @@ inputs:
     description: "CI exit gate level: 'none', 'verified', or 'candidate'."
     required: false
     default: "verified"
+  os-sandbox:
+    description: "OS-level sandbox mode for verification subprocesses ('auto', 'off', or 'require')."
+    required: false
+    default: "auto"
+  reattack:
+    description: "Run blind post-RED->GREEN re-attack refutation & 1-shot joint repair ('true', 'false', or empty for CLI default)."
+    required: false
+    default: ""
   version:
     description: "PyPI tenet-lab version constraint to install."
     required: false
-    default: ">=0.4.0"
+    default: ">=0.4.4"
 
 outputs:
   sarif-file:
@@ -91,6 +99,8 @@ runs:
         INPUT_POST_PR_REVIEW: ${{ inputs.post-pr-review }}
         INPUT_GITHUB_TOKEN: ${{ inputs.github-token }}
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_OS_SANDBOX: ${{ inputs.os-sandbox }}
+        INPUT_REATTACK: ${{ inputs.reattack }}
         INPUT_VERSION: ${{ inputs.version }}
       run: |
         set -euo pipefail
@@ -129,5 +139,13 @@ runs:
           ARGS+=(--scan-only)
         elif [ -n "$INPUT_API_BASE" ]; then
           ARGS+=(--api-base "$INPUT_API_BASE" --model "$INPUT_MODEL")
+        fi
+        if [ -n "$INPUT_OS_SANDBOX" ] && [ "$INPUT_OS_SANDBOX" != "auto" ]; then
+          ARGS+=(--os-sandbox "$INPUT_OS_SANDBOX")
+        fi
+        if [ "$INPUT_REATTACK" = "true" ]; then
+          ARGS+=(--reattack)
+        elif [ "$INPUT_REATTACK" = "false" ]; then
+          ARGS+=(--no-reattack)
         fi
         tenet audit "${ARGS[@]}"
