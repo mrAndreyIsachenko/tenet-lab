@@ -458,9 +458,7 @@ def plan_hardware_fit(
     if eff_vram <= 0:
         raise ValueError("effective VRAM must be positive")
     if model_or_path is None or not str(model_or_path).strip():
-        auto_vram, _bk = detect_local_vram_gib(backend)
-        eff_v = float(vram_gib) if vram_gib is not None else auto_vram
-        model_or_path = "qwen4-16b-a3b" if eff_v <= 16.5 else "qwen4-35b-a3b"
+        model_or_path = "qwen4-16b-a3b" if eff_vram <= 16.5 else "qwen4-35b-a3b"
     if ctx_size <= 0:
         raise ValueError("ctx_size must be positive")
     if kv_quant not in KV_BYTES_PER_ELEM:

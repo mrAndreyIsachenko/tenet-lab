@@ -94,7 +94,7 @@ def _gguf_tensor_bytes(path: Path) -> dict[str, tuple[str, tuple[int, ...], byte
 
 
 def test_version_matches_current_release() -> None:
-    assert sml.__version__ == "0.4.2"
+    assert sml.__version__ == "0.4.3"
 
 
 def test_inspect_healthy_moe_passes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

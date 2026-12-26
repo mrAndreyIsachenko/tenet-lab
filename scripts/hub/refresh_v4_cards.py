@@ -18,7 +18,7 @@ for _entry in (REPO_ROOT, REPO_ROOT / "src"):
         sys.path.insert(0, str(_entry))
 
 GITHUB_URL = "https://github.com/mrAndreyIsachenko/tenet-lab"
-PYPI_VERSION = "0.4.2"
+PYPI_VERSION = "0.4.3"
 GITHUB_STAR_BADGE = (
     "[![GitHub Stars](https://img.shields.io/github/stars/mrAndreyIsachenko/tenet-lab"
     "?style=social&label=Star%20tenet-lab)](https://github.com/mrAndreyIsachenko/tenet-lab)"

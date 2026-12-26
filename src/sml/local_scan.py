@@ -200,8 +200,13 @@ def scan_local_environment(
             }
         )
 
+    _rank = {"PASS": 0, "WARN": 1, "CRITICAL": 2}
     launch_command: str | None = None
-    for model in models:
+    hf_models = sorted(
+        [m for m in models if m.get("source") == "hf_cache"],
+        key=lambda m: _rank.get(str(m.get("verdict")), 3),
+    )
+    for model in hf_models:
         gguf_blob = model.get("gguf_blob")
         if not gguf_blob:
             continue
@@ -222,6 +227,13 @@ def scan_local_environment(
         except Exception:
             launch_command = None
         break
+    if launch_command is None:
+        ollama_models = sorted(
+            [m for m in models if m.get("source") == "ollama"],
+            key=lambda m: _rank.get(str(m.get("verdict")), 3),
+        )
+        if ollama_models:
+            launch_command = f"ollama run {ollama_models[0]['label']}"
 
     recommendations: list[dict[str, Any]] = []
     for slug in DEFAULT_FALLBACK_SLUGS:

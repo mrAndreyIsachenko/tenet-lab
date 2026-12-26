@@ -205,11 +205,11 @@ subcommands:
   fit          Zero-download VRAM & MoE expert sizer (no weights downloaded)
   compact      Stream-prune MoE experts; optional CKA-GGUF & Ollama Modelfile
   build        Declarative 3-stage model compiler (compact -> surgery -> verify)
-  advisory     Run advisory checks and recommendations
+  advisory     Sync 90-day PVR GHSA receipts into SSOT citation manifests
   quant        CKA-GGUF (--tensor-type) & Strata-MLX quantization
   llama-args   Auto-VRAM Strata hybrid VRAM/RAM offload flags
-  audit        Audit a tenet.inspector.v1 report
-  inspect      Inspect a checkpoint or report without loading weights
+  audit        Zero-torch 6-language AST security scanner & offline SecGym verifier
+  inspect      Zero-PyTorch GGUF/Ollama X-ray & <5 ms in-place template repair
   doctor       Diagnose the local tenet environment
   upgrade      Check for and install a newer tenet release
   completions  Emit shell completion scripts (bash/zsh/fish)

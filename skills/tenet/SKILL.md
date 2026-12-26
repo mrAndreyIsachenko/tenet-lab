@@ -24,6 +24,15 @@ Checks MoE router / `shared_expert` / MTP quantization bpw AND audits `tokenizer
 for tool-call support, unbalanced `<think>` tags, and SSTI/poisoning without downloading model
 weights (`0 GB` weights for Hugging Face repos).
 
+Run with no target to scan local Ollama manifests and Hugging Face GGUF caches, emitting
+zero-download recommendations, repair commands, and launch commands:
+
+```bash
+uvx tenet-lab
+# Equivalent explicit invocation:
+uvx --from tenet-lab tenet inspect --require-tools --json
+```
+
 Patch known Qwen3.6 / Gemma-4 chat-template bugs without touching tensor weights:
 
 ```bash
@@ -78,6 +87,10 @@ Always parse stdout as JSON (add `--json`) and branch on structured fields inste
 - **`tenet inspect`**
   - `verdict`: `"PASS"`, `"WARN"`, or `"CRITICAL"` from quantization + chat-template checks.
   - `findings`: list of `{severity, code, message}` items (`CRITICAL` for `router_overquantized` or `chat_template_poisoned`; `WARN` for `chat_template_no_tools`, `chat_template_unbalanced_think`, `chat_template_persona_or_bloat`, `shared_expert_low_bpw`, or `mtp_head_low_bpw`).
+  - Omitting `<target>` scans the local Ollama manifest and Hugging Face GGUF caches and emits
+    `schema_version: "tenet.local_scan.v1"` with `verdict`, `models`, `fix_commands`,
+    `launch_command` (`llama-server -m` for HF GGUF cache files or `ollama run <tag>` for
+    Ollama manifests), and zero-download `recommendations`.
   - Exit `0`: clean for the requested gates. Exit `1`: failing findings (or warnings when
     `--fail-on warn` / `--require-tools` is set).
 - **`tenet fit`**
