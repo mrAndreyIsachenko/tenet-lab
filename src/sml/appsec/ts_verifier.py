@@ -224,6 +224,21 @@ def _copy_repo(source: Path, dest: Path) -> None:
     shutil.copytree(source, dest, ignore=ignored, symlinks=False)
 
 
+def _build_sandbox_node_env(cwd: Path) -> dict[str, str]:
+    """Build a minimal secret-free environment for ``node --test`` verification."""
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+        "LC_ALL": "C",
+        "LANG": "C.UTF-8",
+        "HOME": str(cwd),
+        "TMPDIR": str(cwd),
+    }
+    for key in ("NODE_PATH", "SYSTEMROOT", "COMSPEC"):
+        if os.environ.get(key):
+            env[key] = os.environ[key]
+    return env
+
+
 def _run_node_test(cwd: Path, node_bin: str, test_file: str, timeout_sec: float) -> tuple[int, str]:
     argv = [
         node_bin,
@@ -241,6 +256,7 @@ def _run_node_test(cwd: Path, node_bin: str, test_file: str, timeout_sec: float)
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            env=_build_sandbox_node_env(cwd),
             start_new_session=True,
         )
         try:

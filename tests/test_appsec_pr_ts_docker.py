@@ -245,6 +245,26 @@ def test_ts_reproducer_fetch_is_rejected():
     assert issues
 
 
+def test_ts_verifier_scrubs_host_secret_env(tmp_path, monkeypatch):
+    from sml.appsec.ts_verifier import _NET_GUARD_MJS, _build_sandbox_node_env, _run_node_test
+
+    keys = ("GITHUB_TOKEN", "OPENROUTER_API_KEY", "TENET_AUDIT_API_KEY", "HF_TOKEN")
+    for k in keys:
+        monkeypatch.setenv(k, f"secret-{k}")
+    env = _build_sandbox_node_env(tmp_path)
+    assert all(k not in env for k in keys) and env["HOME"] == str(tmp_path)
+    if NODE_BIN is not None:
+        (tmp_path / "_net_guard.mjs").write_text(_NET_GUARD_MJS, encoding="utf-8")
+        (tmp_path / "env.test.ts").write_text(
+            'import test from "node:test"; import assert from "node:assert/strict";\n'
+            f'test("env", () => {{ for (const k of {json.dumps(list(keys))}) '
+            "assert.equal(process.env[k], undefined); });\n",
+            encoding="utf-8",
+        )
+        rc, out = _run_node_test(tmp_path, NODE_BIN, "env.test.ts", 15.0)
+        assert rc == 0, out
+
+
 @NODE_SKIP
 def test_ts_patch_breaking_baseline_reports_regressions(tmp_path):
     repo = _build_ts_repo(tmp_path)
