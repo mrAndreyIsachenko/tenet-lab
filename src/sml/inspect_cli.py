@@ -2059,7 +2059,7 @@ def run_inspect_cli(argv: Sequence[str]) -> int:
             ollama_dir=args.ollama_dir,
             hf_cache_dir=args.hf_cache_dir,
             vram_gib=args.vram_gib,
-            require_tools=True if not argv else bool(args.require_tools) or True,
+            require_tools=True if not argv else bool(args.require_tools),
             fail_on=args.fail_on,
         )
     try:

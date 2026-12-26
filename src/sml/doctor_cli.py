@@ -478,17 +478,18 @@ complete -c tenet -f
 _SUBCOMMAND_HELP = {
     "fit": "size VRAM and experts for a model",
     "compact": "compact a model",
-    "inspect": "inspect a model or dataset",
+    "build": "compile a declarative tenet.toml model recipe",
+    "inspect": "X-ray and repair GGUF headers or local Ollama manifests",
     "quant": "quantize weights",
     "llama-args": "print llama.cpp arguments",
     "print-gguf-args": "print GGUF conversion arguments",
-    "audit": "audit a model release",
+    "audit": "scan source trees for 6-language CWE sinks and verify patches",
     "advisory": "sync GHSA receipts and SSOT manifests under 90d PVR",
-    "lint": "lint a model hub entry",
+    "lint": "lint a JSONL SFT/DPO dataset",
     "doctor": "diagnose the local environment",
     "upgrade": "upgrade the tenet-lab package",
     "completions": "print shell completion scripts",
-    "about": "show build and version info",
+    "about": "display the Weights, Agents & Metal 5x5 Sator square",
 }
 
 

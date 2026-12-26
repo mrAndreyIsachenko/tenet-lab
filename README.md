@@ -104,7 +104,7 @@ tenet lint ./my_dataset.jsonl --json
 > **Security note:** repository PR gating now lives in [`Edere`](https://tenet-lab.org/edere.html); offline model evaluation uses `tenet audit`.
 
 <details>
-<summary><strong>More CLI workflows: Sator Square Umbrella (<code>v0.4.2</code>), Full MoE checkpoints, Host-PLE verifier &amp; hybrid VRAM planner</strong></summary>
+<summary><strong>More CLI workflows: Sator Square Umbrella (<code>v0.4.3</code>), Full MoE checkpoints, Host-PLE verifier &amp; hybrid VRAM planner</strong></summary>
 
 ```bash
 # Install Sator Square Umbrella (pulls ereme-box>=0.3.0 & edere-eval>=0.3.0 zero-dep companions)
@@ -438,7 +438,7 @@ M E T E R   -> meter-scan  (Web: Lighthouse-style Agent Web Readiness scanner)
 | **`EREME`** | [`ereme-box`](https://pypi.org/project/ereme-box/) | `ereme` | [mrAndreyIsachenko/ereme-box](https://github.com/mrAndreyIsachenko/ereme-box) | Executes untrusted patches inside zero-dirty ephemeral worktrees & Seatbelt profiles |
 | **`METER`** | [`meter-scan`](https://pypi.org/project/meter-scan/) | `meter` | [mrAndreyIsachenko/meter-scan](https://github.com/mrAndreyIsachenko/meter-scan) | Audits `robots.txt`, `llms.txt`, and DOM semantics for browser-agent readiness |
 
-*(Run `tenet` or `tenet about` in any terminal to view the live `G = Gᵀ` square directory.)*
+*(Run `tenet about` or `tenet square` in any terminal to view the live `G = Gᵀ` square directory.)*
 
 ---
 

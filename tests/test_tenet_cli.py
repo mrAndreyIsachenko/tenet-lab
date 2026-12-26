@@ -732,17 +732,18 @@ def test_headless_pareto_yes_autoselects_trial_and_prints_stderr_progress(
 
 def test_bare_tenet_and_about_render_symmetric_sator_square(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    import os
+    import subprocess
+    import sys
+
     from sml.sator_square import SQUARE_GRID, resolve_active_index
 
     empty_ollama = tmp_path / "ollama-models"
     empty_hf = tmp_path / "hf-cache"
     empty_ollama.mkdir()
     empty_hf.mkdir()
-    monkeypatch.setenv("OLLAMA_MODELS", str(empty_ollama))
-    monkeypatch.setenv("HF_HUB_CACHE", str(empty_hf))
 
     # Verify mathematical G = G^T symmetry of the 5x5 tooling square.
     for r in range(5):
@@ -752,9 +753,23 @@ def test_bare_tenet_and_about_render_symmetric_sator_square(
     assert resolve_active_index("retem-wire") == 0
     assert resolve_active_index("meter") == 4
 
-    assert tenet_cli.main([]) == 0
-    captured = capsys.readouterr()
-    out = captured.out + captured.err
+    src_root = str(Path(__file__).resolve().parents[1] / "src")
+    env = {
+        **os.environ,
+        "PYTHONPATH": src_root,
+        "OLLAMA_MODELS": str(empty_ollama),
+        "HF_HUB_CACHE": str(empty_hf),
+        "TENET_NO_UPDATE_CHECK": "1",
+    }
+    proc = subprocess.run(
+        [sys.executable, "-m", "sml.tenet_cli"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0
+    out = proc.stdout + proc.stderr
     assert "tenet-lab" in out
     assert "Qwen4" in out
 
