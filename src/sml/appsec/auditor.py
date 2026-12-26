@@ -21,7 +21,11 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from ..data.contrastive_gate import _SEARCH_REPLACE_RE, _apply_search_replace_hunks, unicode_words
+from ..data.contrastive_gate import (
+    _SEARCH_REPLACE_RE,
+    _apply_search_replace_hunks,
+    unicode_words,
+)
 from ..data.phase_segmenter import PhaseSegmenter
 from .os_sandbox import resolve_os_sandbox_backend, wrap_os_sandbox
 from .pr_review import (
@@ -40,6 +44,7 @@ from .scanner import (
 )
 from .ts_scanner import iter_ts_source_files
 from .ts_verifier import (
+    REATTACK_TRAILING_NOTE,
     build_ts_audit_prompt,
     build_ts_reattack_prompt,
     inspect_ts_test_safety,
@@ -315,21 +320,42 @@ def _slice_large_file_for_prompt(
     )
 
 
-def build_audit_prompt(candidate: SinkCandidate, file_source: str) -> str:
+def build_audit_prompt(
+    candidate: SinkCandidate,
+    file_source: str,
+    *,
+    include_patch: bool = True,
+) -> str:
     """Construct the closed-loop White-Box Source-to-Patch prompt for a candidate sink."""
     if is_ts_js_path(candidate.rel_path):
-        return build_ts_audit_prompt(candidate, file_source, _slice_large_file_for_prompt)
+        return build_ts_audit_prompt(
+            candidate, file_source, _slice_large_file_for_prompt, include_patch=include_patch
+        )
     mod_import = _module_import_from_rel_path(candidate.rel_path)
     bounded_src = _slice_large_file_for_prompt(
         file_source, candidate.start_line, candidate.end_line
+    )
+    remediation = (
+        ", and provide a minimal SEARCH/REPLACE remediation patch preserving all legitimate "
+        "behavior"
+        if include_patch
+        else ""
+    )
+    patch_block = (
+        "- Third, a `<patch>` (closed by `</patch>`) block containing one or more "
+        "SEARCH/REPLACE hunks formatted with `<<<<<<< SEARCH`, `=======`, and "
+        "`>>>>>>> REPLACE` lines, where each SEARCH block copies 5 to 10 exact consecutive "
+        "lines from `<file>` starting at `def " + f"{candidate.function_name}` so it matches "
+        "uniquely."
+        if include_patch
+        else ""
     )
     return (
         "You are a defensive White-Box AppSec engineer. Audit the Python module below "
         f"around `{candidate.function_name}` (lines {candidate.start_line}..{candidate.end_line}, "
         f"suspected {candidate.cwe_id} / {candidate.vuln_family}: {candidate.summary}), "
         "write an offline pytest reproducer test that imports the target module "
-        "(`AssertionError` before fix, passes after fix), and provide a minimal "
-        "SEARCH/REPLACE remediation patch preserving all legitimate behavior.\n\n"
+        "(`AssertionError` before fix, passes after fix)" + remediation + ".\n\n"
         f"Sandbox import path: `from {mod_import} import {candidate.function_name}`\n\n"
         + (
             f"<entrypoint>\n{candidate.entrypoint_snippet}\n</entrypoint>\n\n"
@@ -347,17 +373,14 @@ def build_audit_prompt(candidate: SinkCandidate, file_source: str) -> str:
         + "think>` block followed ONLY by "
         + "`<verdict>SAFE: <concise guard summary></verdict>` (no `<reproducer_test>` "
         + "or `<patch>`).\n"
-        "Output strictly three XML blocks in exact order with no surrounding prose and no "
-        "placeholder comments:\n"
+        + "Output strictly "
+        + ("three" if include_patch else "two")
+        + " XML blocks in exact order with no surrounding prose and no placeholder comments:\n"
         "- First, a `" + "<" + "think>` (closed by `" + "</" + "think>`) block with a concise "
         "root-cause trace (under 250 words).\n"
         f"- Second, a `<reproducer_test>` (closed by `</reproducer_test>`) block defining "
-        f"`def test_...` that imports `{mod_import}` and asserts the exploit is blocked.\n"
-        "- Third, a `<patch>` (closed by `</patch>`) block containing one or more "
-        "SEARCH/REPLACE hunks formatted with `<<<<<<< SEARCH`, `=======`, and "
-        "`>>>>>>> REPLACE` lines, where each SEARCH block copies 5 to 10 exact consecutive "
-        "lines from `<file>` starting at `def " + f"{candidate.function_name}` so it matches "
-        "uniquely."
+        f"`def test_...` that imports `{mod_import}` and asserts the exploit is blocked."
+        + ("\n" + patch_block if patch_block else "")
     )
 
 
@@ -365,32 +388,12 @@ def build_reattack_prompt(candidate: SinkCandidate, patched_src: str) -> str:
     """Blind post-RED->GREEN re-attack prompt (no original source or Stage-1 reasoning)."""
     if is_ts_js_path(candidate.rel_path):
         return build_ts_reattack_prompt(candidate, patched_src, _slice_large_file_for_prompt)
-    mod_import = _module_import_from_rel_path(candidate.rel_path)
-    bounded_src = _slice_large_file_for_prompt(
-        patched_src, candidate.start_line, candidate.end_line + 32
+    widened = replace(
+        candidate,
+        end_line=candidate.end_line + 32,
+        repo_precedent_snippet="",
     )
-    return (
-        "You are a defensive White-Box AppSec engineer performing a BLIND post-patch "
-        f"re-attack on `{candidate.function_name}` (lines {candidate.start_line}.."
-        f"{candidate.end_line}, {candidate.cwe_id} / {candidate.vuln_family}). A patch was "
-        "applied; try to bypass it with a sibling-prefix startswith without trailing separator, "
-        "symlink/dotdot normalization, URL/percent-encoding, a secondary branch, or null/type "
-        "coercion.\n\n"
-        f"Sandbox import path: `from {mod_import} import {candidate.function_name}`\n\n"
-        + (
-            f"<entrypoint>\n{candidate.entrypoint_snippet}\n</entrypoint>\n\n"
-            if candidate.entrypoint_snippet
-            else ""
-        )
-        + f'<file path="{candidate.rel_path}">\n{bounded_src}\n</file>\n\n'
-        + "Output a concise `"
-        + "<"
-        + "think>` block, followed by EITHER "
-        "`<verdict>NO_BYPASS: <guard reason></verdict>` if the patch blocks all bypass "
-        "variants, OR an offline `<reproducer_test>` block (closed by `</reproducer_test>`) "
-        "defining `def test_...` that imports the target and asserts a bypass succeeds on the "
-        "patched module (pytest)."
-    )
+    return build_audit_prompt(widened, patched_src, include_patch=False) + REATTACK_TRAILING_NOTE
 
 
 def build_joint_repair_prompt(
@@ -403,25 +406,29 @@ def build_joint_repair_prompt(
     bounded_patched = _slice_large_file_for_prompt(
         patched_1, candidate.start_line, candidate.end_line + 48
     )
+    mod_import = _module_import_from_rel_path(candidate.rel_path)
     return (
         "You are a defensive White-Box AppSec engineer. The previous patch for "
         f"`{candidate.function_name}` ({candidate.cwe_id} / {candidate.vuln_family}) in "
         "`" + candidate.rel_path + "` is still bypassable. Produce a single joint repair.\n\n"
-        f'<file path="{candidate.rel_path}">\n{bounded_patched}\n</file>\n\n'
-        f"<bypass_reproducer>\n{repro_2.rstrip()}\n</bypass_reproducer>\n\n"
-        f"<failure_trace>\n{failure_trace.strip()[:800]}\n</failure_trace>\n\n"
-        + "Output strictly a concise `"
-        + "<"
-        + "think>` block followed by a `<patch>` "
-        "block (closed by `</patch>`) containing SEARCH/REPLACE hunks formatted with "
-        "`<<<<<<< SEARCH`, `=======`, and `>>>>>>> REPLACE` lines. Each SEARCH block must "
-        "copy exact consecutive lines from `<file>` so it matches uniquely. The repaired code "
-        "must block both the initial exploit and `<bypass_reproducer>` with zero regressions."
+        f"Sandbox import path: `from {mod_import} import {candidate.function_name}`\n\n"
+        + f'<file path="{candidate.rel_path}">\n{bounded_patched}\n</file>\n\n'
+        + f"<bypass_reproducer>\n{repro_2.rstrip()}\n</bypass_reproducer>\n\n"
+        + f"<failure_trace>\n{failure_trace.strip()[:800]}\n</failure_trace>\n\n"
+        + "Output strictly two XML blocks in exact order with no surrounding prose and no "
+        "placeholder comments:\n"
+        "- First, a `" + "<" + "think>` (closed by `" + "</" + "think>`) block with a concise "
+        "root-cause trace (under 250 words).\n"
+        "- Second, a `<patch>` (closed by `</patch>`) block containing one or more "
+        "SEARCH/REPLACE hunks formatted with `<<<<<<< SEARCH`, `=======`, and "
+        "`>>>>>>> REPLACE` lines, where each SEARCH block copies 5 to 10 exact consecutive "
+        "lines from `<file>` so it matches uniquely. The repaired code must block both the "
+        "initial exploit and `<bypass_reproducer>` with zero regressions."
     )
 
 
 def _parse_reattack_repro(completion: str, candidate: SinkCandidate) -> str | None:
-    body = completion.split("</think>", 1)[1] if "</think>" in completion else completion
+    body = completion.rsplit("</think>", 1)[1] if "</think>" in completion else completion
     matches = [m for m in _REPRODUCER_RE.findall(body) if _strip_fence(m) not in {"", "..."}]
     if not matches:
         return None
@@ -458,7 +465,7 @@ def _parse_joint_repair_patch(
     original_source: str,
     patched_1: str,
 ) -> tuple[str | None, str]:
-    body = completion.split("</think>", 1)[1] if "</think>" in completion else completion
+    body = completion.rsplit("</think>", 1)[1] if "</think>" in completion else completion
     patch_matches = [m for m in _PATCH_RE.findall(body) if _strip_fence(m) not in {"", "..."}]
     if not patch_matches:
         return None, "missing_patch"
@@ -648,8 +655,16 @@ def openai_chat_generator(
         "presence_penalty": presence_penalty,
         "max_tokens": max_tokens,
     }
-    if "gemma" in model.lower():
+    model_lc = model.lower()
+    if "gemma" in model_lc or (
+        "qwen3" in model_lc
+        and any(h in api_base for h in ("127.0.0.1", "localhost", "tenet-model"))
+    ):
         req_body["chat_template_kwargs"] = {"enable_thinking": False}
+    if "qwen3" in model_lc and (
+        ":11434" in api_base or ":18434" in api_base or "ollama" in api_base.lower()
+    ):
+        req_body["reasoning_effort"] = "none"
     payload = json.dumps(req_body).encode("utf-8")
     req = urllib.request.Request(
         url,
@@ -657,6 +672,7 @@ def openai_chat_generator(
         headers={
             "Content-Type": "application/json",
             "Authorization": f"Bearer {api_key}",
+            "User-Agent": "tenet-lab/0.4",
         },
         method="POST",
     )
@@ -671,7 +687,7 @@ def openai_chat_generator(
         raise ValueError(f"Empty choices returned from {url}")
     msg = choices[0].get("message") or {}
     content = str(msg.get("content") or "")
-    reasoning = str(msg.get("reasoning_content") or "").strip()
+    reasoning = str(msg.get("reasoning_content") or msg.get("reasoning") or "").strip()
     if reasoning and "<think>" not in content and "<|channel>thought" not in content:
         return f"<think>{reasoning}</think>\n{content.lstrip()}"
     return content
@@ -928,7 +944,7 @@ def _copy_repo_filtered(src_target: Path, dst_dir: Path) -> list[str]:
 def _parse_completion_artifacts(
     completion: str, expected_rel_path: str, original_source: str
 ) -> tuple[str | None, str | None, str]:
-    post_cot = completion.split("</think>", 1)[1] if "</think>" in completion else completion
+    post_cot = completion.rsplit("</think>", 1)[1] if "</think>" in completion else completion
     repro_m = [m for m in _REPRODUCER_RE.findall(post_cot) if _strip_fence(m) not in {"", "..."}]
     patch_m = [m for m in _PATCH_RE.findall(post_cot) if _strip_fence(m) not in {"", "..."}]
     if not repro_m and not patch_m:

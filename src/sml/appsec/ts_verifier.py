@@ -9,6 +9,7 @@ import signal
 import subprocess
 import tempfile
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -106,6 +107,15 @@ if (typeof Module.registerHooks === "function") {
 
 _REPRO_NAME = "__tenet_repro__.test.ts"
 _BASELINE_LIMIT = 16
+REATTACK_TRAILING_NOTE = (
+    "\n\nPost-patch re-attack check: inspect `<file>` for residual fix-bypass vectors "
+    "(unparameterized secondary variables, sibling-directory prefix `startswith(base)` "
+    "without trailing separator, symlink/dotdot normalization, encoding, or secondary "
+    "branches). If `<file>` is completely guarded against all bypasses, you may emit "
+    "`<verdict>NO_BYPASS: <concise guard summary></verdict>` (or `<verdict>SAFE: ..."
+    "</verdict>`). If any bypass remains, emit `<reproducer_test>...</reproducer_test>` "
+    "asserting the bypass payload is blocked (failing with AssertionError on `<file>`)."
+)
 
 
 def is_ts_js_path(rel_path: str) -> bool:
@@ -176,17 +186,34 @@ def build_ts_audit_prompt(
     candidate: SinkCandidate,
     file_source: str,
     slice_fn: Callable[[str, int, int], str],
+    *,
+    include_patch: bool = True,
 ) -> str:
     """Prompt an engineer to write an offline ``node:test`` reproducer and TS patch."""
     bounded_src = slice_fn(file_source, candidate.start_line, candidate.end_line)
     import_path = "./" + candidate.rel_path.strip().lstrip("./")
+    remediation = (
+        ", and provide a minimal SEARCH/REPLACE remediation patch preserving all legitimate "
+        "behavior"
+        if include_patch
+        else ""
+    )
+    patch_block = (
+        "- Third, a `<patch>` (closed by `</patch>`) block containing one or more "
+        "SEARCH/REPLACE hunks formatted with `<<<<<<< SEARCH`, `=======`, and "
+        "`>>>>>>> REPLACE` lines, where each SEARCH block copies 5 to 10 exact consecutive "
+        f"lines from `<file>` starting at `{candidate.function_name}` so it matches uniquely."
+        if include_patch
+        else ""
+    )
     return (
         "You are a defensive White-Box AppSec engineer. Audit the TypeScript/JavaScript "
         f"module below around `{candidate.function_name}` (lines {candidate.start_line}.."
         f"{candidate.end_line}, suspected {candidate.cwe_id} / {candidate.vuln_family}: "
         f"{candidate.summary}), write an offline `node:test` reproducer that fails with an "
-        "`AssertionError` (`ERR_ASSERTION`) before the fix and passes after it, and provide a "
-        "minimal SEARCH/REPLACE remediation patch preserving all legitimate behavior.\n\n"
+        "`AssertionError` (`ERR_ASSERTION`) before the fix and passes after it"
+        + remediation
+        + ".\n\n"
         f"Sandbox import path: `{import_path}`\n\n"
         + (
             f"<entrypoint>\n{candidate.entrypoint_snippet}\n</entrypoint>\n\n"
@@ -204,19 +231,18 @@ def build_ts_audit_prompt(
         + "think>` block followed ONLY by "
         + "`<verdict>SAFE: <concise guard summary></verdict>` (no `<reproducer_test>` "
         + "or `<patch>`).\n"
-        "Output strictly three XML blocks in exact order with no surrounding prose and no "
-        "placeholder comments:\n"
+        "Output strictly "
+        + ("three" if include_patch else "two")
+        + " XML blocks in exact order with no surrounding prose and no placeholder comments:\n"
         "- First, a `" + "<" + "think>` (closed by `" + "</" + "think>`) block with a concise "
         "root-cause trace (under 250 words).\n"
         "- Second, a `<reproducer_test>` (closed by `</reproducer_test>`) block that imports "
         '`test` from `"node:test"` and `assert` from `"node:assert/strict"` '
         f'(with `import test from "node:test"; import assert from "node:assert/strict";`) '
-        f'and imports the target module via `import ... from "{import_path}";`, then '
-        "`await assert.rejects(...)` or `assert.throws(...)` to prove the exploit is blocked.\n"
-        "- Third, a `<patch>` (closed by `</patch>`) block containing one or more "
-        "SEARCH/REPLACE hunks formatted with `<<<<<<< SEARCH`, `=======`, and "
-        "`>>>>>>> REPLACE` lines, where each SEARCH block copies 5 to 10 exact consecutive "
-        f"lines from `<file>` starting at `{candidate.function_name}` so it matches uniquely."
+        f'and imports the target module via `import ... from "{import_path}";`, then uses '
+        "synchronous `assert.throws(() => ...)` for synchronous functions (or "
+        "`await assert.rejects(async () => ...)` ONLY for async/Promise functions) to prove "
+        "the exploit is blocked." + ("\n" + patch_block if patch_block else "")
     )
 
 
@@ -299,6 +325,26 @@ def _missing_package(output: str) -> str | None:
             if not spec.startswith(".") and not spec.startswith("/"):
                 return spec.split("/")[0]
     return None
+
+
+def _extract_tap_error_summary(output: str, fallback: str = "unknown_error") -> str:
+    """Extract the most informative failure line from Node TAP output."""
+    lines = [ln.strip() for ln in output.splitlines() if ln.strip()]
+    for idx, ln in enumerate(lines):
+        if ln in {"error: |-", "error: |", "error: >-", "error: >"} and idx + 1 < len(lines):
+            msg = lines[idx + 1]
+            code = next((c for c in lines[idx + 2 : idx + 6] if c.startswith("code:")), "")
+            return f"{msg} ({code})"[:200] if code else msg[:200]
+        if (
+            any(tok in ln for tok in ("Error", "error:", "ERR_", "Cannot find", "failed"))
+            and ln not in {"error: |-", "error: |"}
+            and not ln.startswith("not ok ")
+        ):
+            return ln[:200]
+    for ln in lines:
+        if not ln.startswith(("TAP version", "1..", "---", "...", "# Subtest")):
+            return ln[:200]
+    return lines[0][:200] if lines else fallback
 
 
 def _tap_pass_count(output: str) -> int:
@@ -385,8 +431,8 @@ def verify_ts_repo_patch_candidate(
         if red_rc == 0:
             return None, "red_reproducer_did_not_fail_with_assertion"
         if "ERR_ASSERTION" not in red_out and "AssertionError" not in red_out:
-            first = next((ln.strip() for ln in red_out.splitlines() if ln.strip()), "unknown_error")
-            return None, f"red_reproducer_runtime_error:{first[:200]}"
+            first = _extract_tap_error_summary(red_out, "unknown_error")
+            return None, f"red_reproducer_runtime_error:{first}"
         bad_markers = (
             "SyntaxError",
             "ERR_UNKNOWN_FILE_EXTENSION",
@@ -404,8 +450,8 @@ def verify_ts_repo_patch_candidate(
         if missing:
             return None, f"env_missing_dependency:{missing}"
         if green_rc != 0 or _tap_pass_count(green_out) < 1:
-            first = next((ln.strip() for ln in green_out.splitlines() if ln.strip()), "no_output")
-            return None, f"green_reproducer_failed_after_patch:{first[:200]}"
+            first = _extract_tap_error_summary(green_out, "no_output")
+            return None, f"green_reproducer_failed_after_patch:{first}"
 
         baseline_checked = 0
         regressions = 0
@@ -452,29 +498,10 @@ def build_ts_reattack_prompt(
     slice_fn: Callable[[str, int, int], str],
 ) -> str:
     """Blind post-patch bypass probe prompt (no original source or Stage-1 reasoning)."""
-    bounded_src = slice_fn(patched_src, candidate.start_line, candidate.end_line + 32)
-    import_path = "./" + candidate.rel_path.strip().lstrip("./")
+    widened = replace(candidate, end_line=candidate.end_line + 32, repo_precedent_snippet="")
     return (
-        "You are a defensive White-Box AppSec engineer performing a BLIND post-patch re-attack. "
-        f"A patch was applied around `{candidate.function_name}` (lines {candidate.start_line}.."
-        f"{candidate.end_line}, {candidate.cwe_id} / {candidate.vuln_family}). Try to bypass the "
-        "fix with a sibling-prefix `startsWith` without trailing separator, symlink/dotdot "
-        "normalization, URL/percent-encoding, secondary branch, or null/type coercion.\n\n"
-        f"Sandbox import path: `{import_path}`\n\n"
-        + (
-            f"<entrypoint>\n{candidate.entrypoint_snippet}\n</entrypoint>\n\n"
-            if candidate.entrypoint_snippet
-            else ""
-        )
-        + f'<file path="{candidate.rel_path}">\n{bounded_src}\n</file>\n\n'
-        + "Output a concise `"
-        + "<"
-        + "think>` block, followed by EITHER "
-        "`<verdict>NO_BYPASS: <guard reason></verdict>` if no bypass exists, OR an offline "
-        "`<reproducer_test>` block (closed by `</reproducer_test>`) using `node:test` and "
-        "`node:assert/strict` that imports the target via "
-        f'`import ... from "{import_path}";` and proves a bypass with `assert.throws`/'
-        "`await assert.rejects`."
+        build_ts_audit_prompt(widened, patched_src, slice_fn, include_patch=False)
+        + REATTACK_TRAILING_NOTE
     )
 
 
