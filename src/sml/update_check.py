@@ -19,7 +19,7 @@ CACHE_TTL_SECONDS = 86400
 FETCH_TIMEOUT_SECONDS = 0.75
 
 _SUPPRESS_ENV_KEYS = ("TENET_NO_UPDATE_CHECK", "DO_NOT_TRACK", "CI", "PYTEST_CURRENT_TEST")
-_SUPPRESS_SUBCOMMANDS = ("print-gguf-args", "upgrade", "completions")
+_SUPPRESS_SUBCOMMANDS = ("print-gguf-args", "upgrade", "completions", "audit", "inspect")
 _SUPPRESS_ARGS = ("--json", "--raw-args", "--non-interactive", "--version", "-V", "--help", "-h")
 _FALSY = ("", "0", "false", "no")
 
