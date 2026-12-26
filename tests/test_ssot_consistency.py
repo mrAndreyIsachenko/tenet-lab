@@ -328,3 +328,8 @@ def test_edere_storefront_v2_contracts_match_ssot() -> None:
         "WordPress/wordpress-playground/pull/5009",
     ):
         assert expected_ep in edere_html
+    assert "https://foundry.tenet-lab.org/api/v1/edere/public-pr-check" in edere_html
+    assert 'id="pr-check-form"' in edere_html
+    assert 'id="pr-url-input"' in edere_html
+    assert "featbit/featbit#1094" in edere_html
+    assert "GHSA-9x8x" in edere_html
