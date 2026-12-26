@@ -57,7 +57,7 @@ def _resolve_version(package: str = "tenet-lab") -> str:
     try:
         return pkg_version(package)
     except PackageNotFoundError:
-        return "0.4.3"
+        return "0.4.4"
 
 
 def probe_sator_companions() -> list[dict[str, object]]:

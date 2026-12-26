@@ -908,3 +908,19 @@ def test_build_audit_parser_os_sandbox_and_reattack_flags() -> None:
 
     ns_auto = parser.parse_args(["repo", "--os-sandbox", "auto"])
     assert ns_auto.os_sandbox == "auto"
+
+
+def test_github_action_manifest_exposes_os_sandbox_and_reattack_inputs() -> None:
+    """GitHub Action manifest wires sandbox, re-attack, and version defaults."""
+    manifest = yaml.safe_load((REPO_ROOT / "action.yml").read_text(encoding="utf-8"))
+    inputs = manifest["inputs"]
+    assert "os-sandbox" in inputs
+    assert "reattack" in inputs
+    assert inputs["os-sandbox"]["default"] == "auto"
+    assert inputs["version"]["default"] == ">=0.4.4"
+
+    run_steps = [step for step in manifest["runs"]["steps"] if "run" in step]
+    scripts = "\n".join(step["run"] for step in run_steps)
+    assert "--os-sandbox" in scripts
+    assert "--reattack" in scripts
+    assert "--no-reattack" in scripts
