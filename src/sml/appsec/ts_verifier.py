@@ -12,6 +12,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from .os_sandbox import wrap_os_sandbox
 from .scanner import SKIP_DIR_NAMES, SinkCandidate
 
 TS_JS_EXTENSIONS: frozenset[str] = frozenset({".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs"})
@@ -239,7 +240,13 @@ def _build_sandbox_node_env(cwd: Path) -> dict[str, str]:
     return env
 
 
-def _run_node_test(cwd: Path, node_bin: str, test_file: str, timeout_sec: float) -> tuple[int, str]:
+def _run_node_test(
+    cwd: Path,
+    node_bin: str,
+    test_file: str,
+    timeout_sec: float,
+    os_sandbox: str = "auto",
+) -> tuple[int, str]:
     argv = [
         node_bin,
         "--experimental-strip-types",
@@ -249,6 +256,7 @@ def _run_node_test(cwd: Path, node_bin: str, test_file: str, timeout_sec: float)
         "--test-reporter=tap",
         test_file,
     ]
+    argv = wrap_os_sandbox(argv, tmp_dir=cwd, allow_write_dirs=[cwd], os_sandbox=os_sandbox)
     try:
         proc = subprocess.Popen(
             argv,
@@ -342,6 +350,7 @@ def verify_ts_repo_patch_candidate(
     attempt_idx: int = 1,
     timeout_sec: float = 5.0,
     node_bin: str | Path | None = None,
+    os_sandbox: str = "auto",
 ) -> tuple[dict[str, Any] | None, str]:
     """Run the generated reproducer RED on the repo copy and GREEN on the patched copy."""
     node = resolve_sandbox_node_bin(node_bin)
@@ -367,7 +376,9 @@ def verify_ts_repo_patch_candidate(
             (root_dir / "_net_guard.mjs").write_text(_NET_GUARD_MJS, encoding="utf-8")
             (root_dir / _REPRO_NAME).write_text(repro_code, encoding="utf-8")
 
-        red_rc, red_out = _run_node_test(unpatched, node, _REPRO_NAME, timeout_sec)
+        red_rc, red_out = _run_node_test(
+            unpatched, node, _REPRO_NAME, timeout_sec, os_sandbox=os_sandbox
+        )
         missing = _missing_package(red_out)
         if missing:
             return None, f"env_missing_dependency:{missing}"
@@ -386,7 +397,9 @@ def verify_ts_repo_patch_candidate(
         if offending:
             return None, f"red_reproducer_runtime_error:{offending[0]}"
 
-        green_rc, green_out = _run_node_test(patched, node, _REPRO_NAME, timeout_sec)
+        green_rc, green_out = _run_node_test(
+            patched, node, _REPRO_NAME, timeout_sec, os_sandbox=os_sandbox
+        )
         missing = _missing_package(green_out)
         if missing:
             return None, f"env_missing_dependency:{missing}"
@@ -398,11 +411,15 @@ def verify_ts_repo_patch_candidate(
         regressions = 0
         for rel_test in _discover_baseline_tests(unpatched):
             test_path = rel_test
-            base_rc, base_out = _run_node_test(unpatched, node, test_path, timeout_sec)
+            base_rc, base_out = _run_node_test(
+                unpatched, node, test_path, timeout_sec, os_sandbox=os_sandbox
+            )
             if base_rc != 0:
                 continue
             baseline_checked += 1
-            patched_rc, _ = _run_node_test(patched, node, test_path, timeout_sec)
+            patched_rc, _ = _run_node_test(
+                patched, node, test_path, timeout_sec, os_sandbox=os_sandbox
+            )
             if patched_rc != 0:
                 regressions += 1
         if regressions:
@@ -427,3 +444,141 @@ def verify_ts_repo_patch_candidate(
         "attempt_used": attempt_idx,
     }
     return finding, ""
+
+
+def build_ts_reattack_prompt(
+    candidate: SinkCandidate,
+    patched_src: str,
+    slice_fn: Callable[[str, int, int], str],
+) -> str:
+    """Blind post-patch bypass probe prompt (no original source or Stage-1 reasoning)."""
+    bounded_src = slice_fn(patched_src, candidate.start_line, candidate.end_line + 32)
+    import_path = "./" + candidate.rel_path.strip().lstrip("./")
+    return (
+        "You are a defensive White-Box AppSec engineer performing a BLIND post-patch re-attack. "
+        f"A patch was applied around `{candidate.function_name}` (lines {candidate.start_line}.."
+        f"{candidate.end_line}, {candidate.cwe_id} / {candidate.vuln_family}). Try to bypass the "
+        "fix with a sibling-prefix `startsWith` without trailing separator, symlink/dotdot "
+        "normalization, URL/percent-encoding, secondary branch, or null/type coercion.\n\n"
+        f"Sandbox import path: `{import_path}`\n\n"
+        + (
+            f"<entrypoint>\n{candidate.entrypoint_snippet}\n</entrypoint>\n\n"
+            if candidate.entrypoint_snippet
+            else ""
+        )
+        + f'<file path="{candidate.rel_path}">\n{bounded_src}\n</file>\n\n'
+        + "Output a concise `"
+        + "<"
+        + "think>` block, followed by EITHER "
+        "`<verdict>NO_BYPASS: <guard reason></verdict>` if no bypass exists, OR an offline "
+        "`<reproducer_test>` block (closed by `</reproducer_test>`) using `node:test` and "
+        "`node:assert/strict` that imports the target via "
+        f'`import ... from "{import_path}";` and proves a bypass with `assert.throws`/'
+        "`await assert.rejects`."
+    )
+
+
+def verify_ts_reattack_bypass(
+    target_root: Path,
+    candidate: SinkCandidate,
+    patched_src: str,
+    repro_code: str,
+    *,
+    timeout_sec: float = 5.0,
+    node_bin: str | Path | None = None,
+    os_sandbox: str = "auto",
+) -> bool:
+    """Run a blind bypass reproducer against the patched tree; assertion failure = bypass."""
+    node = resolve_sandbox_node_bin(node_bin)
+    if node is None:
+        return False
+    repo_root = target_root if target_root.is_dir() else target_root.parent
+    with tempfile.TemporaryDirectory(prefix="tenet-ts-re-") as tmp:
+        patched = Path(tmp) / "patched"
+        try:
+            _copy_repo(repo_root, patched)
+        except OSError:
+            return False
+        patched_file = patched / candidate.rel_path
+        patched_file.parent.mkdir(parents=True, exist_ok=True)
+        patched_file.write_text(patched_src, encoding="utf-8")
+        (patched / "_net_guard.mjs").write_text(_NET_GUARD_MJS, encoding="utf-8")
+        (patched / _REPRO_NAME).write_text(repro_code, encoding="utf-8")
+        rc, out = _run_node_test(patched, node, _REPRO_NAME, timeout_sec, os_sandbox=os_sandbox)
+    if rc == 0 or _missing_package(out) is not None:
+        return False
+    if "ERR_ASSERTION" not in out and "AssertionError" not in out:
+        return False
+    bad_markers = ("SyntaxError", "ERR_UNKNOWN_FILE_EXTENSION", "ReferenceError", "TypeError")
+    return not any(marker in out for marker in bad_markers)
+
+
+def verify_ts_reattack_repair(
+    target_root: Path,
+    candidate: SinkCandidate,
+    original_source: str,
+    repro_1: str,
+    repro_2: str,
+    patched_src: str,
+    *,
+    timeout_sec: float = 5.0,
+    node_bin: str | Path | None = None,
+    os_sandbox: str = "auto",
+) -> bool:
+    """Accept joint repair only if RED(T1,S0), GREEN(T1,P2), GREEN(T2,P2), 0 regressions."""
+    node = resolve_sandbox_node_bin(node_bin)
+    if node is None:
+        return False
+    repo_root = target_root if target_root.is_dir() else target_root.parent
+    with tempfile.TemporaryDirectory(prefix="tenet-ts-jr-") as tmp:
+        tmp_root = Path(tmp)
+        unpatched = tmp_root / "unpatched"
+        patched = tmp_root / "patched"
+        try:
+            _copy_repo(repo_root, unpatched)
+            _copy_repo(repo_root, patched)
+        except OSError:
+            return False
+        patched_file = patched / candidate.rel_path
+        patched_file.parent.mkdir(parents=True, exist_ok=True)
+        patched_file.write_text(patched_src, encoding="utf-8")
+        for root_dir in (unpatched, patched):
+            (root_dir / "_net_guard.mjs").write_text(_NET_GUARD_MJS, encoding="utf-8")
+            (root_dir / _REPRO_NAME).write_text(repro_1, encoding="utf-8")
+        red_rc, red_out = _run_node_test(
+            unpatched, node, _REPRO_NAME, timeout_sec, os_sandbox=os_sandbox
+        )
+        bad_markers = ("SyntaxError", "ERR_UNKNOWN_FILE_EXTENSION", "ReferenceError", "TypeError")
+        if red_rc == 0 or _missing_package(red_out) is not None:
+            return False
+        if "ERR_ASSERTION" not in red_out and "AssertionError" not in red_out:
+            return False
+        if any(marker in red_out for marker in bad_markers):
+            return False
+        green_rc, green_out = _run_node_test(
+            patched, node, _REPRO_NAME, timeout_sec, os_sandbox=os_sandbox
+        )
+        if green_rc != 0 or _missing_package(green_out) is not None:
+            return False
+        if _tap_pass_count(green_out) < 1:
+            return False
+        (patched / _REPRO_NAME).write_text(repro_2, encoding="utf-8")
+        bypass_rc, bypass_out = _run_node_test(
+            patched, node, _REPRO_NAME, timeout_sec, os_sandbox=os_sandbox
+        )
+        if bypass_rc != 0 or _missing_package(bypass_out) is not None:
+            return False
+        if _tap_pass_count(bypass_out) < 1:
+            return False
+        for rel_test in _discover_baseline_tests(unpatched):
+            base_rc, _ = _run_node_test(
+                unpatched, node, rel_test, timeout_sec, os_sandbox=os_sandbox
+            )
+            if base_rc != 0:
+                continue
+            patched_rc, _ = _run_node_test(
+                patched, node, rel_test, timeout_sec, os_sandbox=os_sandbox
+            )
+            if patched_rc != 0:
+                return False
+    return True

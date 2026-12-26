@@ -887,3 +887,24 @@ def test_typescript_mcp_scanner_detects_vuln_tools_and_skips_guarded(
         assert key in found
         assert found[key]["exposure"] == "entrypoint"
     assert "safe_note" not in [c["function_name"] for c in payload["sink_candidates"]]
+
+
+def test_build_audit_parser_os_sandbox_and_reattack_flags() -> None:
+    """Parser supports explicit OS-sandbox modes and opt-in/out re-attack flags."""
+    from sml.audit_cli import build_audit_parser
+
+    parser = build_audit_parser()
+    ns_default = parser.parse_args(["repo"])
+    assert ns_default.os_sandbox == "auto"
+    assert ns_default.reattack is None
+
+    ns_off = parser.parse_args(["repo", "--os-sandbox", "off", "--no-reattack"])
+    assert ns_off.os_sandbox == "off"
+    assert ns_off.reattack is False
+
+    ns_req = parser.parse_args(["repo", "--require-os-sandbox", "--reattack"])
+    assert ns_req.os_sandbox == "require"
+    assert ns_req.reattack is True
+
+    ns_auto = parser.parse_args(["repo", "--os-sandbox", "auto"])
+    assert ns_auto.os_sandbox == "auto"

@@ -188,6 +188,28 @@ def build_audit_parser() -> argparse.ArgumentParser:
         default=os.environ.get("GITHUB_API_URL", "https://api.github.com"),
         help="GitHub API base URL (GitHub Enterprise compatible)",
     )
+    parser.add_argument(
+        "--os-sandbox",
+        choices=("auto", "off", "require"),
+        default=os.environ.get("TENET_AUDIT_OS_SANDBOX", "auto"),
+        help="OS-level sandbox backend for verification (auto/off/require)",
+    )
+    parser.add_argument(
+        "--require-os-sandbox",
+        dest="os_sandbox",
+        action="store_const",
+        const="require",
+        help="Require an OS-level sandbox backend (fail with EX_CONFIG otherwise)",
+    )
+    parser.add_argument(
+        "--reattack",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help=(
+            "Enable/disable blind post-RED->GREEN re-attack refutation gate with "
+            "1-shot joint repair (default: on for live LLM audits)"
+        ),
+    )
     return parser
 
 
@@ -282,8 +304,16 @@ def run_audit_cli(
             github_token=github_token,
             github_commit_sha=github_commit_sha,
             github_api_url=args.github_api_url,
+            os_sandbox=args.os_sandbox,
+            reattack=args.reattack,
         )
-    except (FileNotFoundError, ValueError, OSError, ConnectionError) as exc:
+    except (
+        FileNotFoundError,
+        ValueError,
+        OSError,
+        ConnectionError,
+        RuntimeError,
+    ) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return EX_CONFIG
 
