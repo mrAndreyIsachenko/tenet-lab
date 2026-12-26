@@ -17,12 +17,13 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from ..data.contrastive_gate import _SEARCH_REPLACE_RE, _apply_search_replace_hunks, unicode_words
 from ..data.phase_segmenter import PhaseSegmenter
+from .os_sandbox import resolve_os_sandbox_backend, wrap_os_sandbox
 from .pr_review import (
     build_github_pr_review_payload,
     filter_sinks_for_diff_and_baseline,
@@ -40,9 +41,12 @@ from .scanner import (
 from .ts_scanner import iter_ts_source_files
 from .ts_verifier import (
     build_ts_audit_prompt,
+    build_ts_reattack_prompt,
     inspect_ts_test_safety,
     is_ts_js_path,
     resolve_sandbox_node_bin,
+    verify_ts_reattack_bypass,
+    verify_ts_reattack_repair,
     verify_ts_repo_patch_candidate,
 )
 
@@ -115,6 +119,8 @@ class VerifiedFinding:
     baseline_repo_tests_checked: int
     regressions_count: int
     attempt_used: int
+    reattack_status: str = "not_run"
+    reattack_survived: bool | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -355,6 +361,271 @@ def build_audit_prompt(candidate: SinkCandidate, file_source: str) -> str:
     )
 
 
+def build_reattack_prompt(candidate: SinkCandidate, patched_src: str) -> str:
+    """Blind post-RED->GREEN re-attack prompt (no original source or Stage-1 reasoning)."""
+    if is_ts_js_path(candidate.rel_path):
+        return build_ts_reattack_prompt(candidate, patched_src, _slice_large_file_for_prompt)
+    mod_import = _module_import_from_rel_path(candidate.rel_path)
+    bounded_src = _slice_large_file_for_prompt(
+        patched_src, candidate.start_line, candidate.end_line + 32
+    )
+    return (
+        "You are a defensive White-Box AppSec engineer performing a BLIND post-patch "
+        f"re-attack on `{candidate.function_name}` (lines {candidate.start_line}.."
+        f"{candidate.end_line}, {candidate.cwe_id} / {candidate.vuln_family}). A patch was "
+        "applied; try to bypass it with a sibling-prefix startswith without trailing separator, "
+        "symlink/dotdot normalization, URL/percent-encoding, a secondary branch, or null/type "
+        "coercion.\n\n"
+        f"Sandbox import path: `from {mod_import} import {candidate.function_name}`\n\n"
+        + (
+            f"<entrypoint>\n{candidate.entrypoint_snippet}\n</entrypoint>\n\n"
+            if candidate.entrypoint_snippet
+            else ""
+        )
+        + f'<file path="{candidate.rel_path}">\n{bounded_src}\n</file>\n\n'
+        + "Output a concise `"
+        + "<"
+        + "think>` block, followed by EITHER "
+        "`<verdict>NO_BYPASS: <guard reason></verdict>` if the patch blocks all bypass "
+        "variants, OR an offline `<reproducer_test>` block (closed by `</reproducer_test>`) "
+        "defining `def test_...` that imports the target and asserts a bypass succeeds on the "
+        "patched module (pytest)."
+    )
+
+
+def build_joint_repair_prompt(
+    candidate: SinkCandidate,
+    patched_1: str,
+    repro_2: str,
+    failure_trace: str,
+) -> str:
+    """Request one joint SEARCH/REPLACE patch blocking both the initial exploit and bypass."""
+    bounded_patched = _slice_large_file_for_prompt(
+        patched_1, candidate.start_line, candidate.end_line + 48
+    )
+    return (
+        "You are a defensive White-Box AppSec engineer. The previous patch for "
+        f"`{candidate.function_name}` ({candidate.cwe_id} / {candidate.vuln_family}) in "
+        "`" + candidate.rel_path + "` is still bypassable. Produce a single joint repair.\n\n"
+        f'<file path="{candidate.rel_path}">\n{bounded_patched}\n</file>\n\n'
+        f"<bypass_reproducer>\n{repro_2.rstrip()}\n</bypass_reproducer>\n\n"
+        f"<failure_trace>\n{failure_trace.strip()[:800]}\n</failure_trace>\n\n"
+        + "Output strictly a concise `"
+        + "<"
+        + "think>` block followed by a `<patch>` "
+        "block (closed by `</patch>`) containing SEARCH/REPLACE hunks formatted with "
+        "`<<<<<<< SEARCH`, `=======`, and `>>>>>>> REPLACE` lines. Each SEARCH block must "
+        "copy exact consecutive lines from `<file>` so it matches uniquely. The repaired code "
+        "must block both the initial exploit and `<bypass_reproducer>` with zero regressions."
+    )
+
+
+def _parse_reattack_repro(completion: str, candidate: SinkCandidate) -> str | None:
+    body = completion.split("</think>", 1)[1] if "</think>" in completion else completion
+    matches = [m for m in _REPRODUCER_RE.findall(body) if _strip_fence(m) not in {"", "..."}]
+    if not matches:
+        return None
+    repro = _strip_fence(matches[-1])
+    if is_ts_js_path(candidate.rel_path):
+        issues = inspect_ts_test_safety(repro, expected_rel_path=candidate.rel_path)
+    else:
+        issues = inspect_test_ast_safety(repro, expected_rel_path=candidate.rel_path)
+    return None if issues else repro
+
+
+def _validate_repaired_source(rel_path: str, source: str) -> str:
+    if is_ts_js_path(rel_path):
+        if re.search(r"(?<![\w$.])(eval|new\s+Function)\s*\(", source):
+            return "patched_unsafe_call:eval"
+        return ""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError as exc:
+        return f"patched_syntax_error:{exc.msg}"
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id in {"__import__", "compile", "eval", "exec"}
+        ):
+            return f"patched_unsafe_call:{node.func.id}"
+    return ""
+
+
+def _parse_joint_repair_patch(
+    completion: str,
+    rel_path: str,
+    original_source: str,
+    patched_1: str,
+) -> tuple[str | None, str]:
+    body = completion.split("</think>", 1)[1] if "</think>" in completion else completion
+    patch_matches = [m for m in _PATCH_RE.findall(body) if _strip_fence(m) not in {"", "..."}]
+    if not patch_matches:
+        return None, "missing_patch"
+    patch_raw = _strip_fence(patch_matches[-1])
+    fw = _FILE_WRAP_RE.match(patch_raw)
+    if fw is not None:
+        p_path = fw.group(1).strip().lstrip("./")
+        if p_path != rel_path.strip().lstrip("./"):
+            return None, f"patch_target_mismatch:{p_path}"
+        patch_raw = _strip_fence(fw.group(2))
+    hunks: list[dict[str, str]] = []
+    for m in _SEARCH_REPLACE_RE.finditer(patch_raw):
+        search, replace = m.group(1), m.group(2)
+        if not search.strip() or search == replace:
+            continue
+        hunks.append({"search": search, "replace": replace})
+    if not hunks:
+        return None, "no_search_replace_hunks"
+    try:
+        patched_2 = _apply_search_replace_hunks(patched_1, hunks)
+    except ValueError:
+        if not all(original_source.count(h["search"]) == 1 for h in hunks):
+            return None, "search_replace_mismatch"
+        try:
+            patched_2 = _apply_search_replace_hunks(original_source, hunks)
+        except ValueError:
+            return None, "search_replace_mismatch"
+    unsafe = _validate_repaired_source(rel_path, patched_2)
+    if unsafe:
+        return None, unsafe
+    return patched_2, ""
+
+
+def _run_python_sandbox(
+    target_root: Path,
+    candidate: SinkCandidate,
+    patched_src: str,
+    repro_code: str,
+    *,
+    repro_code_2: str | None = None,
+    probe: bool = False,
+    timeout_sec: float = 5.0,
+    python_bin: str | Path | None = None,
+    os_sandbox: str = "auto",
+) -> tuple[dict[str, Any] | None, str]:
+    py_exec = resolve_sandbox_python_bin(target_root, python_bin)
+    with tempfile.TemporaryDirectory(prefix="tenet_audit_") as tmp_dir:
+        base = Path(tmp_dir)
+        repo_tests = [] if probe else _copy_repo_filtered(target_root, base / "unpatched")
+        _copy_repo_filtered(target_root, base / "patched")
+        patched_file = base / "patched" / candidate.rel_path
+        patched_file.parent.mkdir(parents=True, exist_ok=True)
+        patched_file.write_text(patched_src, encoding="utf-8")
+        (base / "reproducer.py").write_text(repro_code, encoding="utf-8")
+        if repro_code_2 is not None:
+            (base / "reproducer_2.py").write_text(repro_code_2, encoding="utf-8")
+        manifest: dict[str, Any] = {"repo_test_files": repo_tests}
+        if probe:
+            manifest["mode"] = "reattack_probe"
+        (base / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        (base / "_runner.py").write_text(_REPO_SANDBOX_RUNNER, encoding="utf-8")
+        runner_argv = wrap_os_sandbox(
+            [py_exec, "-B", "_runner.py"],
+            tmp_dir=base,
+            allow_write_dirs=[base],
+            os_sandbox=os_sandbox,
+        )
+        proc = subprocess.Popen(
+            runner_argv,
+            cwd=str(base),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env={
+                "LC_ALL": "C",
+                "LANG": "C.UTF-8",
+                "HOME": str(base),
+                "TMPDIR": str(base),
+                "FILE_EXPORT_DIR": str(base / "exports"),
+                "EXPORT_DIR": str(base / "exports"),
+                "OUTPUT_DIR": str(base / "exports"),
+                "DATA_DIR": str(base / "data"),
+                "PYTHONDONTWRITEBYTECODE": "1",
+                "PYTHONNOUSERSITE": "1",
+            },
+            start_new_session=True,
+        )
+        try:
+            stdout, _stderr = proc.communicate(timeout=timeout_sec)
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.communicate()
+            return None, "sandbox_timeout"
+        if proc.returncode != 0:
+            return None, f"sandbox_exit_{proc.returncode}"
+        try:
+            return json.loads(stdout.strip().splitlines()[-1]), ""
+        except (IndexError, ValueError):
+            return None, "sandbox_invalid_json"
+
+
+def _verify_python_joint_repair(
+    target_root: Path,
+    candidate: SinkCandidate,
+    repro_1: str,
+    repro_2: str,
+    patched_2: str,
+    *,
+    timeout_sec: float = 5.0,
+    python_bin: str | Path | None = None,
+    os_sandbox: str = "auto",
+) -> tuple[bool, str]:
+    res, err = _run_python_sandbox(
+        target_root,
+        candidate,
+        patched_2,
+        repro_1,
+        repro_code_2=repro_2,
+        timeout_sec=timeout_sec,
+        python_bin=python_bin,
+        os_sandbox=os_sandbox,
+    )
+    if res is None:
+        return False, err
+    red = res["red"]
+    green = res["green"]
+    green_2 = res.get("green_2") or {}
+    if not (red["total"] > 0 and red["assertion_failures"] >= 1 and red["other_errors"] == 0):
+        return False, "joint_red_failed"
+    if not (green["total"] > 0 and len(green["passed_names"]) == green["total"]):
+        return False, "joint_green_failed"
+    if not (
+        green_2.get("total", 0) > 0
+        and len(green_2.get("passed_names", [])) == green_2.get("total", 0)
+    ):
+        return False, "joint_green2_failed"
+    if int(res.get("regressions", 0)) > 0:
+        return False, f"repo_test_regressions:{res['regressions']}"
+    return True, ""
+
+
+def _combine_reproducers(repro_1: str, repro_2: str, rel_path: str) -> str:
+    if is_ts_js_path(rel_path):
+        return repro_1.rstrip() + "\n\n" + repro_2.rstrip() + "\n"
+    names = set(re.findall(r"(?m)^def (test_[A-Za-z0-9_]*)\s*\(", repro_1))
+    merged = repro_2
+    for name in sorted(names):
+        merged = re.sub(
+            rf"(?m)^def {re.escape(name)}\s*\(",
+            f"def test_reattack_{name[5:]}(",
+            merged,
+        )
+    return repro_1.rstrip() + "\n\n" + merged.rstrip() + "\n"
+
+
+def _render_unified_diff(rel_path: str, original: str, patched: str) -> str:
+    return "".join(
+        difflib.unified_diff(
+            original.splitlines(keepends=True),
+            patched.splitlines(keepends=True),
+            fromfile=f"a/{rel_path}",
+            tofile=f"b/{rel_path}",
+        )
+    )
+
+
 def openai_chat_generator(
     prompt: str,
     candidate_idx: int,
@@ -532,6 +803,7 @@ def _run_test_file(code_root, test_file, keep_mods, tmp_base, only_names=None):
         assertion_failures = 0
         other_errors = 0
         error_trace = ""
+        assertion_trace = ""
         missing_module = ""
         for name, fn in fns:
             kw = {}
@@ -541,8 +813,10 @@ def _run_test_file(code_root, test_file, keep_mods, tmp_base, only_names=None):
             try:
                 fn(**kw)
                 passed_names.append(name)
-            except AssertionError:
+            except AssertionError as exc:
                 assertion_failures += 1
+                if not assertion_trace:
+                    assertion_trace = _clean_trace(exc, sandbox_base, tmp_base)
             except Exception as exc:
                 other_errors += 1
                 if not error_trace:
@@ -555,6 +829,7 @@ def _run_test_file(code_root, test_file, keep_mods, tmp_base, only_names=None):
             "total": len(fns),
             "passed_names": passed_names,
             "assertion_failures": assertion_failures,
+            "assertion_trace": assertion_trace,
             "other_errors": other_errors,
             "error_trace": error_trace,
             "missing_module": missing_module,
@@ -568,6 +843,7 @@ def _run_test_file(code_root, test_file, keep_mods, tmp_base, only_names=None):
             "total": 0,
             "passed_names": [],
             "assertion_failures": 0,
+            "assertion_trace": "",
             "other_errors": 1,
             "error_trace": _clean_trace(exc, sandbox_base, tmp_base) if from_repo else "",
             "missing_module": (getattr(exc, "name", "") or "") if from_repo else "",
@@ -589,8 +865,16 @@ def main():
     patched = base / "patched"
     repro_path = base / "reproducer.py"
 
+    if cfg.get("mode") == "reattack_probe":
+        probe = _run_test_file(patched, base / "reproducer_2.py", keep, tmp_base)
+        print(json.dumps({"probe": probe}))
+        return
+
     red = _run_test_file(unpatched, repro_path, keep, tmp_base)
     green = _run_test_file(patched, repro_path, keep, tmp_base)
+    green_2 = None
+    if (base / "reproducer_2.py").is_file():
+        green_2 = _run_test_file(patched, base / "reproducer_2.py", keep, tmp_base)
 
     baseline_checked = 0
     regressions = 0
@@ -603,16 +887,15 @@ def main():
         p_res = _run_test_file(patched, patched / rel_test, keep, tmp_base, only_names=passing)
         regressions += len(passing - set(p_res["passed_names"]))
 
-    print(
-        json.dumps(
-            {
-                "red": red,
-                "green": green,
-                "baseline_checked": baseline_checked,
-                "regressions": regressions,
-            }
-        )
-    )
+    result = {
+        "red": red,
+        "green": green,
+        "baseline_checked": baseline_checked,
+        "regressions": regressions,
+    }
+    if green_2 is not None:
+        result["green_2"] = green_2
+    print(json.dumps(result))
 
 
 if __name__ == "__main__":
@@ -733,6 +1016,7 @@ def _verify_ts_candidate(
     attempt_idx: int = 1,
     timeout_sec: float = 5.0,
     node_bin: str | Path | None = None,
+    os_sandbox: str = "auto",
 ) -> tuple[VerifiedFinding | None, str]:
     """Run Node 22+ sandbox RED -> GREEN verification for one TS/JS candidate."""
     resolved_node = resolve_sandbox_node_bin(node_bin)
@@ -752,6 +1036,7 @@ def _verify_ts_candidate(
         attempt_idx=attempt_idx,
         timeout_sec=timeout_sec,
         node_bin=resolved_node,
+        os_sandbox=os_sandbox,
     )
     if payload is None:
         return None, err or "ts_verification_failed"
@@ -794,6 +1079,7 @@ def verify_repo_patch_candidate(
     timeout_sec: float = 5.0,
     python_bin: str | Path | None = None,
     node_bin: str | Path | None = None,
+    os_sandbox: str = "auto",
 ) -> tuple[VerifiedFinding | None, str]:
     """Verify one `<reproducer_test>` + `<patch>` candidate in an isolated repo copy."""
     if is_ts_js_path(candidate.rel_path):
@@ -805,6 +1091,7 @@ def verify_repo_patch_candidate(
             attempt_idx=attempt_idx,
             timeout_sec=timeout_sec,
             node_bin=node_bin,
+            os_sandbox=os_sandbox,
         )
 
     py_exec = resolve_sandbox_python_bin(target_root, python_bin)
@@ -814,56 +1101,17 @@ def verify_repo_patch_candidate(
     if repro_code is None or patched_src is None:
         return None, err
 
-    with tempfile.TemporaryDirectory(prefix="tenet_audit_") as tmp_dir:
-        base = Path(tmp_dir)
-        repo_tests = _copy_repo_filtered(target_root, base / "unpatched")
-        _copy_repo_filtered(target_root, base / "patched")
-
-        patched_file = base / "patched" / candidate.rel_path
-        patched_file.parent.mkdir(parents=True, exist_ok=True)
-        patched_file.write_text(patched_src, encoding="utf-8")
-
-        (base / "reproducer.py").write_text(repro_code, encoding="utf-8")
-        (base / "manifest.json").write_text(
-            json.dumps({"repo_test_files": repo_tests}), encoding="utf-8"
-        )
-        (base / "_runner.py").write_text(_REPO_SANDBOX_RUNNER, encoding="utf-8")
-
-        proc = subprocess.Popen(
-            [py_exec, "-B", "_runner.py"],
-            cwd=str(base),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            env={
-                "LC_ALL": "C",
-                "LANG": "C.UTF-8",
-                "HOME": str(base),
-                "TMPDIR": str(base),
-                "FILE_EXPORT_DIR": str(base / "exports"),
-                "EXPORT_DIR": str(base / "exports"),
-                "OUTPUT_DIR": str(base / "exports"),
-                "DATA_DIR": str(base / "data"),
-                "PYTHONDONTWRITEBYTECODE": "1",
-                "PYTHONNOUSERSITE": "1",
-            },
-            start_new_session=True,
-        )
-        try:
-            stdout, _stderr = proc.communicate(timeout=timeout_sec)
-        except subprocess.TimeoutExpired:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(proc.pid, signal.SIGKILL)
-            proc.communicate()
-            return None, "sandbox_timeout"
-
-        if proc.returncode != 0:
-            return None, f"sandbox_exit_{proc.returncode}"
-
-        try:
-            res = json.loads(stdout.strip().splitlines()[-1])
-        except (IndexError, ValueError):
-            return None, "sandbox_invalid_json"
+    res, run_err = _run_python_sandbox(
+        target_root,
+        candidate,
+        patched_src,
+        repro_code,
+        timeout_sec=timeout_sec,
+        python_bin=py_exec,
+        os_sandbox=os_sandbox,
+    )
+    if res is None:
+        return None, run_err
 
     red = res["red"]
     green = res["green"]
@@ -1181,6 +1429,8 @@ def classify_failure_bucket(reason: str) -> str:
         return "red_repro_not_failing"
     if reason == "green_reproducer_failed_after_patch":
         return "green_patch_incomplete"
+    if reason == "reattack_bypass_unfixed" or reason.startswith("reattack_bypass_unfixed"):
+        return "green_patch_incomplete"
     if reason.startswith("repo_test_regressions:"):
         return "functional_regression"
     return "sandbox_runtime_or_timeout"
@@ -1221,8 +1471,12 @@ def audit_repository(
     github_token: str | None = None,
     github_commit_sha: str | None = None,
     github_api_url: str = "https://api.github.com",
+    os_sandbox: str = "auto",
+    reattack: bool | None = None,
+    reattack_generator_fn: Callable[[str, int], str] | None = None,
 ) -> dict[str, Any]:
     """Scan a file/repo, verify patches in sandbox, and emit training-loop telemetry."""
+    isolation_backend = resolve_os_sandbox_backend(os_sandbox, scan_only=scan_only)
     target_path = Path(target).resolve()
     resolved_py = resolve_sandbox_python_bin(target_path, python_bin)
     if target_path.is_file():
@@ -1266,6 +1520,15 @@ def audit_repository(
             prompt, idx, api_base=api_base, model=model, api_key=api_key
         )
     )
+    effective_reattack = (not scan_only) and (
+        (generator_fn is None) if reattack is None else bool(reattack)
+    )
+    reattack_gen = reattack_generator_fn or gen
+    reattack_checked_count = 0
+    reattack_survived_count = 0
+    reattack_bypasses_caught = 0
+    reattack_repaired_count = 0
+    reattack_rejected_count = 0
 
     candidates_per_sink = max(1, int(candidates_per_sink))  # attempts per sink
     segmenter = PhaseSegmenter.for_format("think")
@@ -1320,9 +1583,113 @@ def audit_repository(
                     timeout_sec=timeout_sec,
                     python_bin=resolved_py,
                     node_bin=node_bin,
+                    os_sandbox=os_sandbox,
                 )
                 elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
                 latencies_ms.append(elapsed_ms)
+
+                if vf is not None and effective_reattack:
+                    reattack_checked_count += 1
+                    parsed_repro, patched_1, _perr = _parse_completion_artifacts(
+                        completion, sink.rel_path, original_source
+                    )
+                    repro_1 = parsed_repro or vf.reproducer_test
+                    repro_2: str | None = None
+                    bypass_trace = ""
+                    bypass_confirmed = False
+                    if patched_1 is not None:
+                        re_completion = reattack_gen(build_reattack_prompt(sink, patched_1), 100)
+                        repro_2 = _parse_reattack_repro(re_completion, sink)
+                        if repro_2 is not None:
+                            if is_ts_js_path(sink.rel_path):
+                                bypass_confirmed = verify_ts_reattack_bypass(
+                                    target_path,
+                                    sink,
+                                    patched_1,
+                                    repro_2,
+                                    timeout_sec=timeout_sec,
+                                    node_bin=node_bin,
+                                    os_sandbox=os_sandbox,
+                                )
+                            else:
+                                pres, _per = _run_python_sandbox(
+                                    target_path,
+                                    sink,
+                                    patched_1,
+                                    repro_1,
+                                    repro_code_2=repro_2,
+                                    probe=True,
+                                    timeout_sec=timeout_sec,
+                                    python_bin=resolved_py,
+                                    os_sandbox=os_sandbox,
+                                )
+                                probe = (pres or {}).get("probe") or {}
+                                bypass_confirmed = (
+                                    probe.get("total", 0) > 0
+                                    and probe.get("assertion_failures", 0) >= 1
+                                    and probe.get("other_errors", 0) == 0
+                                )
+                                bypass_trace = str(
+                                    probe.get("assertion_trace") or probe.get("error_trace") or ""
+                                )
+                    if not bypass_confirmed:
+                        reattack_survived_count += 1
+                        vf = replace(vf, reattack_status="survived", reattack_survived=True)
+                    else:
+                        reattack_bypasses_caught += 1
+                        repair_completion = reattack_gen(
+                            build_joint_repair_prompt(
+                                sink, patched_1 or "", repro_2 or "", bypass_trace
+                            ),
+                            101,
+                        )
+                        patched_2, _rerr = _parse_joint_repair_patch(
+                            repair_completion,
+                            sink.rel_path,
+                            original_source,
+                            patched_1 or "",
+                        )
+                        accepted = False
+                        if patched_2 is not None:
+                            if is_ts_js_path(sink.rel_path):
+                                accepted = verify_ts_reattack_repair(
+                                    target_path,
+                                    sink,
+                                    original_source,
+                                    repro_1,
+                                    repro_2 or "",
+                                    patched_2,
+                                    timeout_sec=timeout_sec,
+                                    node_bin=node_bin,
+                                    os_sandbox=os_sandbox,
+                                )
+                            else:
+                                accepted, _jr = _verify_python_joint_repair(
+                                    target_path,
+                                    sink,
+                                    repro_1,
+                                    repro_2 or "",
+                                    patched_2,
+                                    timeout_sec=timeout_sec,
+                                    python_bin=resolved_py,
+                                    os_sandbox=os_sandbox,
+                                )
+                        if accepted and patched_2 is not None:
+                            reattack_repaired_count += 1
+                            combined = _combine_reproducers(repro_1, repro_2 or "", sink.rel_path)
+                            vf = replace(
+                                vf,
+                                unified_diff=_render_unified_diff(
+                                    sink.rel_path, original_source, patched_2
+                                ),
+                                reproducer_test=combined,
+                                reattack_status="repaired",
+                                reattack_survived=True,
+                            )
+                        else:
+                            reattack_rejected_count += 1
+                            vf = None
+                            reason = "reattack_bypass_unfixed"
 
                 span = segmenter.segment_text(completion)
                 cot_w = len(unicode_words(span.deliberation_text))
@@ -1378,7 +1745,9 @@ def audit_repository(
                 cwe_fb = per_cwe_stats[sink.cwe_id]["failure_buckets"]
                 cwe_fb[bucket] = cwe_fb.get(bucket, 0) + 1
                 last_reason = reason
-                if reason.startswith(("verdict_safe:", "env_missing_dependency:")):
+                if reason.startswith(
+                    ("verdict_safe:", "env_missing_dependency:", "reattack_bypass_unfixed")
+                ):
                     break
                 if attempt + 1 < max_attempts and reason.startswith(
                     (
@@ -1421,6 +1790,13 @@ def audit_repository(
         }
 
     telemetry: dict[str, Any] = {
+        "isolation_backend": isolation_backend,
+        "reattack_enabled": effective_reattack,
+        "reattack_checked_count": reattack_checked_count,
+        "reattack_survived_count": reattack_survived_count,
+        "reattack_bypasses_caught": reattack_bypasses_caught,
+        "reattack_repaired_count": reattack_repaired_count,
+        "reattack_rejected_count": reattack_rejected_count,
         "files_scanned": files_scanned,
         "sinks_total": sink_total,
         "total_attempts": total_attempts,
