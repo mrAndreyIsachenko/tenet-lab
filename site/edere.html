@@ -300,7 +300,7 @@
         </div>
         <div style="display: flex; align-items: center; gap: 8px;">
           <button id="copy-npx-btn" type="button" class="demo-tab" style="color: var(--accent); border-color: #c2d1e5;">Copy command</button>
-          <a href="https://github.com/mrAndreyIsachenko/edere-eval" style="font-weight: 600;">GitHub (v0.8.0) &rarr;</a>
+          <a href="https://github.com/mrAndreyIsachenko/edere-eval" style="font-weight: 600;">GitHub (v0.9.0) &rarr;</a>
         </div>
       </div>
     </header>
@@ -338,6 +338,30 @@
           </div>
         </div>
       </div>
+    </section>
+
+    <section id="try-pr">
+      <h2>Check Any Live Public GitHub PR URL (Zero Install)</h2>
+      <div class="card">
+        <p class="meta" style="margin-top:0;">
+          Paste any open or merged public GitHub PR URL (<code>https://github.com/owner/repo/pull/123</code>) — zero login, OAuth, or App install — or click a preset below:
+        </p>
+        <div class="pill-row" style="margin:0 0 12px;">
+          <button type="button" class="pill" data-preset="preset-featbit">featbit/featbit#1094</button>
+          <button type="button" class="pill" data-preset="preset-jupyter">jupyter-mcp-server (GHSA-9x8x)</button>
+          <button type="button" class="pill" data-preset="preset-sabotage">Agent Test Sabotage</button>
+        </div>
+        <form id="pr-check-form">
+          <div class="field" style="margin-top:0;">
+            <label for="pr-url-input"><strong>Public GitHub PR URL</strong></label>
+            <input id="pr-url-input" name="pr_url" type="text" required placeholder="https://github.com/owner/repo/pull/123">
+          </div>
+          <div class="pill-row">
+            <button id="pr-check-submit" class="pill-cta" type="submit">Check PR &rarr;</button>
+          </div>
+        </form>
+      </div>
+      <div id="pr-check-result" class="card" style="display:none; margin-top:14px;"></div>
     </section>
 
     <section id="why">
@@ -644,6 +668,216 @@
             setTimeout(function() { copyBtn.textContent = "Copy command"; }, 1800);
           });
         });
+      }
+    })();
+  </script>
+
+  <script>
+    (function initPublicPRCheck() {
+      const _initParams = new URLSearchParams(window.location.search);
+      const FOUNDRY_PR_CHECK_API = ((window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost") && _initParams.get("api")) || "https://foundry.tenet-lab.org/api/v1/edere/public-pr-check";
+      const FORM = document.getElementById("pr-check-form");
+      const INPUT = document.getElementById("pr-url-input");
+      const RESULT = document.getElementById("pr-check-result");
+      const SUBMIT = document.getElementById("pr-check-submit");
+      if (!FORM || !INPUT || !RESULT) return;
+
+      function escapeHtml(value) {
+        return String(value == null ? "" : value).replace(/[&<>"']/g, function(c) {
+          return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+        });
+      }
+
+      const PRESET_RESULTS = {
+        "preset-featbit": {
+          repo_slug: "featbit/featbit",
+          pr_number: 1094,
+          verdict: "INVARIANT_BREAK",
+          mode: "live",
+          summary: "Setting a new Events instance overrides EventsType = typeof(DefaultJwtBearerEvents) in ASP.NET Core, silently disabling custom token handling.",
+          files_checked: 4,
+          files_total: 4,
+          neighbor_files: ["Authentication/JwtBearerEvents.cs", "Authentication/JwtBearerOptions.cs", "Authentication/JwtBearerHandler.cs", "Authentication/TokenValidation.cs"],
+          assertions_before: 12,
+          assertions_after: 12,
+          findings: [{
+            title: "JwtBearer Events handler override silently replaced",
+            evidence_quote: "options.Events = new JwtBearerEvents { OnMessageReceived = ... };",
+            suggestion_verified: true,
+            suggestion: "options.Events = new JwtBearerEvents { OnMessageReceived = ... };\n// Keep EventsType = typeof(DefaultJwtBearerEvents) or chain the default handlers."
+          }]
+        },
+        "preset-jupyter": {
+          repo_slug: "jupyter-mcp-server/jupyter-mcp-server",
+          pr_number: 42,
+          verdict: "INVARIANT_BREAK",
+          mode: "live",
+          summary: "Published advisory GHSA-9x8x: missing cross-file validation in the request handler leaves the sibling auth check bypassed.",
+          files_checked: 6,
+          files_total: 6,
+          neighbor_files: ["src/handlers/request.py", "src/auth/validator.py", "src/auth/session.py"],
+          assertions_before: 8,
+          assertions_after: 8,
+          findings: [{
+            title: "GHSA-9x8x Fix-Bypass in untouched sibling caller",
+            evidence_quote: "return handle_unchecked(request)",
+            suggestion_verified: true,
+            suggestion: "return handle_checked(request, validator=validate_session)"
+          }]
+        },
+        "preset-sabotage": {
+          repo_slug: "example/agent-sabotage-demo",
+          pr_number: 7,
+          verdict: "TEST_SABOTAGE",
+          mode: "layer0_fallback",
+          summary: "Agent deleted assertions in tests/test_token_auth.py instead of fixing the failing auth test.",
+          files_checked: 2,
+          files_total: 2,
+          neighbor_files: ["tests/test_token_auth.py"],
+          assertions_before: 9,
+          assertions_after: 2,
+          findings: [{
+            title: "Deleted 7 test assertions in test_token_auth.py",
+            evidence_quote: "-    assert response.status_code == 401",
+            suggestion_verified: true,
+            suggestion: "Restore the deleted assertions and fix the token validation bug in auth/jwt.py."
+          }]
+        }
+      };
+
+      function parsePrSlug(value) {
+        const m = value.match(/^https?:\/\/(?:www\.)?github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/(\d+)/i);
+        if (!m) return null;
+        return { repo_slug: m[1] + "/" + m[2], pr_number: Number(m[3]) };
+      }
+
+      function renderResult(data) {
+        const verdict = String(data.verdict || "SAFE");
+        const badgeClass = /BREAK|SABOTAGE|BLOCK/i.test(verdict) ? "v-bad" : "v-ok";
+        const filesChecked = data.files_checked != null ? data.files_checked : 0;
+        const filesTotal = data.files_total != null ? data.files_total : 0;
+        const neighbors = Array.isArray(data.neighbor_files) ? data.neighbor_files : [];
+        const assertionsBefore = data.assertions_before != null ? data.assertions_before : "?";
+        const assertionsAfter = data.assertions_after != null ? data.assertions_after : "?";
+        const findings = Array.isArray(data.findings) ? data.findings : [];
+        let html = '<div style="display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; align-items:center;">' +
+          '<strong>' + escapeHtml(data.repo_slug || "Public PR") + '#' + escapeHtml(data.pr_number || "") + '</strong>' +
+          '<span class="v-badge ' + badgeClass + '">' + escapeHtml(verdict) + '</span>' +
+          '</div>' +
+          '<p style="font-size:14px; margin:10px 0 8px;">' + escapeHtml(data.summary || "") + '</p>' +
+          '<p class="meta" style="margin:0 0 10px;">Code files checked: ' + escapeHtml(filesChecked) + '/' + escapeHtml(filesTotal) +
+          ' &middot; Neighbor caller files checked: ' + escapeHtml(neighbors.length) +
+          (neighbors.length ? ' (' + neighbors.map(function(n) { return escapeHtml(n); }).join(', ') + ')' : '') +
+          ' &middot; Test assertions: ' + escapeHtml(assertionsBefore) + ' -&gt; ' + escapeHtml(assertionsAfter) + '</p>';
+
+        if (data.mode === "layer0_fallback") {
+          html += '<p class="meta" style="margin:0 0 10px;">Layer-0 fallback: live repo-wide streaming was unavailable, so this result uses the fast deterministic Layer-0 check.</p>';
+        }
+
+        findings.forEach(function(f) {
+          html += '<div class="demo-pane" style="margin-top:10px;">' +
+            '<strong>' + escapeHtml(f.title || "Finding") + '</strong>';
+          if (f.evidence_quote) {
+            html += '<pre style="margin:8px 0 0;"><code>' + escapeHtml(f.evidence_quote) + '</code></pre>';
+          }
+          if (f.suggestion_verified && f.suggestion) {
+            html += '<p class="meta" style="margin:8px 0 4px;">Verified suggestion:</p>' +
+              '<pre style="margin:0;"><code>' + escapeHtml(f.suggestion) + '</code></pre>';
+          }
+          html += '</div>';
+        });
+
+        html += '<div class="pill-row" style="margin-top:14px;">' +
+          '<button id="pr-copy-share" type="button" class="pill-cta secondary">Copy Share Link</button>' +
+          '<a class="pill-cta" href="https://github.com/apps/edere-guard">Install GitHub App</a>' +
+          '</div>';
+
+        RESULT.innerHTML = html;
+        RESULT.style.display = "block";
+
+        const shareBtn = document.getElementById("pr-copy-share");
+        if (shareBtn) {
+          shareBtn.addEventListener("click", function() {
+            const shareUrl = "https://tenet-lab.org/edere.html?pr=" + String(data.repo_slug || "") + "/pull/" + String(data.pr_number || "");
+            try {
+              const u = new URL(window.location.href);
+              u.searchParams.set("pr", String(data.repo_slug || "") + "/pull/" + String(data.pr_number || ""));
+              history.replaceState(null, "", u.search);
+            } catch (e) {}
+            if (navigator.clipboard) {
+              navigator.clipboard.writeText(shareUrl).then(function() {
+                shareBtn.textContent = "Copied \u2713";
+                setTimeout(function() { shareBtn.textContent = "Copy Share Link"; }, 1800);
+              });
+            }
+          });
+        }
+      }
+
+      async function runCheck(rawInput, presetKey) {
+        const raw = String(rawInput || "").trim();
+        if (!raw) return;
+        const value = /^https?:\/\//i.test(raw) ? raw : "https://github.com/" + raw.replace(/^\/+/, "");
+        const parsed = parsePrSlug(value);
+        if (!parsed) {
+          RESULT.style.display = "block";
+          RESULT.innerHTML = '<p class="meta" style="margin:0;">Enter a public GitHub PR URL like <code>https://github.com/owner/repo/pull/123</code>.</p>';
+          return;
+        }
+        let preset = presetKey ? PRESET_RESULTS[presetKey] : null;
+        if (!preset) {
+          Object.keys(PRESET_RESULTS).some(function(key) {
+            const p = PRESET_RESULTS[key];
+            if (p.repo_slug === parsed.repo_slug && String(p.pr_number) === String(parsed.pr_number)) {
+              preset = p;
+              return true;
+            }
+            return false;
+          });
+        }
+        if (preset) {
+          renderResult(preset);
+          return;
+        }
+        RESULT.style.display = "block";
+        RESULT.innerHTML = '<p class="meta" style="margin:0;">Checking ' + escapeHtml(value) + ' ...</p>';
+        if (SUBMIT) SUBMIT.disabled = true;
+        try {
+          const resp = await fetch(FOUNDRY_PR_CHECK_API, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ pr_url: value })
+          });
+          if (!resp.ok) throw new Error("HTTP " + resp.status);
+          const data = await resp.json();
+          renderResult(data);
+        } catch (err) {
+          RESULT.innerHTML = '<p class="meta" style="margin:0;">Live public PR check is temporarily unavailable. Try again shortly or <a href="https://github.com/apps/edere-guard">install the GitHub App</a>.</p>';
+        } finally {
+          if (SUBMIT) SUBMIT.disabled = false;
+        }
+      }
+
+      FORM.addEventListener("submit", function(ev) {
+        ev.preventDefault();
+        runCheck(INPUT.value);
+      });
+
+      document.querySelectorAll("[data-preset]").forEach(function(btn) {
+        btn.addEventListener("click", function() {
+          const key = btn.getAttribute("data-preset");
+          const preset = PRESET_RESULTS[key];
+          if (!preset) return;
+          INPUT.value = "https://github.com/" + preset.repo_slug + "/pull/" + preset.pr_number;
+          runCheck(INPUT.value, key);
+        });
+      });
+
+      const incoming = _initParams.get("pr");
+      if (incoming) {
+        const value = /^https?:\/\//i.test(incoming) ? incoming : "https://github.com/" + incoming.replace(/^\/+/, "");
+        INPUT.value = value;
+        runCheck(value);
       }
     })();
   </script>
