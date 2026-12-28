@@ -374,3 +374,78 @@ def test_fix_ollama_and_fix_template_in_place_rehashes_gguf_cleanly(
     blob_bytes = blob_path.read_bytes()
     assert hashlib.sha256(blob_bytes).hexdigest() == model_digest[7:]
     assert blob_path.name == f"sha256-{hashlib.sha256(blob_bytes).hexdigest()}"
+
+
+def test_inspect_dory2_nvfp4_hybrid_scales_and_new_ggml_quants(tmp_path: Path) -> None:
+    import gguf
+    import numpy as np
+
+    from sml.inspect_cli import _BUILTIN_GGML_QUANTS
+
+    assert _BUILTIN_GGML_QUANTS[42] == ("Q2_0", (64, 18))
+    assert _BUILTIN_GGML_QUANTS[43] == ("F8_E4M3", (1, 1))
+    assert _BUILTIN_GGML_QUANTS[143] == ("PTQ1_0", (128, 28))
+
+    mixed_path = tmp_path / "dory2_nvfp4_mixed.gguf"
+    writer = gguf.GGUFWriter(str(mixed_path), "dory2")
+    writer.add_uint32("dory2.block_count", 2)
+    writer.add_uint32("dory2.num_loops", 4)
+    writer.add_uint32("dory2.recurrent_layer_count", 2)
+    writer.add_tensor(
+        "blk.0.loop_gamma.weight",
+        np.zeros((512, 144), dtype=np.uint8),
+        raw_dtype=gguf.GGMLQuantizationType.NVFP4,
+    )
+    writer.add_tensor("blk.0.loop_gamma.scale", np.array([0.125], dtype=np.float32))
+    writer.add_tensor(
+        "blk.1.loop_gamma.weight",
+        np.zeros((512, 256), dtype=np.uint16),
+        raw_dtype=gguf.GGMLQuantizationType.BF16,
+    )
+    writer.add_tensor(
+        "blk.0.ffn_down.weight",
+        np.zeros((512, 288), dtype=np.uint8),
+        raw_dtype=gguf.GGMLQuantizationType.NVFP4,
+    )
+    writer.add_tensor("blk.0.ffn_down.scale", np.array([0.25], dtype=np.float32))
+    writer.add_tensor(
+        "blk.0.attn_q.weight",
+        np.zeros((512, 288), dtype=np.uint8),
+        raw_dtype=gguf.GGMLQuantizationType.NVFP4,
+    )
+    writer.add_tensor("blk.0.attn_q.scale", np.array([0.25], dtype=np.float32))
+    writer.write_header_to_file()
+    writer.write_kv_data_to_file()
+    writer.write_tensors_to_file()
+    writer.close()
+
+    rep = inspect_gguf_target(mixed_path)
+    assert rep["verdict"] == "PASS"
+    assert rep["findings"] == []
+    ffn = rep["roles"]["dense_ffn"]
+    assert ffn["tensor_count"] == 1
+    assert ffn["quant_types"] == ["NVFP4"]
+    assert ffn["avg_bpw"] == 4.5
+    assert ffn["max_bpw"] == 4.5
+    assert ffn["tensor_bytes"] == 512 * 288 + 4
+
+    uniform_path = tmp_path / "dory2_nvfp4_uniform.gguf"
+    uwriter = gguf.GGUFWriter(str(uniform_path), "dory2")
+    uwriter.add_uint32("dory2.block_count", 1)
+    uwriter.add_uint32("dory2.num_loops", 4)
+    uwriter.add_uint32("dory2.recurrent_layer_count", 1)
+    uwriter.add_tensor(
+        "blk.0.loop_gamma.weight",
+        np.zeros((512, 144), dtype=np.uint8),
+        raw_dtype=gguf.GGMLQuantizationType.NVFP4,
+    )
+    uwriter.add_tensor("blk.0.loop_gamma.scale", np.array([0.125], dtype=np.float32))
+    uwriter.write_header_to_file()
+    uwriter.write_kv_data_to_file()
+    uwriter.write_tensors_to_file()
+    uwriter.close()
+
+    urep = inspect_gguf_target(uniform_path)
+    assert urep["verdict"] == "WARN"
+    assert [f["code"] for f in urep["findings"]] == ["looped_gates_sub_q8"]
+    assert "uniform NVFP4" in urep["findings"][0]["message"]

@@ -266,7 +266,16 @@ _BUILTIN_GGML_QUANTS: dict[int, tuple[str, tuple[int, int]]] = {
     39: ("MXFP4", (32, 17)),
     40: ("NVFP4", (64, 36)),
     41: ("Q1_0", (128, 18)),
+    42: ("Q2_0", (64, 18)),
+    43: ("F8_E4M3", (1, 1)),
+    143: ("PTQ1_0", (128, 28)),
 }
+
+_QUANT_SCALE_SUFFIXES = (".scale", ".input_scale", ".k_scale", ".v_scale")
+
+
+def _is_quant_scale_tensor(name: str) -> bool:
+    return name.endswith(_QUANT_SCALE_SUFFIXES)
 
 
 def _quant_label(tensor_type: Any, gguf_mod: Any = None) -> str:
@@ -332,14 +341,19 @@ def _summary(tensors: list[dict[str, Any]]) -> dict[str, Any]:
             "max_bpw": 0.0,
             "quant_types": [],
         }
-    bpws = [float(item["bpw"]) for item in tensors]
-    quant_types = sorted({str(item["quant_type"]) for item in tensors})
+    primary = [item for item in tensors if not _is_quant_scale_tensor(str(item.get("name", "")))]
+    stat_items = primary or tensors
+    bpws = [float(item["bpw"]) for item in stat_items]
+    quant_types = sorted({str(item["quant_type"]) for item in stat_items})
     tensor_bytes = sum(int(item["n_bytes"]) for item in tensors)
+    stat_bytes = sum(int(item["n_bytes"]) for item in stat_items)
+    stat_elems = sum(int(item.get("n_elements", 0)) for item in stat_items)
+    avg_bpw = (float(stat_bytes) * 8.0) / stat_elems if stat_elems > 0 else (sum(bpws) / len(bpws))
     return {
-        "tensor_count": len(tensors),
+        "tensor_count": len(stat_items),
         "tensor_bytes": tensor_bytes,
         "total_gib": round(tensor_bytes / (1024.0**3), 3),
-        "avg_bpw": round(sum(bpws) / len(bpws), 3),
+        "avg_bpw": round(avg_bpw, 3),
         "min_bpw": round(min(bpws), 3),
         "max_bpw": round(max(bpws), 3),
         "quant_types": quant_types,
@@ -1314,21 +1328,35 @@ def _collect_looped_findings(reader: Any, architecture: str) -> list[dict[str, s
     if num_loops <= 1 and recurrent_layers <= 0:
         return findings
 
+    all_tensors = getattr(reader, "tensors", None) or []
+    scale_names = {
+        str(t.name) for t in all_tensors if _is_quant_scale_tensor(str(getattr(t, "name", "")))
+    }
     min_gate_bpw: float | None = None
+    max_gate_bpw: float | None = None
+    has_non_nvfp4_sub_q8_gate = False
     min_attn_bpw: float | None = None
-    for tensor in getattr(reader, "tensors", None) or []:
+    for tensor in all_tensors:
         name = str(tensor.name)
+        if _is_quant_scale_tensor(name):
+            continue
         shape = getattr(tensor, "shape", ()) or ()
         n_bytes = int(getattr(tensor, "n_bytes", 0) or 0)
         n_elements = int(getattr(tensor, "n_elements", 0) or 0)
         if n_elements <= 0:
             continue
         bpw = (float(n_bytes) * 8.0) / max(n_elements, 1)
+        qlabel = _quant_label(getattr(tensor, "tensor_type", None))
         is_gate = ("loop_" in name and name.endswith(".weight")) or name.endswith(
             ("ssm_alpha.weight", "ssm_beta.weight", "state_update.weight")
         )
         if len(shape) >= 2 and n_elements >= 65536 and is_gate:
             min_gate_bpw = bpw if min_gate_bpw is None else min(min_gate_bpw, bpw)
+            max_gate_bpw = bpw if max_gate_bpw is None else max(max_gate_bpw, bpw)
+            if bpw < 7.8:
+                has_dual_scale = name.replace(".weight", ".scale") in scale_names
+                if qlabel != "NVFP4" or not has_dual_scale:
+                    has_non_nvfp4_sub_q8_gate = True
         if any(
             tok in name
             for tok in (
@@ -1340,16 +1368,30 @@ def _collect_looped_findings(reader: Any, architecture: str) -> list[dict[str, s
         ):
             min_attn_bpw = bpw if min_attn_bpw is None else min(min_attn_bpw, bpw)
 
-    if min_gate_bpw is not None and min_gate_bpw < 7.8:
+    is_mixed_nvfp4_recipe = (
+        min_gate_bpw is not None
+        and min_gate_bpw < 7.8
+        and not has_non_nvfp4_sub_q8_gate
+        and (max_gate_bpw or 0.0) >= 7.8
+    )
+    if min_gate_bpw is not None and min_gate_bpw < 7.8 and not is_mixed_nvfp4_recipe:
+        if not has_non_nvfp4_sub_q8_gate:
+            msg = (
+                f"All looped conditioning/state gates quantized to {min_gate_bpw:.2f} bpw "
+                "(uniform NVFP4); keep sensitive loop_*/ssm_alpha/ssm_beta gates "
+                "at BF16/FP8/Q8_0+."
+            )
+        else:
+            msg = (
+                f"Looped conditioning/state gates quantized to {min_gate_bpw:.2f} bpw; "
+                "llama-imatrix skips ne[1]=1 loop vectors, keep "
+                "loop_*/ssm_alpha/ssm_beta at Q8_0+ (tenet quant --loop-safe)."
+            )
         findings.append(
             {
                 "severity": "WARN",
                 "code": "looped_gates_sub_q8",
-                "message": (
-                    f"Looped conditioning/state gates quantized to {min_gate_bpw:.2f} bpw; "
-                    "llama-imatrix skips ne[1]=1 loop vectors, keep "
-                    "loop_*/ssm_alpha/ssm_beta at Q8_0+ (tenet quant --loop-safe)."
-                ),
+                "message": msg,
             }
         )
     if min_attn_bpw is not None and min_attn_bpw < 4.0:
