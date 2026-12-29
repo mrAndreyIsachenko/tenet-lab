@@ -1409,6 +1409,104 @@ def _collect_looped_findings(reader: Any, architecture: str) -> list[dict[str, s
     return findings
 
 
+def _collect_hybrid_arch_findings(
+    reader: Any,
+    architecture: str,
+    *,
+    backbone_bpw: float,
+    resolved_file: str = "",
+) -> list[dict[str, str]]:
+    findings: list[dict[str, str]] = []
+    num_loops = _metadata_int(reader, f"{architecture}.num_loops") or 0
+    recurrent_layers = _metadata_int(reader, f"{architecture}.recurrent_layer_count") or 0
+    is_looped = num_loops > 1 or recurrent_layers > 0
+
+    all_tensors = getattr(reader, "tensors", None) or []
+    scale_names = {
+        str(t.name) for t in all_tensors if _is_quant_scale_tensor(str(getattr(t, "name", "")))
+    }
+    min_ssm_gate_bpw: float | None = None
+    hc_total = 0
+    hc_sub_q8 = 0
+    min_hc_bpw: float | None = None
+    emb_bpw: float | None = None
+    emb_qlabel = ""
+
+    for tensor in all_tensors:
+        name = str(tensor.name)
+        if _is_quant_scale_tensor(name):
+            continue
+        shape = [int(d) for d in (getattr(tensor, "shape", None) or ())]
+        n_elements = int(getattr(tensor, "n_elements", 0) or 0)
+        n_bytes = int(getattr(tensor, "n_bytes", 0) or 0)
+        if n_elements <= 0 or n_bytes <= 0:
+            continue
+        bpw = (float(n_bytes) * 8.0) / n_elements
+        qlabel = _quant_label(getattr(tensor, "tensor_type", None))
+        is_nvfp4_scaled = qlabel == "NVFP4" and (name.replace(".weight", ".scale") in scale_names)
+
+        if name == "token_embd.weight" and not is_nvfp4_scaled:
+            emb_bpw = bpw
+            emb_qlabel = qlabel
+
+        if len(shape) < 2 or n_elements < 4096 or name.endswith("norm.weight"):
+            continue
+
+        is_ssm_gate = name.endswith("ssm_beta_alpha.weight") or (
+            not is_looped and name.endswith(("ssm_alpha.weight", "ssm_beta.weight"))
+        )
+        if is_ssm_gate and bpw < 7.8 and not is_nvfp4_scaled:
+            min_ssm_gate_bpw = bpw if min_ssm_gate_bpw is None else min(min_ssm_gate_bpw, bpw)
+
+        is_hc_proj = (
+            name.endswith(".weight")
+            and "nextn" not in name
+            and (".hc_" in name or name.startswith("output_hc_"))
+        )
+        if is_hc_proj:
+            hc_total += 1
+            if bpw < 7.8 and not is_nvfp4_scaled:
+                hc_sub_q8 += 1
+                min_hc_bpw = bpw if min_hc_bpw is None else min(min_hc_bpw, bpw)
+
+    if min_ssm_gate_bpw is not None:
+        findings.append(
+            {
+                "severity": "WARN",
+                "code": "linear_ssm_gates_sub_q8",
+                "message": (
+                    f"Linear-attention step/decay gates quantized to {min_ssm_gate_bpw:.2f} bpw; "
+                    "prefer --tensor-type ssm_beta_alpha\\.weight=q8_0 (~2 MiB total)."
+                ),
+            }
+        )
+    if backbone_bpw >= 4.25 and hc_total > 0 and (hc_sub_q8 / hc_total) > 0.25:
+        findings.append(
+            {
+                "severity": "WARN",
+                "code": "hyper_connections_sub_q8",
+                "message": (
+                    f"Hyper-Connection residual mixers quantized down to "
+                    f"{(min_hc_bpw or 0.0):.2f} bpw ({hc_sub_q8}/{hc_total} matrices < Q8_0); "
+                    "prefer Q8_0 on hc_attn_*/hc_ffn_*/output_hc_*."
+                ),
+            }
+        )
+    is_high_tier = backbone_bpw >= 5.25 or (backbone_bpw >= 4.50 and "_xl" in resolved_file.lower())
+    if is_high_tier and emb_bpw is not None and emb_bpw <= 4.60:
+        findings.append(
+            {
+                "severity": "WARN",
+                "code": "token_embd_low_bpw",
+                "message": (
+                    f"token_embd.weight quantized to {emb_bpw:.2f} bpw ({emb_qlabel}) inside a "
+                    f"{backbone_bpw:.2f}-bpw backbone; prefer --token-embedding-type q8_0."
+                ),
+            }
+        )
+    return findings
+
+
 POISONED_OLLAMA_STOPS = frozenset(
     {
         "<think>",
@@ -1897,7 +1995,35 @@ def inspect_gguf_target(
     is_moe = roles["routed_experts"]["tensor_count"] > 0
     has_mtp_head = roles["mtp_nextn"]["tensor_count"] > 0
     architecture, block_count, context_length = _parse_metadata(reader)
+    has_engram_ple = roles["engram_ple"]["tensor_count"] > 0
+    ple_table_bytes = sum(
+        int(item["n_bytes"])
+        for item in role_tensors.get("engram_ple", [])
+        if "per_layer_token_embd" in str(item["name"]).lower()
+    )
+    ple_table_elements = sum(
+        int(item["n_elements"])
+        for item in role_tensors.get("engram_ple", [])
+        if "per_layer_token_embd" in str(item["name"]).lower()
+    )
+    offloadable_engram_bytes = (
+        ple_table_bytes if ple_table_bytes > 0 else int(roles["engram_ple"]["tensor_bytes"])
+    )
+    offloadable_engram_elements = (
+        ple_table_elements
+        if ple_table_bytes > 0
+        else sum(int(item["n_elements"]) for item in role_tensors.get("engram_ple", []))
+    )
+    backbone_bpw = (float(max(total_bytes - offloadable_engram_bytes, 0)) * 8.0) / max(
+        total_elements - offloadable_engram_elements, 1
+    )
     looped_findings = _collect_looped_findings(reader, architecture)
+    hybrid_findings = _collect_hybrid_arch_findings(
+        reader,
+        architecture,
+        backbone_bpw=backbone_bpw,
+        resolved_file=resolved_files[0],
+    )
     raw_template = _extract_chat_template(reader)
     chat_template, template_findings = _audit_chat_template(
         raw_template,
@@ -1910,6 +2036,7 @@ def inspect_gguf_target(
         ollama_findings
         + _collect_findings(roles, is_moe, has_mtp_head, resolved_file=resolved_files[0])
         + looped_findings
+        + hybrid_findings
         + template_findings
     )
     if any(item["severity"] == "CRITICAL" for item in findings):
@@ -1919,15 +2046,6 @@ def inspect_gguf_target(
     else:
         verdict = "PASS"
 
-    has_engram_ple = roles["engram_ple"]["tensor_count"] > 0
-    ple_table_bytes = sum(
-        int(item["n_bytes"])
-        for item in role_tensors.get("engram_ple", [])
-        if "per_layer_token_embd" in str(item["name"]).lower()
-    )
-    offloadable_engram_bytes = (
-        ple_table_bytes if ple_table_bytes > 0 else int(roles["engram_ple"]["tensor_bytes"])
-    )
     recommended_ot_flag: str | None = None
     if has_engram_ple:
         if ple_table_bytes > 0:
