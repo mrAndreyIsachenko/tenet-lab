@@ -212,6 +212,20 @@ def build_tensor_type_args(
             )
     if bool(cka_recipe.get("has_ple")) and target_rank < QUANT_RANK["Q8_0"]:
         args.extend(["--tensor-type", "blk\\.[0-9]+\\.ple_.*=Q8_0"])
+    if target_rank < QUANT_RANK["Q8_0"]:
+        existing_hc = {arg for arg in args if not arg.startswith("--")}
+        if bool(cka_recipe.get("has_linear_attn")):
+            pattern = r"ssm_beta_alpha\.weight=Q8_0"
+            if pattern not in existing_hc:
+                args.extend(["--tensor-type", pattern])
+                existing_hc.add(pattern)
+        if bool(cka_recipe.get("has_hyper_connections")):
+            pattern = (
+                r"(blk\.[0-9]+\.hc_(attn|ffn)_(up|down_inject)|output_hc_(up|down))\.weight=Q8_0"
+            )
+            if pattern not in existing_hc:
+                args.extend(["--tensor-type", pattern])
+                existing_hc.add(pattern)
     if (loop_safe or bool(cka_recipe.get("is_looped"))) and target_rank < QUANT_RANK["Q8_0"]:
         existing = {arg for arg in args if not arg.startswith("--")}
         loop_patterns = [
@@ -481,6 +495,12 @@ def _synthesize_cka_from_hf_config(
         eff.get("num_experts") or eff.get("n_routed_experts") or eff.get("num_local_experts") or 0
     )
     is_moe = bool(num_experts > 1 or strata.get("is_moe"))
+    has_hc = bool(
+        eff.get("hc_num_streams")
+        or eff.get("hyper_connection")
+        or any(str(k).startswith("hc_") for k in eff)
+        or str(eff.get("model_type") or "").startswith("qwen4")
+    )
     protected = ("attn_output", "ssm_out", "ffn_down") if has_linear else GGUF_PROTECTED_TENSORS
     assignments = []
     for layer in range(n_layers):
@@ -501,6 +521,10 @@ def _synthesize_cka_from_hf_config(
     }
     if has_ple:
         recipe["has_ple"] = True
+    if has_linear:
+        recipe["has_linear_attn"] = True
+    if has_hc:
+        recipe["has_hyper_connections"] = True
     if num_loops > 1 or n_rec > 0:
         recipe["is_looped"] = True
         recipe["has_gdp_linear"] = bool(has_linear)

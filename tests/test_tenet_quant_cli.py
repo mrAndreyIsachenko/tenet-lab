@@ -216,6 +216,11 @@ def test_tenet_quant_synthesizes_from_raw_hf_config_and_executes(
     )
     plan = build_quant_plan(raw_ckpt, backend="gguf", target_quant="Q4_K_M")
     assert any("ssm_out" in a for a in plan.tensor_type_args)
+    assert r"ssm_beta_alpha\.weight=Q8_0" in plan.tensor_type_args
+    assert (
+        r"(blk\.[0-9]+\.hc_(attn|ffn)_(up|down_inject)|output_hc_(up|down))\.weight=Q8_0"
+        in plan.tensor_type_args
+    )
     execute_quant_plan(plan)
     assert len(called_cmds) == 1
     assert called_cmds[0][0] == "llama-quantize"
@@ -232,3 +237,129 @@ def test_tenet_quant_synthesizes_from_raw_hf_config_and_executes(
     assert callable(mlx_calls[0]["quant_predicate"])
     manifest = build_mlx_quant_manifest({"q8_0_layers": [0, 7]}, {"router_bits": 8}, default_bits=4)
     assert manifest["router_bits"] == 8
+
+
+def _gguf_reader(*tensors: Any) -> Any:
+    return types.SimpleNamespace(fields={}, tensors=list(tensors))
+
+
+def _gguf_tensor(
+    name: str,
+    *,
+    tensor_type: int,
+    shape: list[int],
+    n_elements: int,
+    n_bytes: int,
+) -> Any:
+    return types.SimpleNamespace(
+        name=name,
+        tensor_type=tensor_type,
+        shape=shape,
+        n_elements=n_elements,
+        n_bytes=n_bytes,
+    )
+
+
+def test_inspect_hybrid_arch_findings() -> None:
+    from sml.inspect_cli import _collect_hybrid_arch_findings
+
+    def codes(findings: list[dict[str, str]]) -> set[str]:
+        return {f["code"] for f in findings}
+
+    ssm_q4 = _gguf_tensor(
+        "blk.0.ssm_beta_alpha.weight",
+        tensor_type=12,
+        shape=[2048, 64],
+        n_elements=131072,
+        n_bytes=73728,
+    )
+    ssm_q8 = _gguf_tensor(
+        "blk.0.ssm_beta_alpha.weight",
+        tensor_type=8,
+        shape=[2048, 64],
+        n_elements=131072,
+        n_bytes=139264,
+    )
+    assert "linear_ssm_gates_sub_q8" in codes(
+        _collect_hybrid_arch_findings(_gguf_reader(ssm_q4), "qwen4", backbone_bpw=4.93)
+    )
+    assert "linear_ssm_gates_sub_q8" not in codes(
+        _collect_hybrid_arch_findings(_gguf_reader(ssm_q8), "qwen4", backbone_bpw=4.93)
+    )
+
+    hc_tensors = (
+        _gguf_tensor(
+            "blk.0.hc_attn_up.weight",
+            tensor_type=12,
+            shape=[256, 8192],
+            n_elements=2097152,
+            n_bytes=1179648,
+        ),
+        _gguf_tensor(
+            "output_hc_down.weight",
+            tensor_type=12,
+            shape=[256, 8192],
+            n_elements=2097152,
+            n_bytes=1179648,
+        ),
+        _gguf_tensor(
+            "output_hc_norm.weight",
+            tensor_type=0,
+            shape=[8192],
+            n_elements=8192,
+            n_bytes=32768,
+        ),
+    )
+    assert "hyper_connections_sub_q8" in codes(
+        _collect_hybrid_arch_findings(_gguf_reader(*hc_tensors), "qwen4", backbone_bpw=4.93)
+    )
+    assert "hyper_connections_sub_q8" not in codes(
+        _collect_hybrid_arch_findings(_gguf_reader(*hc_tensors), "qwen4", backbone_bpw=3.60)
+    )
+
+    emb_iq4 = _gguf_tensor(
+        "token_embd.weight",
+        tensor_type=20,
+        shape=[4096, 151936],
+        n_elements=622329856,
+        n_bytes=350060544,
+    )
+    emb_q8 = _gguf_tensor(
+        "token_embd.weight",
+        tensor_type=8,
+        shape=[4096, 151936],
+        n_elements=622329856,
+        n_bytes=661225472,
+    )
+    assert "token_embd_low_bpw" in codes(
+        _collect_hybrid_arch_findings(
+            _gguf_reader(emb_iq4),
+            "qwen4",
+            backbone_bpw=5.51,
+            resolved_file="UD-Q4_K_XL.gguf",
+        )
+    )
+    assert "token_embd_low_bpw" not in codes(
+        _collect_hybrid_arch_findings(
+            _gguf_reader(emb_iq4),
+            "qwen4",
+            backbone_bpw=4.93,
+            resolved_file="Q4_K_M.gguf",
+        )
+    )
+    assert "token_embd_low_bpw" not in codes(
+        _collect_hybrid_arch_findings(
+            _gguf_reader(emb_iq4),
+            "qwen4",
+            backbone_bpw=3.60,
+            resolved_file="UD-Q2_K_XL.gguf",
+        )
+    )
+    assert "token_embd_low_bpw" not in codes(
+        _collect_hybrid_arch_findings(
+            _gguf_reader(emb_q8),
+            "qwen4",
+            backbone_bpw=5.51,
+            resolved_file="UD-Q4_K_XL.gguf",
+        )
+    )

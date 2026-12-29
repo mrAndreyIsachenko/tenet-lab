@@ -68,6 +68,10 @@ TENSOR_ARGS = [
     r"blk\.[0-9]+\.ple_(key|value)\.weight=q8_0",
     "--tensor-type",
     r"per_layer_token_embd\.weight=iq4_nl",
+    "--tensor-type",
+    r"ssm_beta_alpha\.weight=q8_0",
+    "--tensor-type",
+    r"(blk\.[0-9]+\.hc_(attn|ffn)_(up|down_inject)|output_hc_(up|down))\.weight=q8_0",
 ]
 
 
@@ -546,6 +550,9 @@ def _convert_and_quantize(
                 "gate_inp",
                 "ssm_out",
                 "ple_",
+                "ssm_beta_alpha",
+                ".hc_",
+                "output_hc_",
             )
         ):
             continue
