@@ -13,10 +13,18 @@
       "target": "nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-BF16/chat_template.jinja:145",
       "pr_url": "https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-BF16/discussions/2",
       "gguf_discussion_url": "https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-GGUF/discussions/1",
-      "code": "chat_template_python_bool_null_args"
+      "code": "chat_template_python_bool_null_args",
+      "status": "merged_upstream_2026-12-31",
+      "merged_commits": {
+        "nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-BF16": "ce8aed84",
+        "nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-NVFP4": "4372c048",
+        "nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-GGUF": "6bdd1322",
+        "nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-NVFP4-GGUF": "c79ffdd6"
+      }
     },
     {
       "target": "ggml-org/llama.cpp#32766 (tools/imatrix/imatrix.cpp & src/llama-quant.cpp)",
+      "pr_url": "https://github.com/shan18/llama.cpp/pull/5",
       "detail": "loop_condition has src1->ne[1] == 1 < 16 so llama-imatrix skips all 152 loop_gate/gamma/beta/adapter_gate tensors, and LLM_ARCH_DORY2 lacks ssm_alpha/ssm_beta/loop_* exclusions in llama-quant.cpp, dropping them to uncalibrated Q4_K (+44% Mean KLD)."
     }
   ],
