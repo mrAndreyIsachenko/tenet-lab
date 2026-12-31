@@ -917,7 +917,7 @@ def test_github_action_manifest_exposes_os_sandbox_and_reattack_inputs() -> None
     assert "os-sandbox" in inputs
     assert "reattack" in inputs
     assert inputs["os-sandbox"]["default"] == "auto"
-    assert inputs["version"]["default"] == ">=0.4.4"
+    assert inputs["version"]["default"] == ">=0.4.5"
 
     run_steps = [step for step in manifest["runs"]["steps"] if "run" in step]
     scripts = "\n".join(step["run"] for step in run_steps)
