@@ -1,0 +1,151 @@
+\begin{thebibliography}{19}
+\providecommand{\natexlab}[1]{#1}
+\providecommand{\url}[1]{\texttt{#1}}
+\expandafter\ifx\csname urlstyle\endcsname\relax
+  \providecommand{\doi}[1]{doi: #1}\else
+  \providecommand{\doi}{doi: \begingroup \urlstyle{rm}\Url}\fi
+
+\bibitem[Arditi et~al.(2024)]{arditi2024refusal}
+A.~Arditi et~al.
+\newblock Refusal in language models is mediated by a single direction.
+\newblock In \emph{Advances in Neural Information Processing Systems}, 2024.
+\newblock \doi{10.48550/arXiv.2406.11717}.
+\newblock URL \url{https://arxiv.org/abs/2406.11717}.
+
+\bibitem[Fedus et~al.(2022)Fedus, Zoph, and Shazeer]{fedus2022switch}
+W.~Fedus, B.~Zoph, and N.~Shazeer.
+\newblock Switch transformers: Scaling to trillion parameter models with simple
+  and efficient sparsity.
+\newblock \emph{Journal of Machine Learning Research}, 23\penalty0
+  (120):\penalty0 1--39, 2022.
+\newblock URL \url{https://jmlr.org/papers/v23/21-0998.html}.
+
+\bibitem[Frantar et~al.(2023)Frantar, Ashkboos, Hoefler, and
+  Alistarh]{frantar2023gptq}
+E.~Frantar, S.~Ashkboos, T.~Hoefler, and D.~Alistarh.
+\newblock {GPTQ}: Accurate post-training quantization for generative
+  pre-trained transformers.
+\newblock In \emph{Eleventh International Conference on Learning
+  Representations}, 2023.
+\newblock \doi{10.48550/arXiv.2210.17323}.
+\newblock URL \url{https://arxiv.org/abs/2210.17323}.
+
+\bibitem[Gao et~al.(2024)]{gao2024lmeval}
+L.~Gao et~al.
+\newblock A framework for few-shot language model evaluation, 2024.
+\newblock URL \url{https://github.com/EleutherAI/lm-evaluation-harness}.
+
+\bibitem[Gerganov and {llama.cpp contributors}(2023)]{gerganov2023llamacpp}
+G.~Gerganov and {llama.cpp contributors}.
+\newblock {llama.cpp}: Inference of large language models in pure {C/C++}.
+\newblock GitHub repository, 2023.
+\newblock URL \url{https://github.com/ggml-org/llama.cpp}.
+
+\bibitem[Gloeckle et~al.(2024)]{gloeckle2024better}
+F.~Gloeckle et~al.
+\newblock Better \& faster large language models via multi-token prediction.
+\newblock In \emph{Proceedings of the 41st International Conference on Machine
+  Learning}, 2024.
+\newblock \doi{10.48550/arXiv.2404.19737}.
+\newblock URL \url{https://arxiv.org/abs/2404.19737}.
+
+\bibitem[Goddard et~al.(2024)]{goddard2024mergekit}
+C.~Goddard et~al.
+\newblock {Arcee}'s {MergeKit}: A toolkit for merging large language models.
+\newblock In \emph{Proceedings of the 2024 Conference on Empirical Methods in
+  Natural Language Processing: Industry Track}, 2024.
+\newblock \doi{10.18653/v1/2024.emnlp-industry.36}.
+\newblock URL \url{https://aclanthology.org/2024.emnlp-industry.36/}.
+
+\bibitem[Hannun et~al.(2023)Hannun, Digani, Katharopoulos, and
+  Collobert]{hannun2023mlx}
+A.~Hannun, J.~Digani, A.~Katharopoulos, and R.~Collobert.
+\newblock {MLX}: Efficient and flexible machine learning on {Apple Silicon}.
+\newblock GitHub repository, 2023.
+\newblock URL \url{https://github.com/ml-explore/mlx}.
+
+\bibitem[Hu et~al.(2022)]{hu2022lora}
+E.~J. Hu et~al.
+\newblock {LoRA}: Low-rank adaptation of large language models.
+\newblock In \emph{Tenth International Conference on Learning Representations},
+  2022.
+\newblock \doi{10.48550/arXiv.2106.09685}.
+\newblock URL \url{https://arxiv.org/abs/2106.09685}.
+
+\bibitem[Isachenko(2026{\natexlab{a}})]{isachenko2026tenet_software}
+A.~Isachenko.
+\newblock {Tenet Lab} software archive v0.4.5, 2026{\natexlab{a}}.
+\newblock URL \url{https://github.com/mrAndreyIsachenko/tenet-lab}.
+
+\bibitem[Isachenko(2026{\natexlab{b}})]{isachenko2026tenet_v3}
+A.~Isachenko.
+\newblock {Lancet} \& {Strata}: Anchor-orthogonal subspace surgery, coupled
+  speculative drafter sync, and {CKA}-guided low-bit quantization survival
+  across 3b-125b language models, 2026{\natexlab{b}}.
+\newblock URL \url{https://tenet-lab.org}.
+\newblock {HAL} identifier: hal-05889094.
+
+\bibitem[Isachenko(2026{\natexlab{c}})]{isachenko2026tenet_v4}
+A.~Isachenko.
+\newblock {Tenet Audit} \& {SecGym}: Subspace-safe {RLVR}, paired-{SAFE}
+  abstention, and adversarial re-attack verification for air-gapped
+  vulnerability patching, 2026{\natexlab{c}}.
+\newblock URL \url{https://tenet-lab.org}.
+\newblock {HAL} identifier: hal-05898766.
+
+\bibitem[Kornblith et~al.(2019)Kornblith, Norouzi, Lee, and
+  Hinton]{kornblith2019similarity}
+S.~Kornblith, M.~Norouzi, H.~Lee, and G.~Hinton.
+\newblock Similarity of neural network representations revisited.
+\newblock In \emph{Proceedings of the 36th International Conference on Machine
+  Learning}, volume~97 of \emph{Proceedings of Machine Learning Research},
+  pages 3519--3529, 2019.
+\newblock URL \url{https://proceedings.mlr.press/v97/kornblith19a.html}.
+
+\bibitem[Lasby et~al.(2025)]{lasby2025reap}
+M.~Lasby et~al.
+\newblock {REAP} the experts: Why pruning dominates quantization for large
+  sparse {MoE} post-training.
+\newblock \emph{arXiv preprint arXiv:2510.13999}, 2025.
+\newblock \doi{10.48550/arXiv.2510.13999}.
+\newblock URL \url{https://arxiv.org/abs/2510.13999}.
+
+\bibitem[Lin et~al.(2024)]{lin2024awq}
+J.~Lin et~al.
+\newblock {AWQ}: Activation-aware weight quantization for on-device {LLM}
+  compression and acceleration.
+\newblock In \emph{Proceedings of Machine Learning and Systems}, 2024.
+\newblock \doi{10.48550/arXiv.2306.00978}.
+\newblock URL \url{https://arxiv.org/abs/2306.00978}.
+
+\bibitem[Rafailov et~al.(2023)]{rafailov2023dpo}
+R.~Rafailov et~al.
+\newblock Direct preference optimization: Your language model is secretly a
+  reward model.
+\newblock In \emph{Advances in Neural Information Processing Systems}, 2023.
+\newblock \doi{10.48550/arXiv.2305.18290}.
+\newblock URL \url{https://arxiv.org/abs/2305.18290}.
+
+\bibitem[Shao et~al.(2024)]{shao2024deepseekmath}
+Z.~Shao et~al.
+\newblock {DeepSeekMath}: Pushing the limits of mathematical reasoning in open
+  language models.
+\newblock \emph{arXiv preprint arXiv:2402.03300}, 2024.
+\newblock \doi{10.48550/arXiv.2402.03300}.
+\newblock URL \url{https://arxiv.org/abs/2402.03300}.
+
+\bibitem[{vLLM Project Contributors}(2024)]{llmcompressor2024}
+{vLLM Project Contributors}.
+\newblock {LLM Compressor}: Unified library for compressing large language
+  models for deployment with {vLLM}.
+\newblock GitHub repository, 2024.
+\newblock URL \url{https://github.com/vllm-project/llm-compressor}.
+
+\bibitem[Yadav et~al.(2023)]{yadav2023ties}
+P.~Yadav et~al.
+\newblock {TIES}-merging: Resolving interference when merging models.
+\newblock In \emph{Advances in Neural Information Processing Systems}, 2023.
+\newblock \doi{10.48550/arXiv.2306.01708}.
+\newblock URL \url{https://arxiv.org/abs/2306.01708}.
+
+\end{thebibliography}

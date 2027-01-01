@@ -1,0 +1,44 @@
+Submitted to the JMLR MLOSS special track
+
+Dear Editors,
+
+I am pleased to submit the manuscript entitled "Tenet Lab: Reproducible Local Language-Model Customization, Streaming MoE Compaction, CKA-Guided Quantization, and Execution-Verified Security Auditing" for consideration in the Journal of Machine Learning Research Machine Learning Open Source Software (MLOSS) track.
+
+Author and contact details
+--------------------------
+Andrey Isachenko
+Tenet Lab, Independent Researcher
+Dubai, United Arab Emirates
+Email: andrey.isachenko@tenet-lab.org
+ORCID: 0009-0008-0461-4954
+
+Software and archive
+--------------------
+Project: Tenet Lab
+Package: tenet-lab==0.4.5 (Apache-2.0)
+Source: https://github.com/mrAndreyIsachenko/tenet-lab
+PyPI: https://pypi.org/project/tenet-lab/0.4.5/
+Hugging Face: https://huggingface.co/tenet-lab
+Zenodo software archive DOI: 10.5281/zenodo.24705522
+Zenodo concept DOI: 10.5281/zenodo.24705757
+
+Scope and distinction from companion preprints
+-----------------------------------------------
+The manuscript is a software paper describing the architecture, algorithms, validation, and governance of Tenet Lab v0.4.5. It is distinct from the author's companion technical preprints: "Lancet & Strata" (Zenodo DOI 10.5281/zenodo.24845085) reports the underlying subspace-surgery and quantization research, and "Tenet Audit & SecGym" (Zenodo DOI 10.5281/zenodo.24945467) reports the security-auditing research. Those preprints provide the broader experimental program and theoretical framing. This MLOSS submission focuses on the reusable open-source software: its installation footprint, unified tenet/sml interfaces, deterministic tenet.inspector.v1 manifests, native export to llama.cpp, vLLM, and MLX, continuous-integration checks, and release artifacts. It is not a duplicate submission of either preprint.
+
+Originality and exclusivity
+---------------------------
+The manuscript is original work by the author and has not been published previously as a journal article. It is not under consideration at any other journal or archival venue. The software is publicly available under Apache-2.0, and the versioned archive is deposited on Zenodo.
+
+Suggested MLOSS Action Editors
+------------------------------
+1. Andreas C. Mueller
+2. Alexandre Gramfort
+3. Gael Varoquaux
+
+Thank you for considering this submission.
+
+Sincerely,
+Andrey Isachenko
+Tenet Lab
+andrey.isachenko@tenet-lab.org

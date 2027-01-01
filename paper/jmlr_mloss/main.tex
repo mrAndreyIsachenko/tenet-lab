@@ -1,0 +1,142 @@
+\documentclass[twoside,11pt]{article}
+\usepackage[abbrvbib]{jmlr2e}
+\usepackage{array}
+\usepackage{booktabs}
+\usepackage{amsmath,amssymb}
+\usepackage{lastpage}
+\Urlmuskip=0mu plus 2mu\relax
+\jmlrheading{28}{2027}{1--\pageref{LastPage}}{1/27}{--/--}{27-0000}{Andrey Isachenko}
+\ShortHeadings{Tenet Lab: Reproducible Local LLM Customization and Auditing}{Isachenko}
+\firstpageno{1}
+
+\begin{document}
+
+\title{Tenet Lab: Reproducible Local Language-Model Customization, Streaming MoE Compaction, CKA-Guided Quantization, and Execution-Verified Security Auditing}
+
+\author{\name Andrey Isachenko \email andrey.isachenko@tenet-lab.org \\
+  \addr Tenet Lab, Independent Researcher \\
+  Dubai, United Arab Emirates}
+
+\editor{MLOSS Action Editor}
+\maketitle
+
+\begin{abstract}
+Tenet Lab is an open-source Python toolkit for reproducible, memory-constrained customization of open-weight language models on 8--16 GiB workstations. It provides anchor-orthogonal subspace surgery, constant-memory streaming MoE compaction, CKA-guided low-bit quantization, and execution-verified security auditing. All operations run offline, emit deterministic \texttt{tenet.inspector.v1} manifests, and export native artifacts for llama.cpp, vLLM, and MLX without a custom inference runtime. We describe the architecture, algorithmic design, and empirical validation of release v0.4.5. A 35.95B-parameter MoE is compacted to 17.37B parameters by pruning 256 to 112 routed experts across 40 backbone blocks and the NextN MTP head, yielding 9.74 GiB CKA-Q4\_K\_M and 7.23 GiB CKA-IQ3\_M builds that retain 96.5\% of baseline coding and math accuracy. In security auditing, SecGym's 16 episodes reach 87.5\% overall pass@4 and 100\% paired-SAFE abstention, while coordinated disclosures produced six public advisories. Tenet Lab is available under Apache-2.0 from PyPI and Zenodo. The toolkit is designed for independent researchers and defensive teams who need reproducible model customization without sending proprietary data to hosted services.
+\end{abstract}
+
+\begin{keywords}
+large language models, mixture of experts, model compression, quantization, security auditing
+\end{keywords}
+
+\section{Introduction and Design Principles}
+
+Open-weight language models are now small enough to run on personal workstations, yet the tooling required to adapt, compress, quantize, evaluate, and audit them remains fragmented across research repositories with incompatible assumptions about hardware, data handling, and artifact formats. Tenet Lab (\texttt{tenet-lab} v0.4.5, Apache-2.0) is a Python package and command-line framework that consolidates these workflows into a single reproducible pipeline \citep{isachenko2026tenet_software}. It extends the research program described in the companion technical reports on subspace surgery \citep{isachenko2026tenet_v3} and execution-verified security auditing \citep{isachenko2026tenet_v4}, while remaining a self-contained software contribution with its own architecture, test suite, and release process.
+
+Three design principles distinguish Tenet Lab. The first is \emph{memory as a first-class constraint}. Most academic laboratories and defensive security teams operate workstations with 8--16 GiB of accelerator memory rather than clusters of datacenter GPUs. Tenet Lab therefore avoids full-model materialization when a shard-wise or low-rank procedure suffices, and exposes memory budgets directly in its commands. The second principle is \emph{offline, air-gapped execution}. Proprietary codebases, prompts, and evaluation corpora should not be sent to hosted APIs as a precondition for model customization. Every subcommand runs offline by default, resolves local files or explicitly configured mirrors, and emits deterministic \texttt{tenet.inspector.v1} JSON manifests that record inputs, parameters, hashes, and outputs. The third principle is \emph{native artifact export with zero runtime lock-in}. Tenet Lab does not introduce a new inference engine; it produces artifacts that load directly in \texttt{llama.cpp} \citep{gerganov2023llamacpp}, \texttt{vLLM}, and \texttt{MLX} \citep{hannun2023mlx}, so users retain portability across hardware and serving stacks.
+
+The unified interface consists of two equivalent command-line entry points, \texttt{tenet} and \texttt{sml}, both wrapping the same \texttt{sml} Python library. A researcher can move from an unmodified checkpoint to a deployable artifact through \texttt{tenet build}, \texttt{tenet fit}, \texttt{tenet compact}, \texttt{tenet quant}, \texttt{tenet audit}, \texttt{tenet inspect}, \texttt{tenet lint}, and \texttt{tenet doctor}. Each step records a manifest that can be replayed, compared across runs, and checked in continuous integration. This paper describes release v0.4.5, its architecture, its core algorithms, its empirical validation, and its governance model.
+
+\section{Software Architecture and Ecosystem Comparison}
+
+Tenet Lab is distributed as a small core package with optional dependency extras. The core requires only \texttt{numpy}, \texttt{gguf}, \texttt{huggingface-hub}, \texttt{pyyaml}, and \texttt{rich}. Model-specific and accelerator-specific functionality is isolated behind extras: \texttt{[surgery]} for subspace and low-rank operations, \texttt{[gpu]} for CUDA and Metal backends, \texttt{[kernels]} for fused Triton kernels, \texttt{[parity]} for numerical parity tests, \texttt{[audit]} for sandboxed security evaluation, and \texttt{[sator]} for the zero-dependency companion stack linking \texttt{ereme-box}, \texttt{edere-eval}, \texttt{retem-wire}, and \texttt{meter-scan}. This split keeps installation lightweight on a laptop while allowing full experimental reproducibility on a workstation or CI runner.
+
+The package occupies a deliberately narrow position in the ecosystem. Table~\ref{tab:comparison} compares Tenet Lab with several widely used projects. MergeKit focuses on model merging \citep{goddard2024mergekit}, including interference-aware methods such as TIES \citep{yadav2023ties}; LLM Compressor targets post-training quantization and deployment with vLLM \citep{llmcompressor2024}; TRL provides supervised fine-tuning, preference optimization, and reinforcement learning; and \texttt{lm-evaluation-harness} provides standardized few-shot evaluation \citep{gao2024lmeval}. Tenet Lab is not a replacement for these projects. It composes their capabilities around a single manifest contract and adds memory-bounded MoE compaction, CKA-guided quantization, subspace surgery, and sandboxed vulnerability remediation.
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{2.35cm}>{\raggedright\arraybackslash}p{2.15cm}>{\raggedright\arraybackslash}p{1.90cm}>{\raggedright\arraybackslash}p{2.05cm}>{\raggedright\arraybackslash}p{1.90cm}>{\raggedright\arraybackslash}p{2.05cm}@{}}
+\toprule
+Capability & Tenet Lab & MergeKit & LLM Compressor & TRL & lm-eval-harness \\
+\midrule
+Primary scope & End-to-end local customization & Model merging & Quantization for vLLM & Fine-tuning and RL & Evaluation \\
+MoE compaction & Streaming REAP & Limited & Limited & No & No \\
+Subspace surgery & Lancet and Strata & No & No & No & No \\
+Quantization & CKA-guided GGUF/MLX/FP8 & No & GPTQ/AWQ/FP8 & No & No \\
+Security auditing & SecGym and sandboxed reproducers & No & No & No & No \\
+Manifest / provenance & \texttt{tenet.inspector.v1} & Config files & Logs & Logs & Logs \\
+Native engines & llama.cpp, vLLM, MLX & Multiple & vLLM & Transformers & Transformers \\
+License & Apache-2.0 & Apache-2.0 & Apache-2.0 & Apache-2.0 & MIT \\
+\bottomrule
+\end{tabular}
+\caption{Positioning of Tenet Lab v0.4.5 relative to adjacent open-source tooling. The comparison concerns primary design scope, not exhaustive feature coverage.}
+\label{tab:comparison}
+\end{table}
+
+A typical workflow is intentionally terse. The following listing shows a local customization and audit sequence. Every command accepts \texttt{--manifest} and \texttt{--offline} flags; \texttt{tenet inspect} performs a zero-download GGUF header and chat-template X-ray in under five milliseconds, and \texttt{tenet lint} validates package metadata and documentation consistency.
+
+\begin{verbatim}
+tenet fit      --model local/qwen3-moe --method lora --out runs/fit
+tenet compact  --model local/qwen3-moe --experts 112 --out runs/compact
+tenet quant    --model runs/compact --format gguf --method cka_q4_k_m
+tenet audit    --repo ./target --sandbox bwrap --reattack --out runs/audit
+tenet inspect  --file runs/compact.gguf --json
+tenet lint     --strict
+tenet doctor   --offline
+\end{verbatim}
+
+The Python API mirrors the command surface through \texttt{sml.pipeline}, \texttt{sml.surgery}, \texttt{sml.moe}, \texttt{sml.quant}, and \texttt{sml.audit}. Pipeline objects are serializable, and every stage returns a manifest fragment that is merged into a single run record. This design supports both interactive research and reproducible batch execution in CI.
+
+\section{Core Algorithmic Subsystems}
+
+\subsection{Anchor-Orthogonal Subspace Surgery and Coupled Drafter Sync}
+
+Tenet Lab's subspace tools, Lancet and Strata, implement rank-$r$ updates in a QR-SVD basis rather than in the raw weight space. Given a target weight matrix $W$ and an anchor set $A$, the procedure computes an orthonormal basis $Q$ for the anchor subspace, projects the proposed update onto its orthogonal complement, and composes the result via a truncated SVD. This preserves the anchor directions while retaining the dominant singular structure of the edit. The implementation measures subspace releakage after each composition; the v0.4.5 regression suite reports a maximum releakage of $5.21\times 10^{-9}$ ($\le 5.21e-9$) across the tested configurations. The construction is motivated by the observation that refusal and safety behaviors can be mediated by low-dimensional directions \citep{arditi2024refusal}, and by the broader use of low-rank adaptation for efficient model editing \citep{hu2022lora}.
+
+For MoE models with a NextN multi-token prediction head, editing the backbone without updating the speculative drafter would degrade acceptance rates. Tenet Lab therefore couples the surgery to the MTP drafter: the same anchor-orthogonal projection is applied to the drafter's projection matrices, and a synchronization check compares drafter logits before and after each edit \citep{gloeckle2024better}. This makes subspace surgery usable in models that already carry a speculative decoding head, without a separate re-alignment run.
+
+\subsection{Constant-Memory Streaming REAP MoE Compaction and CKA Quantization}
+
+Sparse mixture-of-experts models improve capacity at fixed compute \citep{fedus2022switch}, but their parameter counts make full-model post-processing expensive. Tenet Lab implements a streaming version of REAP \citep{lasby2025reap} that reads \texttt{safetensors} shard by shard and accumulates expert-importance statistics in $O(1)$ host RAM. The compactor then selects the retained routed experts and rewrites the corresponding tensors without materializing the full checkpoint. In the v0.4.5 reference run, a 35.95B-parameter MoE is compacted to 17.37B parameters, a reduction of 51.69\%, by pruning 256 to 112 routed experts across 40 backbone blocks plus the \texttt{blk.40} NextN MTP head.
+
+Compaction is followed by CKA-guided mixed-precision quantization. The toolkit computes centered kernel alignment \citep{kornblith2019similarity} between selected layer activations and the compacted reference to assign per-tensor bit widths, then emits GGUF, MLX, or FP8 artifacts. The approach complements activation-aware and second-order post-training methods \citep{lin2024awq,frantar2023gptq} by prioritizing layers whose representational geometry is most sensitive to low-bit error. The resulting builds are 9.74 GiB for CKA-Q4\_K\_M and 7.23 GiB for CKA-IQ3\_M, and retain 96.5\% of baseline coding and math accuracy. Artifacts load in \texttt{llama.cpp}, \texttt{vLLM}, or \texttt{MLX} without conversion.
+
+\subsection{Air-Gapped Execution-Verified Vulnerability Remediation}
+
+The \texttt{tenet audit} subsystem targets defensive security work in repositories that cannot leave an air-gapped environment. It combines static localization, preference optimization, reinforcement learning, and sandboxed execution. Paired-SAFE preference data trains a direct preference objective \citep{rafailov2023dpo} that prefers a safe abstention over an unsupported patch when evidence is insufficient. Subspace-safe RLVR uses a fused Triton chunked GRPO loss \citep{shao2024deepseekmath} and constrains updates to the anchor-orthogonal subspace described above.
+
+Candidate patches are admitted only when a repository-local reproducer transitions from RED to GREEN under an OS sandbox (\texttt{Seatbelt} on macOS or \texttt{bwrap} on Linux). After admission, \texttt{--reattack} runs a blind post-patch refutation attempt: a separate agent tries to construct an exploit that still succeeds against the patched revision. A patch survives only if the re-attack fails. The same manifest records the reproducer, the sandbox policy, the original failure, the patched success, and the refutation transcript, making the audit independently replayable.
+
+\section{Empirical Validation and Community Adoption}
+
+Table~\ref{tab:metrics} summarizes the metrics reported for release v0.4.5. On SecGym, 16 episodes comprise 12 vulnerable repositories and 4 paired-SAFE twins. The audit pipeline reaches 87.5\% overall pass@4, 83.3\% vulnerable pass@4, and 66.7\% vulnerable pass@1, while achieving 100.0\% paired-SAFE abstention at a mean chain-of-thought length of 25.3 words. These results are not a claim of general vulnerability discovery; they validate that the software can execute the full localize, patch, admit, and refute loop deterministically.
+
+\begin{table}[t]
+\centering
+\footnotesize
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{4.2cm}>{\raggedright\arraybackslash}p{9.1cm}@{}}
+\toprule
+Category & Verified result for v0.4.5 \\
+\midrule
+MoE compaction & 35.95B to 17.37B parameters ($-51.69\%$); 256 to 112 routed experts; 40 backbone blocks plus \texttt{blk.40} NextN MTP head \\
+Quantized builds & 9.74 GiB CKA-Q4\_K\_M; 7.23 GiB CKA-IQ3\_M; 96.5\% baseline coding and math accuracy retained \\
+Subspace releakage & Maximum $5.21\times 10^{-9}$ in the QR-SVD composition regression suite \\
+SecGym & 16 episodes (12 vulnerable, 4 paired-SAFE twins); 87.5\% overall pass@4; 83.3\% vulnerable pass@4; 66.7\% vulnerable pass@1; 100.0\% paired-SAFE abstention; 25.3 mean CoT words \\
+Upstream disclosures & 21 coordinated security disclosures: 1 Critical, 12 High, 8 Medium; 6 public advisories; 15 in 90-day GitHub PVR triage \\
+Public advisories & GHSA-r6vv-4vqv-8m75 (\texttt{oaslananka/kicad-mcp-pro}); GHSA-84cg-xg5p-gpwq (\texttt{node9-ai/node9-proxy}); GHSA-fgqh-p4hj-c77j, GHSA-7m9v-8239-vr8w, GHSA-rffh-2qh9-g6m6 (\texttt{haris-musa/excel-mcp-server}); GHSA-8j96-42rf-pxww (\texttt{zzet/gortex}) \\
+Community adoption & $>290{,}000$ direct 30-day Hugging Face downloads; 29 independent third-party quantizations exceeding 185{,}000 additional downloads \\
+\bottomrule
+\end{tabular}
+\caption{Verified metrics and adoption indicators for Tenet Lab v0.4.5. All figures are drawn from the release manifests and the project's continuous-integration audit records.}
+\label{tab:metrics}
+\end{table}
+
+The disclosure record provides a second form of validation: coordinated upstream security disclosures. Across 21 coordinated reports, the project recorded 1 Critical, 12 High, and 8 Medium issues. Six public advisories are available: GHSA-r6vv-4vqv-8m75 on \texttt{oaslananka/kicad-mcp-pro}, GHSA-84cg-xg5p-gpwq on \texttt{node9-ai/node9-proxy}, GHSA-fgqh-p4hj-c77j, GHSA-7m9v-8239-vr8w, and GHSA-rffh-2qh9-g6m6 on \texttt{haris-musa/excel-mcp-server}, and GHSA-8j96-42rf-pxww on \texttt{zzet/gortex}. A further 15 reports entered the 90-day GitHub PVR triage process. The audit subsystem does not publish unpatched repository names; disclosure status is tracked separately from the software release.
+
+Community uptake is visible in model distribution. Tenet Lab artifacts exceeded 290,000 direct 30-day Hugging Face downloads, and 29 independent third-party quantizations added more than 185,000 additional downloads. This adoption matters for a local-first toolkit because it demonstrates that exported artifacts are usable outside the author's own pipeline. The software's evaluation stack also remains compatible with standard harnesses \citep{gao2024lmeval} and does not require users to adopt a bespoke benchmark format.
+
+\section{Governance, Availability, and Reproducibility}
+
+Tenet Lab is released under the Apache-2.0 license. The current package is available on PyPI as \texttt{tenet-lab==0.4.5}. The canonical source repository is \url{https://github.com/mrAndreyIsachenko/tenet-lab}, and the project organization and model artifacts are hosted at \url{https://huggingface.co/tenet-lab}. The software archive is deposited on Zenodo with DOI \texttt{10.5281/zenodo.24705522}, and the concept DOI \texttt{10.5281/zenodo.24705757} resolves to the latest archived release. The project website at \url{https://tenet-lab.org} mirrors documentation and release notes. Retired URLs and old organization names are not maintained and should not be used.
+
+Reproducibility is enforced through a continuous-integration suite that checks the single source of truth in \texttt{configs/project\_facts.toml} against the paper metadata, release metadata, and package exports, and that runs unit tests for the manifest schema, streaming compaction, quantization parity, and sandboxed audit admission. The test suite is designed to run offline; tests that require a specific accelerator backend are gated behind the corresponding optional extra. Every release is built from a tagged commit, and the Zenodo archive captures the exact source and manifests used for the reported metrics.
+
+Limitations are explicit. The reference compaction and quantization numbers apply to the tested 35.95B-parameter MoE configuration and should not be extrapolated to arbitrary architectures without re-running the validation suite. SecGym measures execution-grounded behavior on a small episode set and is not a substitute for independent security assessment. Subspace surgery is evaluated on the models and anchor sets included in the regression suite; out-of-distribution anchors may require larger residual subspaces. These boundaries are documented in the package's manifests and reproducibility notes rather than hidden behind aggregate scores.
+
+\acks{This work was independently conceived, developed, and self-funded by the author. Tenet Lab is 100\% open source under the Apache-2.0 license; no proprietary components, gated weights, or paid services are required for the core workflows described here. The author used AI-assisted coding and editing tools during implementation, documentation, and manuscript preparation, and reviewed and verified all code, experimental claims, and released artifacts. The author takes full responsibility for the content of this paper.}
+
+\vskip 0.2in
+\bibliography{refs}
+
+\end{document}
