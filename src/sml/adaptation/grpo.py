@@ -32,6 +32,54 @@ from sml.envs.unslop_rubric import (
     TenetUnslopRubric,
     UnslopPromptSpec,
 )
+from sml.kernels.chunked_grpo_loss import (
+    KernelBackend,
+    fused_chunked_paired_safe_grpo_loss,
+)
+
+
+def compute_chunked_paired_safe_grpo_loss(
+    hidden_states: torch.Tensor,
+    lm_head_weight: torch.Tensor,
+    target_ids: torch.Tensor,
+    *,
+    lm_head_bias: torch.Tensor | None = None,
+    action_mask: torch.Tensor | None = None,
+    old_logprobs: torch.Tensor | None = None,
+    ref_logprobs: torch.Tensor | None = None,
+    advantages: torch.Tensor | None = None,
+    is_vulnerable: torch.Tensor | None = None,
+    clip_eps: float = 0.2,
+    beta_kl: float = 0.04,
+    safe_fp_weight: float = 1.5,
+    vuln_entropy_coef: float = 0.005,
+    safe_entropy_penalty: float = 0.01,
+    chunk_tokens: int = 1024,
+    block_v: int = 1024,
+    ignore_index: int = -100,
+    backend: KernelBackend = "auto",
+) -> dict[str, torch.Tensor]:
+    """Compute paired-SAFE GRPO loss from hidden states without materializing full logits."""
+    return fused_chunked_paired_safe_grpo_loss(
+        hidden_states,
+        lm_head_weight,
+        target_ids,
+        lm_head_bias=lm_head_bias,
+        action_mask=action_mask,
+        old_logprobs=old_logprobs,
+        ref_logprobs=ref_logprobs,
+        advantages=advantages,
+        is_vulnerable=is_vulnerable,
+        clip_eps=clip_eps,
+        beta_kl=beta_kl,
+        safe_fp_weight=safe_fp_weight,
+        vuln_entropy_coef=vuln_entropy_coef,
+        safe_entropy_penalty=safe_entropy_penalty,
+        chunk_tokens=chunk_tokens,
+        block_v=block_v,
+        ignore_index=ignore_index,
+        backend=backend,
+    )
 
 
 @dataclass(frozen=True)

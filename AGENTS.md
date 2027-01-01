@@ -107,3 +107,15 @@ To prevent version inflation (`v1 → v2 → v3` on every iterative run or bench
 - **Blocking gate:** `tests/test_ssot_consistency.py` fails on any version / metric / URL / 90-day-PVR drift across `README.md`, `site/` (incl. `deploy-pages.yml` bundle + `sitemap.xml` paper PDFs), `paper/tenet_appsec_v4/main.tex`, and `results/grants/`.
 - **90-day PVR:** Unpatched (non-`published`) advisory repo slugs must never appear in facts, README, site, the v4 paper, or grant drafts — cite `GHSA-*` IDs and "withheld under 90d PVR" only.
 - **Workflow:** bump `pypi_version` once in `configs/project_facts.toml`, mirror it in `pyproject.toml`, run `make sync-facts`, then `pytest -q tests/test_ssot_consistency.py` before any release or site deploy.
+
+---
+
+## 6. Verified Author Publishing & Budget Facts (`SSOT — Check Before Planning`)
+
+1. **`arXiv` Endorsement Status (`arxiv_id = ""` as of `2027-01-01`):**
+   - The author does **not** currently hold an `arXiv` endorsement (`0/21` responses to Dec 2026 cold outreach on `cs.LG` code `4K6LVQ`, thread `29dd9ece-4928-483d-90f8-6da258e34b27`).
+   - Never assume `arXiv` upload is already unlocked and never repeat generic cold-email endorsement templates. Indexed preprints already publish cleanly on **HAL** (`hal-05889094`, `hal-05898766`, Google Scholar indexed) and **Zenodo** (`10.5281/zenodo.*`) until a warm 1-on-1 `arXiv` endorsement is obtained.
+2. **`OpenReview` Profile Status (`~Andrey_Isachenko2` / `~Andrey_Isachenko1`):**
+   - On `2027-01-01`, `~Andrey_Isachenko2` (`mr.andrey.isachenko@gmail.com`) was submitted (`HTTP 200`) into the OpenReview moderation queue with `Position: Independent Researcher` (`independent-researcher.org`) + full `2009–2026` university/employer history, and a support ticket was sent on `https://openreview.net/contact` to merge prior `~Andrey_Isachenko1` (`andrey.isachenko@tenet-lab.org`, holding `ORCID` + `LinkedIn`) and complete manual activation ahead of `2027-02-01`. Pending email confirmation from OpenReview moderation (`invitees: ["~"]` workshops already accept pending tilde profiles).
+3. **Self-Funded Budget Constraint (`$0` external grant/bounty/storefront cash received to date):**
+   - All compute and registration costs come out of the author's personal pocket; avoid planning self-funded international travel unless covered by financial assistance, grants, bounties, or an employer.

@@ -45,8 +45,8 @@ references:
   year: 2026
   doi: 10.5281/zenodo.24845085
 - type: report
-  title: 'Tenet Audit & SecGym: Subspace-Safe RLVR, Paired-SAFE Abstention, and Streaming
-    MoE Compaction for Air-Gapped Vulnerability Patching'
+  title: 'Tenet Audit & SecGym: Subspace-Safe RLVR, Paired-SAFE Abstention, and Adversarial
+    Re-Attack Verification for Air-Gapped Vulnerability Patching'
   authors:
   - given-names: Andrey
     family-names: Isachenko

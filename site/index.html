@@ -439,7 +439,7 @@
       <div class="nav-links">
         <a href="/edere.html">Edere GitHub App</a>
         <a href="#software">Software &amp; Benchmarks</a>
-        <a href="#advisories">Verified Advisories (15 GHSAs)</a>
+        <a href="#advisories">Verified Advisories (16 GHSAs)</a>
         <a href="https://foundry.tenet-lab.org">Tenet Foundry Studio</a>
         <a href="https://pypi.org/project/tenet-lab/">PyPI (<code>pip install tenet-lab</code>)</a>
         <a href="https://github.com/mrAndreyIsachenko/tenet-lab">GitHub Repository</a>
@@ -656,7 +656,7 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
     </div>
 
     <section id="advisories">
-      <h2>Verified Security Advisories &amp; Sandbox Patch Trophy Wall (15 GHSAs)</h2>
+      <h2>Verified Security Advisories &amp; Sandbox Patch Trophy Wall (16 GHSAs)</h2>
       <div class="card">
         <p style="font-size: 14.5px; margin: 0 0 12px;">
           Every advisory below was discovered and validated fully offline by <code>tenet audit</code>: each finding starts
@@ -784,6 +784,13 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
                 <td>Python RAG ingestion package (withheld under 90d PVR)</td>
                 <td>Sandbox <code>RED -&gt; GREEN</code> verified &middot; Maintainer 90d PVR triage</td>
               </tr>
+              <tr>
+                <td><code>GHSA-9m5x-97c3-j6j5</code></td>
+                <td><span class="sev-badge sev-high">High</span></td>
+                <td><code>CWE-863, CWE-345</code></td>
+                <td>TypeScript MCP authentication &amp; agent server (withheld under 90d PVR)</td>
+                <td>Sandbox <code>RED -&gt; GREEN</code> verified &middot; Maintainer 90d PVR triage</td>
+              </tr>
             </tbody>
           </table>
         </div>
@@ -844,7 +851,7 @@ tenet Qwen/Qwen3.6-35B-A3B --preset terse-think</pre>
           Introduces zero-padding REAP activation profiling + Teacher Top-64 Forward-KL MoE compaction across <code>Qwen3.6-35B-A3B &rarr; 16B-A3B</code>
           (96.5% retention) and <code>Gemma-4-26B-A4B &rarr; 14B-A4B</code> (95.8%–96.7% GSM8K+HumanEval Macro Avg), paired with subspace-orthogonal
           SwiGLU Stage-2 RLVR (83.3% <code>SecGym v0.3</code> <code>vuln_pass@4</code>, 87.5% overall <code>pass@4</code>, 100.0% <code>Paired-SAFE</code>)
-          and 15 real-world sandbox-verified GitHub Security Advisories (1 Critical, 11 High, 3 Medium) in open-source MCP, agent-security, and RAG servers.
+          and 16 real-world sandbox-verified GitHub Security Advisories (1 Critical, 12 High, 3 Medium) in open-source MCP, agent-security, and RAG servers.
           Blind six-ecosystem transfer on <code>Stratified-72 v1.0.0</code> achieves 60/72 = 83.3% Stage-A recall and 23/72 = 31.9% Stage-B paired-control exploit verification across C#, Go, Rust, TypeScript, Python, and Solidity.
         </p>
         <div class="pill-row">

@@ -576,6 +576,24 @@ wheels = [
 ]
 
 [[package]]
+name = "edere-eval"
+version = "0.9.4"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/d4/bf/a47c8083688d076c60545fb0ed1362e1e290d739091b6a3c573476b81bbe/edere_eval-0.9.4.tar.gz", hash = "sha256:72cdfa85471f5b00aee3b6f824cd74c4d3550805eb9fa9e88d1a7593daaebcd6", size = 117914, upload-time = "2026-12-31T14:12:26.48Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e3/c9/4d453e40815b44b726c9070859f23e420e87f0515a7885ff89aff4af6526/edere_eval-0.9.4-py3-none-any.whl", hash = "sha256:076550bc74c267dc92c7e0a6bd3fd53978047bba9ed22bde90a57a77089421f4", size = 90128, upload-time = "2026-12-31T14:12:25.351Z" },
+]
+
+[[package]]
+name = "ereme-box"
+version = "0.3.3"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/1b/22/908f13b318313f20b5fc9c949af9533d7b745473c3764f46e59c8e94b2c5/ereme_box-0.3.3.tar.gz", hash = "sha256:09094a46dd0eaee779e78289032129912712389d717e0fd7bb6860e9e131eb32", size = 37068, upload-time = "2026-12-31T08:34:43.798Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/67/3c/d330630a73b1fb6cd10305b979a76247307a32fd9fafa98da5f50eb510e6/ereme_box-0.3.3-py3-none-any.whl", hash = "sha256:61ec4a0760840d8a21212863dd6789fc8e9bf071f7a69b84337dcaca7a7f39c3", size = 23784, upload-time = "2026-12-31T08:34:42.795Z" },
+]
+
+[[package]]
 name = "evaluate"
 version = "0.4.6"
 source = { registry = "https://pypi.org/simple" }
@@ -1282,6 +1300,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/d6/54/cfe61301667036ec958cb99bd3efefba235e65cdeb9c84d24a8293ba1d90/mdurl-0.1.2.tar.gz", hash = "sha256:bb413d29f5eea38f31dd4754dd7377d4465116fb207585f97bf925588687c1ba", size = 8729, upload-time = "2022-08-14T12:40:10.846Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b3/38/89ba8ad64ae25be8de66a6d463314cf1eb366222074cfda9ee839c56a4b4/mdurl-0.1.2-py3-none-any.whl", hash = "sha256:84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8", size = 9979, upload-time = "2022-08-14T12:40:09.779Z" },
+]
+
+[[package]]
+name = "meter-scan"
+version = "0.4.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/43/8e/83cba28e74f8f3675ba6c428903997d2869a35c4edb0eb26cea3df95f06c/meter_scan-0.4.0.tar.gz", hash = "sha256:bdb7720f1d7674001b1e1d91ec4f5a1f7a059d8863270fd4a2a5743e961287d2", size = 31459, upload-time = "2026-12-31T08:34:45.792Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ec/4b/160b19884752e1f91f4c4c820cdfba71ad4709b2edc83340cca370e47fec/meter_scan-0.4.0-py3-none-any.whl", hash = "sha256:ea29b7ea3e081a7c9dbf8116086ae711844c34f350bb1ad05a9efd61f4f5e017", size = 23857, upload-time = "2026-12-31T08:34:44.894Z" },
 ]
 
 [[package]]
@@ -2525,6 +2552,15 @@ wheels = [
 ]
 
 [[package]]
+name = "retem-wire"
+version = "0.4.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/88/81/7f39c640c6fa954db79f409fc0d4c2712f9986ea50a7c5a27325e889b8e6/retem_wire-0.4.1.tar.gz", hash = "sha256:328fbbc033cd147dedb1c8d5982b36d9ad6a574f8063b61e0bf2db8030278b45", size = 437955, upload-time = "2026-12-31T08:34:43.41Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/cb/aa/8a773f48a904b4a57d0dfd3f16bfce05a13178a435d751b934d9a001ba8a/retem_wire-0.4.1-py3-none-any.whl", hash = "sha256:ee26642609dbaf765ce182880852a7c09b716dfc3338dea1e08fac1e6c56dfa7", size = 282720, upload-time = "2026-12-31T08:34:42.102Z" },
+]
+
+[[package]]
 name = "rich"
 version = "14.3.4"
 source = { registry = "https://pypi.org/simple" }
@@ -2928,7 +2964,7 @@ wheels = [
 
 [[package]]
 name = "tenet-lab"
-version = "0.3.17"
+version = "0.4.5"
 source = { editable = "." }
 dependencies = [
     { name = "gguf" },
@@ -2940,6 +2976,10 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+audit = [
+    { name = "edere-eval" },
+    { name = "ereme-box" },
+]
 bnb = [
     { name = "accelerate" },
     { name = "bitsandbytes", marker = "sys_platform == 'linux'" },
@@ -2984,6 +3024,12 @@ parity = [
     { name = "torch" },
     { name = "transformers" },
 ]
+sator = [
+    { name = "edere-eval" },
+    { name = "ereme-box" },
+    { name = "meter-scan" },
+    { name = "retem-wire" },
+]
 surgery = [
     { name = "accelerate" },
     { name = "safetensors" },
@@ -3014,6 +3060,10 @@ requires-dist = [
     { name = "bitsandbytes", marker = "sys_platform == 'linux' and extra == 'bnb'", specifier = ">=0.45.0" },
     { name = "datasets", marker = "extra == 'data'", specifier = ">=3.0.0,<4.0.0" },
     { name = "duckdb", marker = "extra == 'envs'", specifier = ">=1.1.0" },
+    { name = "edere-eval", marker = "extra == 'audit'", specifier = ">=0.3.0" },
+    { name = "edere-eval", marker = "extra == 'sator'", specifier = ">=0.3.0" },
+    { name = "ereme-box", marker = "extra == 'audit'", specifier = ">=0.3.0" },
+    { name = "ereme-box", marker = "extra == 'sator'", specifier = ">=0.3.0" },
     { name = "gguf", specifier = ">=0.19.0" },
     { name = "hf-transfer", marker = "extra == 'eval'", specifier = ">=0.1.8" },
     { name = "huggingface-hub", specifier = ">=0.26.0,<3.0.0" },
@@ -3021,12 +3071,14 @@ requires-dist = [
     { name = "kernels", marker = "extra == 'kernels'", specifier = ">=0.14.0,<1.0.0" },
     { name = "langdetect", marker = "extra == 'eval'", specifier = ">=1.0.9" },
     { name = "lm-eval", marker = "extra == 'eval'", specifier = ">=0.4.8" },
+    { name = "meter-scan", marker = "extra == 'sator'", specifier = ">=0.3.0" },
     { name = "nltk", marker = "extra == 'eval'", specifier = ">=3.9.0" },
     { name = "numpy", specifier = ">=2.0.0,<3.0.0" },
     { name = "nvidia-ml-py", marker = "extra == 'telemetry'", specifier = ">=12.560.30" },
     { name = "protobuf", marker = "extra == 'eval'", specifier = ">=4.25.0" },
     { name = "pyarrow", marker = "extra == 'data'", specifier = ">=17.0.0,<20.0.0" },
     { name = "pyyaml", specifier = ">=6.0.2,<7.0.0" },
+    { name = "retem-wire", marker = "extra == 'sator'", specifier = ">=0.4.0" },
     { name = "rich", specifier = ">=13.7.0,<15.0.0" },
     { name = "safetensors", marker = "extra == 'bnb'", specifier = ">=0.4.5,<1.0.0" },
     { name = "safetensors", marker = "extra == 'gpu'", specifier = ">=0.4.5,<1.0.0" },
@@ -3049,7 +3101,7 @@ requires-dist = [
     { name = "wandb", marker = "extra == 'telemetry'", specifier = ">=0.18.0,<1.0.0" },
     { name = "xxhash", marker = "extra == 'data'", specifier = ">=3.5.0,<4.0.0" },
 ]
-provides-extras = ["kernels", "gpu", "surgery", "data", "parity", "envs", "bnb", "telemetry", "eval"]
+provides-extras = ["kernels", "gpu", "surgery", "data", "parity", "envs", "bnb", "telemetry", "eval", "audit", "sator"]
 
 [package.metadata.requires-dev]
 dev = [

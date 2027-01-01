@@ -27,7 +27,7 @@ forbidden_urls = [
 software_title = "Tenet Lab: Reproducible Local LLM Customization, MoE Compaction, CKA-Guided Quantization Survival, and Air-Gapped DevSecOps Auditing"
 zenodo_title = "Tenet Lab: Structure-Preserving Subspace Surgery (Lancet & Strata), Streaming MoE Compaction, Low-Bit Quantization Survival, and Air-Gapped Vulnerability Remediation"
 paper_title = "Lancet & Strata: Anchor-Orthogonal Subspace Surgery, Coupled Speculative Drafter Sync, and CKA-Guided Low-Bit Quantization Survival Across 3B-125B Language Models"
-v4_paper_title = "Tenet Audit & SecGym: Subspace-Safe RLVR, Paired-SAFE Abstention, and Streaming MoE Compaction for Air-Gapped Vulnerability Patching"
+v4_paper_title = "Tenet Audit & SecGym: Subspace-Safe RLVR, Paired-SAFE Abstention, and Adversarial Re-Attack Verification for Air-Gapped Vulnerability Patching"
 v5_paper_title = "Compute-Memory Dissociation in Engram-MoE Language Models: Functional Specialization, Leftward Pareto Pruning Shift, and Zero-Copy Disaggregated Serving"
 arxiv_id = ""
 v3_hal_id = "hal-05889094"
@@ -86,11 +86,11 @@ secgym_safe_abstention_pct = "100.0"
 secgym_mean_cot_words = "25.3"
 
 [advisories_summary]
-total_count = 15
+total_count = 16
 published_count = 2
-triage_count = 13
+triage_count = 14
 critical_count = 1
-high_count = 11
+high_count = 12
 medium_count = 3
 
 [[advisories]]
@@ -199,3 +199,10 @@ state = "triage"
 severity = "high"
 cwe_ids = ["CWE-22", "CWE-863"]
 public_target = "Python MCP virtualization control server (withheld under 90d PVR)"
+
+[[advisories]]
+ghsa_id = "GHSA-9m5x-97c3-j6j5"
+state = "triage"
+severity = "high"
+cwe_ids = ["CWE-863", "CWE-345"]
+public_target = "TypeScript MCP authentication & agent server (withheld under 90d PVR)"

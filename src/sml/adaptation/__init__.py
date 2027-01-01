@@ -100,6 +100,10 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
         "sml.adaptation.llm_sft",
         "collect_teacher_gateway_trajectories",
     ),
+    "compute_chunked_paired_safe_grpo_loss": (
+        "sml.adaptation.grpo",
+        "compute_chunked_paired_safe_grpo_loss",
+    ),
     "compute_distillation_kl_loss": ("sml.adaptation.distill", "compute_distillation_kl_loss"),
     "compute_group_normalized_advantages": (
         "sml.adaptation.grpo",
@@ -142,6 +146,7 @@ __all__ = [
     "apply_lora_to_transformer",
     "build_incident_knowledge_base",
     "build_secgym_rlvr_prompt",
+    "compute_chunked_paired_safe_grpo_loss",
     "collect_oracle_sft_trajectories",
     "collect_rejection_sampled_trajectories",
     "collect_teacher_gateway_trajectories",

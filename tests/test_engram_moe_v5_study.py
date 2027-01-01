@@ -6,6 +6,7 @@ import ast
 import importlib.util
 import json
 import math
+import re
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -528,3 +529,72 @@ def test_parser_parses_and_forwards_new_bf16_and_unsanitized_flags(
     assert captured["qwen36_bf16_dir"] == "/models/qwen36-bf16"
     assert captured["gemma4_bf16_dir"] == "/models/gemma4-bf16"
     assert captured["unsanitized_compact_gguf"] == "/models/compact.gguf"
+
+
+# ---------------------------------------------------------------------------
+# 8. Anonymous double-blind build of the v5 paper
+# ---------------------------------------------------------------------------
+
+_IFANON_ELSE_RE = re.compile(r"(?<!\\newif)\\ifanon\b(.*?)\\else(.*?)\\fi\b", re.DOTALL)
+_IFANON_ONLY_RE = re.compile(r"(?<!\\newif)\\ifanon\b(.*?)\\fi\b", re.DOTALL)
+
+
+def _resolve_anon_true(text: str) -> str:
+    """Resolve ``\\ifanon <A> \\else <B> \\fi`` -> ``<A>`` (and the else-less form)."""
+    previous: str | None = None
+    while previous != text:
+        previous = text
+        text = _IFANON_ELSE_RE.sub(lambda m: m.group(1), text)
+    previous = None
+    while previous != text:
+        previous = text
+        text = _IFANON_ONLY_RE.sub(lambda m: m.group(1), text)
+    return text
+
+
+def test_engram_v5_anonymous_double_blind_has_no_leaks_and_builds(
+    tmp_path: Path,
+) -> None:
+    import shutil
+    import subprocess
+
+    paper_dir = REPO_ROOT / "paper" / "engram_moe_v5"
+    tex_path = paper_dir / "main.tex"
+    assert tex_path.is_file(), f"missing paper source: {tex_path}"
+    raw_tex = tex_path.read_text(encoding="utf-8")
+
+    active_tex = _resolve_anon_true(raw_tex)
+    for leak in (
+        "Isachenko",
+        "Tenet",
+        "tenet-lab",
+        "24845085",
+        "24945467",
+        "419b9385",
+    ):
+        assert leak not in active_tex, (
+            f"identity leak {leak!r} survives in the active \\anontrue TeX source"
+        )
+
+    tectonic = shutil.which("tectonic")
+    if tectonic is None:
+        pytest.skip("tectonic not installed; skipping PDF build")
+
+    for tex_file in paper_dir.glob("*.tex"):
+        (tmp_path / tex_file.name).write_text(
+            tex_file.read_text(encoding="utf-8").replace("\\anonfalse", "\\anontrue"),
+            encoding="utf-8",
+        )
+    proc = subprocess.run(
+        [tectonic, "--keep-logs", "main.tex"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, (
+        "anonymous (double-blind) build failed: "
+        f"{(proc.stderr or proc.stdout).strip().splitlines()[-3:]}"
+    )
+    out_pdf = tmp_path / "main.pdf"
+    assert out_pdf.is_file(), f"tectonic did not produce {out_pdf}"
+    assert out_pdf.stat().st_size > 40_000, f"PDF too small: {out_pdf.stat().st_size} bytes"
