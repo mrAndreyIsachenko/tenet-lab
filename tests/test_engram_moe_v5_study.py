@@ -627,6 +627,24 @@ def test_sweep_reference_moe_bf16_pareto_sweeps_expert_grid_and_resumes(
     assert load_calls == calls_before_resume
 
 
+def test_load_mixed_corpus_skips_zero_byte_candidates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sml.evals.engram_v5_gpu as gpu_module
+
+    empty_gguf = tmp_path / "gguf_35b"
+    empty_gguf.mkdir()
+    (empty_gguf / "imatrix_corpus.txt").write_text("", encoding="utf-8")
+    empty_repo = tmp_path / "repo"
+    (empty_repo / "results/pro_bundles").mkdir(parents=True)
+    (empty_repo / "results/pro_bundles/task_matched_imatrix_v4.txt").write_text(
+        "   \n", encoding="utf-8"
+    )
+    monkeypatch.setattr(gpu_module, "REPO_ROOT", empty_repo)
+    mixed = gpu_module._load_mixed_corpus({"gguf_35b": empty_gguf}, "WIKI_TEXT", "CODE_TEXT")
+    assert mixed == "WIKI_TEXT\n\nCODE_TEXT"
+
+
 # ---------------------------------------------------------------------------
 # 8. Anonymous double-blind build of the v5 paper
 # ---------------------------------------------------------------------------

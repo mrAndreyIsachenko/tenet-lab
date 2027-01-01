@@ -77,6 +77,9 @@ def _save_json(path: Path, payload: dict[str, Any]) -> None:
 def _free(model: Any) -> None:
     import torch
 
+    if model is not None:
+        with contextlib.suppress(Exception):
+            model.to("cpu")
     del model
     gc.collect()
     torch.cuda.empty_cache()
@@ -112,7 +115,9 @@ def _load_mixed_corpus(paths: dict[str, Path], wiki: str, code: str) -> str:
         REPO_ROOT / "results/pro_bundles/task_matched_imatrix_v4.txt",
     ):
         if cand.is_file():
-            return cand.read_text(encoding="utf-8", errors="ignore")
+            text = cand.read_text(encoding="utf-8", errors="ignore").strip()
+            if text:
+                return text
     return wiki + "\n\n" + code
 
 
@@ -842,7 +847,11 @@ def _sweep_reference_moe_bf16_pareto(
     results: dict[str, dict[str, float]] = {}
     if isinstance(existing, dict):
         for key, value in existing.items():
-            if isinstance(value, dict) and {"corpus", "wiki", "code"} <= set(value):
+            if (
+                isinstance(value, dict)
+                and {"corpus", "wiki", "code"} <= set(value)
+                and all(math.isfinite(float(value[f])) for f in ("corpus", "wiki", "code"))
+            ):
                 results[str(key)] = {
                     field: float(value[field]) for field in ("corpus", "wiki", "code")
                 }
@@ -1311,14 +1320,18 @@ def run_engram_v5_gpu_pipeline(
             except (TypeError, ValueError):
                 continue
             entry = vv if isinstance(vv, dict) else {"wiki": vv}
-            qwen36_map[key] = float(entry.get("corpus", entry.get("wiki", float("nan"))))
-            qwen36_wiki_map[key] = float(entry.get("wiki", float("nan")))
+            c_val = float(entry.get("corpus", float("nan")))
+            w_val = float(entry.get("wiki", float("nan")))
+            qwen36_map[key] = c_val if math.isfinite(c_val) else w_val
+            qwen36_wiki_map[key] = w_val
         qwen4_map: dict[int, float] = {}
         qwen4_wiki_map: dict[int, float] = {}
         for kk, vv in (pareto.get("qwen4") or {}).items():
             entry = vv if isinstance(vv, dict) else {"wiki": vv}
-            qwen4_map[int(kk)] = float(entry.get("corpus", entry.get("wiki", float("nan"))))
-            qwen4_wiki_map[int(kk)] = float(entry.get("wiki", float("nan")))
+            c_val = float(entry.get("corpus", float("nan")))
+            w_val = float(entry.get("wiki", float("nan")))
+            qwen4_map[int(kk)] = c_val if math.isfinite(c_val) else w_val
+            qwen4_wiki_map[int(kk)] = w_val
         baseline = qwen4_map.get(256) or 1e-9
         summary["qwen4_knee"] = study.select_pareto_knee(qwen4_map, baseline, epsilon=epsilon)
         summary["qwen4_wiki_knee"] = study.select_pareto_knee(
