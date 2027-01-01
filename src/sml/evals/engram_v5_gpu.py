@@ -343,12 +343,21 @@ def _calibration_ids(tokenizer: Any, smoke: bool):
 
 def _load_model(path: Path) -> tuple[Any, Any]:
     import torch
-    from transformers import AutoModelForImageTextToText, AutoTokenizer
+    from transformers import (
+        AutoModelForCausalLM,
+        AutoModelForImageTextToText,
+        AutoTokenizer,
+    )
 
     tokenizer = AutoTokenizer.from_pretrained(str(path), trust_remote_code=True)
-    model = AutoModelForImageTextToText.from_pretrained(
-        str(path), torch_dtype=torch.bfloat16, trust_remote_code=True
-    )
+    try:
+        model = AutoModelForImageTextToText.from_pretrained(
+            str(path), torch_dtype=torch.bfloat16, trust_remote_code=True
+        )
+    except ValueError:
+        model = AutoModelForCausalLM.from_pretrained(
+            str(path), torch_dtype=torch.bfloat16, trust_remote_code=True
+        )
     model.eval()
     return tokenizer, model
 
@@ -791,7 +800,7 @@ def _eval_reference_family_bpb(
             _move_non_ple_to_device(model, "cuda")
     except Exception:
         pass
-    max_win = 2 if smoke else 128
+    max_win = 2 if smoke else 32
     try:
         return {
             "corpus": float(_bpb(model, tokenizer, mixed, max_win)),
@@ -800,6 +809,156 @@ def _eval_reference_family_bpb(
         }
     finally:
         _free(model)
+
+
+def _sweep_reference_moe_bf16_pareto(
+    model_dir: str,
+    *,
+    expert_grid: list[int],
+    mixed: str,
+    wiki: str,
+    code: str,
+    smoke: bool,
+    kd_steps: int,
+    profile_path: Path,
+    existing: dict[str, Any] | None = None,
+    on_step: Any = None,
+) -> dict[str, dict[str, float]]:
+    """Sweep a BF16 reference MoE across expert counts with REAP+KD and resume support."""
+    path = Path(model_dir)
+    if not model_dir or not path.is_dir():
+        return {}
+    import torch
+
+    from sml.surgery.qwen4_compact import (
+        distill_qwen4_kl_subspace_safe,
+        offload_qwen4_ple_to_cpu,
+        profile_qwen4_reap_and_teacher_logits,
+        select_qwen4_keep_indices,
+        slice_qwen4_experts_inplace,
+        unwrap_qwen4_layers,
+    )
+
+    results: dict[str, dict[str, float]] = {}
+    if isinstance(existing, dict):
+        for key, value in existing.items():
+            if isinstance(value, dict) and {"corpus", "wiki", "code"} <= set(value):
+                results[str(key)] = {
+                    field: float(value[field]) for field in ("corpus", "wiki", "code")
+                }
+    max_win = 2 if smoke else 32
+    n_native = 0
+    if profile_path.is_file():
+        with contextlib.suppress(Exception):
+            n_native = int(
+                torch.load(profile_path, map_location="cpu", weights_only=False).get("n_native", 0)
+            )
+    if not profile_path.is_file() or n_native <= 0 or str(n_native) not in results:
+        tokenizer, model = _load_model(path)
+        with contextlib.suppress(Exception):
+            offload_qwen4_ple_to_cpu(model)
+        if torch.cuda.is_available():
+            _move_non_ple_to_device(model, "cuda")
+        layers = unwrap_qwen4_layers(model)
+        gate0 = layers[0].mlp.gate
+        n_native = int(getattr(gate0, "out_features", 0)) or int(gate0.weight.shape[0])
+        if str(n_native) not in results:
+            results[str(n_native)] = {
+                "corpus": float(_bpb(model, tokenizer, mixed, max_win)),
+                "wiki": float(_bpb(model, tokenizer, wiki, max_win)),
+                "code": float(_bpb(model, tokenizer, code, max_win)),
+            }
+            if callable(on_step):
+                on_step(results)
+        if not profile_path.is_file() and any(
+            int(k) < n_native and str(k) not in results for k in expert_grid
+        ):
+            cal_ids = _calibration_ids(tokenizer, smoke)
+            top_k_exp = int(
+                getattr(
+                    gate0,
+                    "top_k",
+                    getattr(layers[0].mlp, "num_experts_per_tok", 8),
+                )
+                or 8
+            )
+            reap_cpu, freq_cpu, tea_idx, tea_logp = profile_qwen4_reap_and_teacher_logits(
+                model,
+                cal_ids,
+                top_k_experts=top_k_exp,
+                batch_size=(1 if smoke else 2),
+            )
+            profile_path.parent.mkdir(parents=True, exist_ok=True)
+            torch.save(
+                {
+                    "cal_ids": cal_ids,
+                    "reap": reap_cpu,
+                    "freq": freq_cpu,
+                    "tea_idx": tea_idx,
+                    "tea_logp": tea_logp,
+                    "n_native": n_native,
+                },
+                profile_path,
+            )
+        _free(model)
+
+    for k in sorted({int(x) for x in expert_grid}, reverse=True):
+        if k > n_native or str(k) in results:
+            continue
+        tokenizer, model = _load_model(path)
+        with contextlib.suppress(Exception):
+            offload_qwen4_ple_to_cpu(model)
+        if torch.cuda.is_available():
+            _move_non_ple_to_device(model, "cuda")
+        if k < n_native:
+            profile = torch.load(profile_path, map_location="cpu", weights_only=False)
+            layers = unwrap_qwen4_layers(model)
+            keep_per_layer = {
+                i: select_qwen4_keep_indices(
+                    profile["reap"][i],
+                    layers[i].mlp.gate.weight.detach().cpu(),
+                    k,
+                    pinned_experts=tuple(idx for idx in (0, 1, 2) if idx < k),
+                )
+                for i in range(len(layers))
+            }
+            slice_qwen4_experts_inplace(model, keep_per_layer, k)
+            cfg = getattr(model, "config", None)
+            for section in (cfg, getattr(cfg, "text_config", None)):
+                if section is None:
+                    continue
+                for name in ("num_experts", "num_local_experts", "n_routed_experts"):
+                    if hasattr(section, name):
+                        setattr(section, name, k)
+                for name in ("num_experts_per_tok", "top_k_experts", "top_k"):
+                    value = getattr(section, name, None)
+                    if isinstance(value, int) and not isinstance(value, bool):
+                        setattr(section, name, min(value, k))
+            basis_map: dict[int, Any] = {}
+            with contextlib.suppress(Exception):
+                from sml.adaptation.dpo import load_lancet_basis_tensors
+
+                basis_file = _wave()._basis(path)
+                if basis_file.is_file():
+                    basis_map = load_lancet_basis_tensors(str(basis_file))
+            distill_qwen4_kl_subspace_safe(
+                model,
+                profile["cal_ids"],
+                profile["tea_idx"],
+                profile["tea_logp"],
+                basis_map,
+                steps=(4 if smoke else kd_steps),
+                grad_accum=2,
+            )
+        results[str(k)] = {
+            "corpus": float(_bpb(model, tokenizer, mixed, max_win)),
+            "wiki": float(_bpb(model, tokenizer, wiki, max_win)),
+            "code": float(_bpb(model, tokenizer, code, max_win)),
+        }
+        _free(model)
+        if callable(on_step):
+            on_step(results)
+    return results
 
 
 def run_engram_v5_gpu_pipeline(
@@ -912,28 +1071,8 @@ def run_engram_v5_gpu_pipeline(
                 },
                 profile_path,
             )
-            qwen36_bf16 = _eval_reference_family_bpb(qwen36_bf16_dir, mixed, wiki, code, smoke)
-            if qwen36_bf16:
-                qwen36_payload: Any = qwen36_bf16
-                pareto["qwen36_eval_mode"] = "bf16_direct"
-            else:
-                qwen36_payload = _qwen36_bpb(qwen36_eval, wiki, tokenizer)
-                pareto["qwen36_eval_mode"] = "q4_extrapolated"
-            step_bpb = {
-                "qwen4_256": {
-                    "corpus": bpb_256_corpus,
-                    "wiki": bpb_256_wiki,
-                    "code": bpb_256_code,
-                },
-                "qwen4_ple0": {"wiki": bpb_ple0_wiki, "code": bpb_ple0_code},
-                "qwen36": qwen36_payload,
-            }
-            if Path(gemma4_bf16_dir).is_dir():
-                gemma4_bpb = _eval_reference_family_bpb(gemma4_bf16_dir, mixed, wiki, code, smoke)
-                if gemma4_bpb:
-                    step_bpb["gemma4_26b"] = gemma4_bpb
-            _save_json(step_bpb_path, step_bpb)
-            _save_json(step_pareto_path, pareto)
+            qwen36_bf16_ready = bool(qwen36_bf16_dir) and Path(qwen36_bf16_dir).is_dir()
+            qwen36_extrap = None if qwen36_bf16_ready else _qwen36_bpb(qwen36_eval, wiki, tokenizer)
             if need_dissociation and not step_dd:
                 print(
                     "[engram_v5] starting step dissociation (2x2 base/ple0/static-112)", flush=True
@@ -961,6 +1100,8 @@ def run_engram_v5_gpu_pipeline(
                     crossed_scores = _score_mem_and_comp(
                         model, tokenizer, bpb_crossed_wiki, bpb_crossed_code, smoke, limit
                     )
+                _free(model)
+                model = None
                 assert ple_scores is not None
                 dd = study.compute_double_dissociation(
                     base_mem=base_scores["mem_score"],
@@ -1008,7 +1149,45 @@ def run_engram_v5_gpu_pipeline(
                     "factorial_2x2": factorial_2x2,
                 }
                 _save_json(step_dd_path, step_dd)
-            _free(model)
+            if model is not None:
+                _free(model)
+                model = None
+            if qwen36_bf16_ready:
+                bpb_grid = expert_grid if "pareto" not in steps else [max(expert_grid)]
+                existing_qwen36 = (
+                    pareto.get("qwen36") if isinstance(pareto.get("qwen36"), dict) else {}
+                )
+                qwen36_payload: Any = _sweep_reference_moe_bf16_pareto(
+                    qwen36_bf16_dir,
+                    expert_grid=bpb_grid,
+                    mixed=mixed,
+                    wiki=wiki,
+                    code=code,
+                    smoke=smoke,
+                    kd_steps=kd_steps,
+                    profile_path=output_dir / "qwen36_reap_teacher_profile.pt",
+                    existing=existing_qwen36,
+                )
+                pareto["qwen36"] = qwen36_payload
+                pareto["qwen36_eval_mode"] = "bf16_direct"
+            else:
+                qwen36_payload = qwen36_extrap
+                pareto["qwen36_eval_mode"] = "q4_extrapolated"
+            step_bpb = {
+                "qwen4_256": {
+                    "corpus": bpb_256_corpus,
+                    "wiki": bpb_256_wiki,
+                    "code": bpb_256_code,
+                },
+                "qwen4_ple0": {"wiki": bpb_ple0_wiki, "code": bpb_ple0_code},
+                "qwen36": qwen36_payload,
+            }
+            if bool(gemma4_bf16_dir) and Path(gemma4_bf16_dir).is_dir():
+                gemma4_bpb = _eval_reference_family_bpb(gemma4_bf16_dir, mixed, wiki, code, smoke)
+                if gemma4_bpb:
+                    step_bpb["gemma4_26b"] = gemma4_bpb
+            _save_json(step_bpb_path, step_bpb)
+            _save_json(step_pareto_path, pareto)
 
     if "pareto" in steps:
         wiki, code = _load_eval_corpora(smoke)
@@ -1096,12 +1275,36 @@ def run_engram_v5_gpu_pipeline(
                 else:
                     _free(model)
             _save_json(step_pareto_path, pareto)
-        qwen36_raw = step_bpb.get("qwen36") or {}
+        if qwen36_bf16_dir and Path(qwen36_bf16_dir).is_dir():
+
+            def _on_qwen36_step(current: dict[str, Any]) -> None:
+                pareto["qwen36"] = current
+                _save_json(step_pareto_path, pareto)
+                step_bpb["qwen36"] = current
+                _save_json(step_bpb_path, step_bpb)
+
+            pareto["qwen36"] = _sweep_reference_moe_bf16_pareto(
+                qwen36_bf16_dir,
+                expert_grid=expert_grid,
+                mixed=mixed,
+                wiki=wiki,
+                code=code,
+                smoke=smoke,
+                kd_steps=kd_steps,
+                profile_path=output_dir / "qwen36_reap_teacher_profile.pt",
+                existing=pareto.get("qwen36"),
+                on_step=_on_qwen36_step,
+            )
+            pareto["qwen36_eval_mode"] = "bf16_direct"
+            _save_json(step_pareto_path, pareto)
+            _save_json(step_bpb_path, step_bpb)
+        qwen36_raw = pareto.get("qwen36") or step_bpb.get("qwen36") or {}
         if not pareto.get("qwen36_eval_mode"):
             has_direct = any(isinstance(v, dict) for v in qwen36_raw.values())
             pareto["qwen36_eval_mode"] = "bf16_direct" if has_direct else "q4_extrapolated"
             _save_json(step_pareto_path, pareto)
         qwen36_map: dict[int, float] = {}
+        qwen36_wiki_map: dict[int, float] = {}
         for kk, vv in qwen36_raw.items():
             try:
                 key = int(kk)
@@ -1109,6 +1312,7 @@ def run_engram_v5_gpu_pipeline(
                 continue
             entry = vv if isinstance(vv, dict) else {"wiki": vv}
             qwen36_map[key] = float(entry.get("corpus", entry.get("wiki", float("nan"))))
+            qwen36_wiki_map[key] = float(entry.get("wiki", float("nan")))
         qwen4_map: dict[int, float] = {}
         qwen4_wiki_map: dict[int, float] = {}
         for kk, vv in (pareto.get("qwen4") or {}).items():
@@ -1120,11 +1324,18 @@ def run_engram_v5_gpu_pipeline(
         summary["qwen4_wiki_knee"] = study.select_pareto_knee(
             qwen4_wiki_map, qwen4_wiki_map.get(256) or baseline, epsilon=epsilon
         )
-        summary["qwen36_knee"] = (
-            study.select_pareto_knee(qwen36_map, qwen36_map.get(256) or 1e-9, epsilon=epsilon)
-            if qwen36_map
-            else None
-        )
+        if qwen36_map:
+            q36_baseline = qwen36_map.get(256) or qwen36_map[max(qwen36_map)] or 1e-9
+            summary["qwen36_knee"] = study.select_pareto_knee(
+                qwen36_map, q36_baseline, epsilon=epsilon
+            )
+            q36_wiki_baseline = qwen36_wiki_map.get(256) or qwen36_wiki_map[max(qwen36_wiki_map)]
+            summary["qwen36_wiki_knee"] = study.select_pareto_knee(
+                qwen36_wiki_map, q36_wiki_baseline, epsilon=epsilon
+            )
+        else:
+            summary["qwen36_knee"] = None
+            summary["qwen36_wiki_knee"] = None
 
     step_systems_path = output_dir / "step_systems.json"
     systems = _read_json(step_systems_path) or {}

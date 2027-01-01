@@ -531,6 +531,102 @@ def test_parser_parses_and_forwards_new_bf16_and_unsanitized_flags(
     assert captured["unsanitized_compact_gguf"] == "/models/compact.gguf"
 
 
+def test_sweep_reference_moe_bf16_pareto_sweeps_expert_grid_and_resumes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import copy
+
+    import torch
+    from transformers import Qwen3_5MoeForCausalLM, Qwen3_5MoeTextConfig
+
+    import sml.evals.engram_v5_gpu as gpu_module
+
+    model_dir = tmp_path / "qwen36_bf16"
+    model_dir.mkdir()
+    torch.manual_seed(0)
+    cfg = Qwen3_5MoeTextConfig(
+        vocab_size=128,
+        hidden_size=32,
+        intermediate_size=64,
+        moe_intermediate_size=16,
+        shared_expert_intermediate_size=16,
+        num_hidden_layers=2,
+        num_attention_heads=2,
+        num_key_value_heads=2,
+        head_dim=16,
+        num_experts=8,
+        num_experts_per_tok=2,
+    )
+    base_state = Qwen3_5MoeForCausalLM(cfg).state_dict()
+    load_calls = 0
+
+    class _ByteTok:
+        def __call__(
+            self, text: str, add_special_tokens: bool = False, return_tensors: str | None = None
+        ) -> object:
+            ids = [b % 128 for b in text.encode("utf-8")[:512]] or [1, 2, 3, 4]
+            if return_tensors == "pt":
+                return type("Enc", (), {"input_ids": torch.tensor([ids], dtype=torch.long)})()
+            return type("Enc", (), {"input_ids": ids})()
+
+    def _fake_load_model(_path: Path) -> tuple[object, object]:
+        nonlocal load_calls
+        load_calls += 1
+        m = Qwen3_5MoeForCausalLM(copy.deepcopy(cfg))
+        m.load_state_dict(base_state)
+        m.eval()
+        return _ByteTok(), m
+
+    monkeypatch.setattr(gpu_module, "_load_model", _fake_load_model)
+    monkeypatch.setattr(
+        gpu_module,
+        "_calibration_ids",
+        lambda _tok, _smoke: torch.randint(0, 128, (2, 16), dtype=torch.long),
+    )
+    monkeypatch.setattr(
+        gpu_module,
+        "_bpb",
+        lambda model, _tok, text, _max_win: (
+            float(len(text) % 5 + 1.0) + 0.05 * (8 - int(model.config.num_experts))
+        ),
+    )
+    profile_path = tmp_path / "qwen36_reap_teacher_profile.pt"
+    steps_seen: list[set[str]] = []
+    swept = gpu_module._sweep_reference_moe_bf16_pareto(
+        str(model_dir),
+        expert_grid=[8, 6, 4],
+        mixed="mixed corpus text " * 20,
+        wiki="wiki text " * 20,
+        code="def f(x): return x + 1\n" * 10,
+        smoke=True,
+        kd_steps=2,
+        profile_path=profile_path,
+        on_step=lambda cur: steps_seen.append(set(cur)),
+    )
+    assert set(swept) == {"8", "6", "4"}
+    assert profile_path.is_file()
+    assert steps_seen == [{"8"}, {"8", "6"}, {"8", "6", "4"}]
+    for entry in swept.values():
+        assert set(entry) == {"corpus", "wiki", "code"}
+    bpb_map = {int(k): v["corpus"] for k, v in swept.items()}
+    assert STUDY.select_pareto_knee(bpb_map, bpb_map[8], epsilon=0.25) == 4
+
+    calls_before_resume = load_calls
+    resumed = gpu_module._sweep_reference_moe_bf16_pareto(
+        str(model_dir),
+        expert_grid=[8, 6, 4],
+        mixed="mixed corpus text " * 20,
+        wiki="wiki text " * 20,
+        code="def f(x): return x + 1\n" * 10,
+        smoke=True,
+        kd_steps=2,
+        profile_path=profile_path,
+        existing=swept,
+    )
+    assert resumed == swept
+    assert load_calls == calls_before_resume
+
+
 # ---------------------------------------------------------------------------
 # 8. Anonymous double-blind build of the v5 paper
 # ---------------------------------------------------------------------------
