@@ -75,14 +75,20 @@ def _save_json(path: Path, payload: dict[str, Any]) -> None:
 
 
 def _free(model: Any) -> None:
+    import ctypes
+
     import torch
 
     if model is not None:
         with contextlib.suppress(Exception):
-            model.to("cpu")
+            for mod in list(model.modules()):
+                mod._parameters.clear()
+                mod._buffers.clear()
     del model
     gc.collect()
     torch.cuda.empty_cache()
+    with contextlib.suppress(Exception):
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
 
 
 def _load_eval_corpora(smoke: bool) -> tuple[str, str]:
@@ -357,11 +363,17 @@ def _load_model(path: Path) -> tuple[Any, Any]:
     tokenizer = AutoTokenizer.from_pretrained(str(path), trust_remote_code=True)
     try:
         model = AutoModelForImageTextToText.from_pretrained(
-            str(path), torch_dtype=torch.bfloat16, trust_remote_code=True
+            str(path),
+            torch_dtype=torch.bfloat16,
+            low_cpu_mem_usage=True,
+            trust_remote_code=True,
         )
     except ValueError:
         model = AutoModelForCausalLM.from_pretrained(
-            str(path), torch_dtype=torch.bfloat16, trust_remote_code=True
+            str(path),
+            torch_dtype=torch.bfloat16,
+            low_cpu_mem_usage=True,
+            trust_remote_code=True,
         )
     model.eval()
     return tokenizer, model
