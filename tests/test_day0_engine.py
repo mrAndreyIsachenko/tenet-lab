@@ -466,3 +466,66 @@ def test_v4_terse_day0_and_flagship_naming() -> None:
         "version": "v4",
         "is_moe": True,
     }
+
+
+def test_day0_spec_numeric_num_parameters_and_loop_cycles() -> None:
+    spec = build_day0_spec_from_headers(
+        "LiquidAI/LFM3-Loop",
+        {
+            "model_type": "lfm3_loop",
+            "hidden_size": 2048,
+            "num_hidden_layers": 24,
+            "loop_cycles": 4,
+            "num_parameters": 8_300_000_000,
+        },
+        revision_tag="v3",
+    )
+    assert spec["looped"] is True
+    assert spec["loop_ticks"] == 4
+    assert spec["total_params_b"] == 8.3
+    assert "8.3B" in spec["model_id"]
+
+
+def test_day0_radar_org_sweep_compatible_with_hf_hub_v2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import scripts.hub.day0_radar as radar
+
+    calls: list[tuple[str | None, str | None, int | None]] = []
+
+    class _FakeModel:
+        def __init__(self, repo_id: str) -> None:
+            self.id = repo_id
+
+    class _StrictHfApi:
+        def list_models(
+            self,
+            *,
+            author: str | None = None,
+            sort: str | None = None,
+            limit: int | None = None,
+        ) -> list[_FakeModel]:
+            calls.append((author, sort, limit))
+            return [_FakeModel(f"{author}/Test-8B"), _FakeModel(f"{author}/Older-4B")]
+
+    cfg_path = tmp_path / "config.json"
+    cfg_path.write_text(
+        json.dumps({"hidden_size": 4096, "num_hidden_layers": 32}), encoding="utf-8"
+    )
+    monkeypatch.setattr(radar, "HfApi", _StrictHfApi)
+    monkeypatch.setattr(
+        radar,
+        "hf_hub_download",
+        lambda repo_id, filename, **_: (
+            str(cfg_path)
+            if filename == "config.json"
+            else (_ for _ in ()).throw(FileNotFoundError())
+        ),
+    )
+
+    rc = radar.main(["--orgs", "Qwen,google", "--limit-per-org", "1", "--dry-run"])
+    assert rc == 0
+    assert calls == [("Qwen", "createdAt", 1), ("google", "createdAt", 1)]
+    out = capsys.readouterr().out
+    assert "Tenet-Test-8B-Abliterated-Unslop-v3" in out
+    assert "Older-4B" not in out
