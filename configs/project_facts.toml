@@ -86,12 +86,12 @@ secgym_safe_abstention_pct = "100.0"
 secgym_mean_cot_words = "25.3"
 
 [advisories_summary]
-total_count = 16
-published_count = 2
-triage_count = 14
+total_count = 21
+published_count = 6
+triage_count = 15
 critical_count = 1
 high_count = 12
-medium_count = 3
+medium_count = 8
 
 [[advisories]]
 ghsa_id = "GHSA-r6vv-4vqv-8m75"
@@ -206,3 +206,42 @@ state = "triage"
 severity = "high"
 cwe_ids = ["CWE-863", "CWE-345"]
 public_target = "TypeScript MCP authentication & agent server (withheld under 90d PVR)"
+
+[[advisories]]
+ghsa_id = "GHSA-fgqh-p4hj-c77j"
+state = "published"
+severity = "medium"
+cwe_ids = ["CWE-20", "CWE-116", "CWE-184"]
+public_target = "haris-musa/excel-mcp-server"
+public_url = "https://github.com/haris-musa/excel-mcp-server/security/advisories/GHSA-fgqh-p4hj-c77j"
+
+[[advisories]]
+ghsa_id = "GHSA-7m9v-8239-vr8w"
+state = "published"
+severity = "medium"
+cwe_ids = ["CWE-20", "CWE-116", "CWE-184"]
+public_target = "haris-musa/excel-mcp-server"
+public_url = "https://github.com/haris-musa/excel-mcp-server/security/advisories/GHSA-7m9v-8239-vr8w"
+
+[[advisories]]
+ghsa_id = "GHSA-rffh-2qh9-g6m6"
+state = "published"
+severity = "medium"
+cwe_ids = ["CWE-20", "CWE-116", "CWE-184"]
+public_target = "haris-musa/excel-mcp-server"
+public_url = "https://github.com/haris-musa/excel-mcp-server/security/advisories/GHSA-rffh-2qh9-g6m6"
+
+[[advisories]]
+ghsa_id = "GHSA-8j96-42rf-pxww"
+state = "published"
+severity = "medium"
+cwe_ids = ["CWE-184", "CWE-200"]
+public_target = "zzet/gortex"
+public_url = "https://github.com/zzet/gortex/security/advisories/GHSA-8j96-42rf-pxww"
+
+[[advisories]]
+ghsa_id = "GHSA-p6j7-g8r3-hvpf"
+state = "triage"
+severity = "medium"
+cwe_ids = ["CWE-20", "CWE-345"]
+public_target = "Go consensus & validator server (withheld under 90d PVR)"

@@ -136,6 +136,8 @@ def test_tectonic_builds_anonymous_double_blind_pdf(tmp_path: Path) -> None:
         "Isachenko",
         "kicad-mcp-pro",
         "node9-proxy",
+        "excel-mcp-server",
+        "gortex",
         "v0.4.5",
     ):
         assert leak not in active_anon, f"active anonymous branch leaks identity token {leak!r}"
