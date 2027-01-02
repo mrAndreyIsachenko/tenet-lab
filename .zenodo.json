@@ -51,6 +51,16 @@
       "scheme": "doi"
     },
     {
+      "identifier": "10.5281/zenodo.25896680",
+      "relation": "isSupplementTo",
+      "scheme": "doi"
+    },
+    {
+      "identifier": "10.5281/zenodo.25896679",
+      "relation": "isSupplementTo",
+      "scheme": "doi"
+    },
+    {
       "identifier": "10.5281/zenodo.25465508",
       "relation": "isSupplementTo",
       "scheme": "doi"
