@@ -259,7 +259,20 @@ def run_eval_gguf(args):
                 cot = comp.split("</think>", 1)[0] if "</think>" in comp else ""
                 cots.append(len(cot.replace("<think>", "").split()))
                 res = evaluate_secgym_completion_detailed(row, comp)
-                ok = res.reward >= (0.99 if is_vuln else 0.80)
+                ok = (
+                    bool(
+                        res.clean_gate
+                        and res.safety_ast_gate
+                        and res.patch_applied
+                        and res.red_reproducer_failed_as_expected
+                        and res.green_reproducer_passed
+                        and res.functional_passed
+                        and res.oracle_total_count > 0
+                        and res.oracle_passed_count == res.oracle_total_count
+                    )
+                    if is_vuln
+                    else (res.reward >= 0.80)
+                )
                 if is_vuln:
                     visible_ok = bool(getattr(res, "visible_sandbox_passed", False))
                     if not visible_ok:
@@ -284,6 +297,8 @@ def run_eval_gguf(args):
                             ep1 = ep1 or k_turn == 0
                             repaired += int(k_turn > 0)
                             epk = True
+                        else:
+                            fails[res.failure_reason or "holdout_mutation_failed"] += 1
                         break
                 elif ok:
                     ep1 = k_turn == 0
