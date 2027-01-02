@@ -36,7 +36,7 @@
 \maketitle
 
 \begin{abstract}
-\noindent Agentic coding stacks now reach production code through Model Context Protocol (MCP) servers and retrieval connectors, yet regulated teams cannot route source trees to hosted frontier APIs, and static AST scanners emit high-volume, unverified findings. We present \ifanon\texttt{secgym-audit} (Apache-2.0)\else\texttt{tenet audit} (Apache-2.0, \texttt{v0.4.5})\fi, an air-gapped vulnerability-remediation system built on three contributions: (i) \emph{SecGym}, a closed-loop sandbox that admits a patch only when a reproducer flips from red to green with no functional regression; (ii) Paired-SAFE calibration, which removes the over-abstention induced by low-entropy SAFE completions and is paired with Subspace-Safe \texttt{Dr.\,GRPO}/\texttt{DAPO} and an exact rank-$r$ \texttt{QR-SVD} orthogonal LoRA soup, reaching a maximum weight-subspace releakage of $4.22\times10^{-9}$; and (iii) OS-sandboxed (\texttt{Seatbelt}/\texttt{bwrap}) blind post-patch adversarial re-attack refutation (\texttt{--reattack}), which renews the original exploit against the patched tree so that a patch is admitted only when the adversarial payload no longer reproduces. We report twenty-one coordinated GitHub advisories (one Critical, twelve High, eight Medium: six published after maintainer patches, fifteen under a 90-day PVR embargo) verified by \texttt{RED}$\rightarrow$\texttt{GREEN} with zero regressions, and an empirical study on Apple~Silicon Metal and H200 hosts.
+\noindent Agentic coding stacks now reach production code through Model Context Protocol (MCP) servers and retrieval connectors, yet regulated teams cannot route source trees to hosted frontier APIs, and static AST scanners emit high-volume, unverified findings. We present \ifanon\texttt{secgym-audit} (Apache-2.0)\else\texttt{tenet audit} (Apache-2.0, \texttt{v0.4.5})\fi, an air-gapped vulnerability-remediation system built on three contributions: (i) \emph{SecGym}, a closed-loop sandbox that admits a patch only when a reproducer flips from red to green with no functional regression; (ii) Paired-SAFE calibration, which removes the over-abstention induced by low-entropy SAFE completions and is paired with Subspace-Safe \texttt{Dr.\,GRPO}/\texttt{DAPO} and an exact rank-$r$ \texttt{QR-SVD} orthogonal LoRA soup, reaching a maximum weight-subspace releakage of $3.93\times10^{-9}$; and (iii) OS-sandboxed (\texttt{Seatbelt}/\texttt{bwrap}) blind post-patch adversarial re-attack refutation (\texttt{--reattack}), which renews the original exploit against the patched tree so that a patch is admitted only when the adversarial payload no longer reproduces. On the $80$-episode Python/TypeScript \texttt{SecGym v0.4} suite ($73$ vulnerable, $7$ Paired-SAFE twins), locally quantized \texttt{Compact-16B} (\texttt{Q4\_K\_M} + $17$\,MB \texttt{f16} LoRA) achieves $53.4\%$ visible-sandbox \texttt{vuln\_pass@4}, $35.6\%$ blind holdout-mutation \texttt{vuln\_pass@4} (exposing a $17.8$\,pp narrow-patch reward-hacking gap), and $57.1\%$ Paired-SAFE abstention. We further report twenty-one coordinated GitHub advisories (one Critical, twelve High, eight Medium: six published after maintainer patches, fifteen under a 90-day PVR embargo) verified by \texttt{RED}$\rightarrow$\texttt{GREEN} with zero regressions, and an empirical study on Apple~Silicon Metal and H200 hosts.
 \end{abstract}
 
 \section{Introduction}
@@ -45,7 +45,7 @@ The attack surface of modern agentic software is no longer the model alone. Mode
 
 Two operational constraints dominate remediation. First, \emph{confidentiality}: NDA-bound and pre-disclosure source trees cannot be uploaded to a cloud frontier API, so the reviewer must be a locally served open-weight model. Second, \emph{evidence}: static AST scanners localise suspicious sinks but cannot demonstrate that an edit is a fix. They report a call chain, not a verification. Practitioners therefore pay a double tax --- triage of false positives, then manual proof that a patch does not break the build.
 
-\ifanon\texttt{secgym-audit} (Apache-2.0)\else\texttt{tenet audit} (Apache-2.0, \texttt{v0.4.5})\fi is our response: an offline pipeline combining AST call-chain localisation, in-repo guard precedent retrieval, retrieval-augmented patch synthesis, and sandbox execution. Its correctness signal is not a model judgement but an executed reproducer. It targets consumer Apple~Silicon as well as datacentre H200 nodes.
+\ifanon\texttt{secgym-audit} (Apache-2.0)\else\texttt{tenet audit} (Apache-2.0, \texttt{v0.4.5})\fi\ is our response: an offline pipeline combining AST call-chain localisation, in-repo guard precedent retrieval, retrieval-augmented patch synthesis, and sandbox execution. Its correctness signal is not a model judgement but an executed reproducer. It targets consumer Apple~Silicon as well as datacentre H200 nodes.
 
 \paragraph{Contributions.} (i) A closed-form verification predicate for sandbox-admitted patches (Section~\ref{sec:secgym}). (ii) A calibrated abstention recipe that resolves the entropy asymmetry between short SAFE verdicts and long exploit trajectories, combined with subspace-projected low-rank adaptation (Section~\ref{sec:secgym}). (iii) OS-sandboxed (\texttt{Seatbelt}/\texttt{bwrap}) blind post-patch adversarial re-attack refutation (\texttt{--reattack}) across twenty-one coordinated advisories, so an admitted patch must survive a renewed exploit attempt against the patched tree (Section~\ref{sec:secgym}). (iv) Empirical results on live vulnerability repositories and sixteen coordinated disclosures (Section~\ref{sec:eval}).
 
@@ -97,7 +97,7 @@ Combining supervised preference adapters ($\Delta W_{\text{DPO}}$) and online RL
 \end{aligned}
 \label{eq:soup}
 \end{equation}
-Equation~\eqref{eq:soup} is an exact linear projection followed by rank-$r$ singular-value truncation, so orthogonality holds up to floating-point round-off. Measured maximum releakage is $4.22\times10^{-9}$ on Compact-16B and $5.21\times10^{-9}$ on the shipped Edge-4B SwiGLU-B1 adapter --- orders of magnitude below the $<10^{-5}$ gate.
+Equation~\eqref{eq:soup} is an exact linear projection followed by rank-$r$ singular-value truncation, so orthogonality holds up to floating-point round-off. Measured maximum releakage is $3.93\times10^{-9}$ on Compact-16B ($160$ wrapped modules) and $5.21\times10^{-9}$ on the shipped Edge-4B SwiGLU-B1 adapter --- orders of magnitude below the $<10^{-5}$ gate.
 
 \subsection{Localisation, precedent, and two-turn repair}
 Localisation builds an AST call chain from \texttt{Entrypoint} to \texttt{Sink}: the tool enumerates request handlers, templates, and tool registrations, then walks to the file, subprocess, or HTTP primitive they reach. Before synthesis, the retriever injects in-repo guard precedents --- sanitisation helpers already imported in the same package --- so the patch reuses house style rather than inventing a validator.
@@ -119,26 +119,27 @@ configuration used for every number reported in Section~\ref{sec:eval}.
 \centering
 \footnotesize
 \setlength{\tabcolsep}{4.2pt}
-\caption{SecGym \texttt{v0.3} verification on $n=16$ episodes (12 vulnerable + 4 paired safe twins) and live PVR telemetry on Apple~Silicon Metal and H200. Strict-SAFE is the conservatism reference, the 2-adapter blend is a superseded ablation, and SwiGLU-B1 is the shipped configuration.}
+\caption{Closed-loop SecGym verification across Edge-4B (\texttt{v0.3}, $n=16$: $12$ vulnerable + $4$ Paired-SAFE twins on Apple~Silicon Metal) and quantized \texttt{Compact-16B} (\texttt{Q4\_K\_M} + \texttt{f16} LoRA on \texttt{v0.4}, $n=80$ Python/TypeScript episodes: $73$ vulnerable + $7$ Paired-SAFE twins with blind holdout exploit mutations on H200), alongside live PVR telemetry.}
 \label{tab:secgym}
 \begin{tabular}{@{}lcccc@{}}
 \toprule
-Metric & Edge-4B (Strict) & Edge-4B (Blend) & Edge-4B (SwiGLU-B1) & Compact-16B \\
+Metric & Edge-4B (Strict) & Edge-4B (Blend) & Edge-4B (SwiGLU-B1) & Compact-16B (\texttt{v0.4}, $n{=}80$) \\
 \midrule
-\texttt{vuln\_pass@4}             & 33.3\%          & 75.0\%          & 83.3\%          & --- \\
-\texttt{vuln\_pass@1}             & ---             & ---             & 66.7\%          & --- \\
-Overall \texttt{pass@4} / \texttt{pass@1} & ---     & ---             & 87.5\% / 75.0\% & --- \\
-Paired-SAFE abstention            & 100.0\% (4/4)   & 25.0\% (at 4)   & 100.0\% (4/4)   & --- \\
-Mean CoT length (words)          & 20.6            & 34.9            & 25.3            & --- \\
-2-turn self-repair recoveries    & ---             & ---             & $+2$            & --- \\
-Max subspace releakage           & ---             & ---             & $5.21\times10^{-9}$ & $4.22\times10^{-9}$ \\
+Visible \texttt{vuln\_pass@4} / \texttt{pass@1} & 33.3\% / ---    & 75.0\% / ---    & 83.3\% / 66.7\% & 53.4\% / 26.0\% \\
+Blind holdout \texttt{vuln\_pass@4} / \texttt{pass@1} & ---       & ---             & ---             & 35.6\% / 21.9\% \\
+Reward-hacking gap (visible $-$ holdout) & ---       & ---             & ---             & 17.8\,pp \\
+Overall \texttt{pass@4} / \texttt{pass@1} (holdout-gated) & ---   & ---             & 87.5\% / 75.0\% & 37.5\% / 21.3\% \\
+Paired-SAFE abstention (\texttt{@4}) & 100.0\% (4/4) & 25.0\% (at 4)   & 100.0\% (4/4)   & 57.1\% (4/7) \\
+Mean CoT length (words)          & 20.6            & 34.9            & 25.3            & 59.0 \\
+Multi-turn self-repair recoveries & ---            & ---             & $+2$            & $+13$ \\
+Max subspace releakage           & ---             & ---             & $5.21\times10^{-9}$ & $3.93\times10^{-9}$ \\
 \midrule
 Live PVR: valid \texttt{SEARCH/REPLACE} hunks & --- & ---       & 96.8\% (30/31)  & --- \\
 Live PVR: early-abort compute savings & ---      & ---             & 31.1\%          & --- \\
 \midrule
-DPO loss (start $\rightarrow$ end) & ---           & ---             & ---             & 1.0146 $\rightarrow$ 0.1782 \\
+DPO loss (start $\rightarrow$ end) & ---           & ---             & ---             & 1.1409 $\rightarrow$ 0.2296 \\
 \texttt{eval\_reward\_accuracy}  & ---             & ---             & ---             & 1.0 \\
-Wrapped modules / \texttt{ssm\_out} heads & --- & ---             & ---             & 80 / 30 \\
+Wrapped modules / \texttt{ssm\_out} heads & --- & ---             & ---             & 160 / 30 \\
 \bottomrule
 \end{tabular}
 \end{table*}
@@ -210,7 +211,7 @@ All synthesis runs use locally served open-weight checkpoints; no source token l
 \subsection{SecGym results}
 Table~\ref{tab:secgym} separates the three Edge-4B operating points on $n=16$ episodes (12 vulnerable, 4 paired safe twins). Strict-SAFE maximises abstention: it reaches 100.0\% (4/4) Paired-SAFE abstention but only 33.3\% \texttt{vuln\_pass@4}, with a deliberately terse 20.6-word chain of thought. The superseded 2-adapter blend lifts \texttt{vuln\_pass@4} to 75.0\%, yet its Paired-SAFE abstention collapses to 25.0\% at $k=4$ and its CoT grows to 34.9 words. The shipped SwiGLU-B1 adapter is the balance point: 83.3\% \texttt{vuln\_pass@4} and 66.7\% \texttt{vuln\_pass@1} on vulnerable episodes, 87.5\% overall \texttt{pass@4} and 75.0\% overall \texttt{pass@1}, 100.0\% (4/4) Paired-SAFE abstention and 25.3 mean CoT words, with two second-turn self-repair recoveries and a maximum releakage of $5.21\times10^{-9}$. Across the live PVR runs of the shipped configuration, hunk validity is 96.8\% (30/31), so the residual failure mode is one malformed \texttt{SEARCH/REPLACE} block rather than a semantically wrong patch, and early abort on \texttt{env\_missing\_dependency} accounts for 31.1\% compute savings.
 
-For Compact-16B-A3B-v4 the preference objective converges cleanly: DPO loss falls from 1.0146 to 0.1782 and \texttt{eval\_reward\_accuracy} saturates at 1.0. Subspace safety was applied to 80 wrapped modules with 30 permuted \texttt{ssm\_out} V-heads, and maximum releakage is $4.22\times10^{-9}$, i.e.\ numerically orthogonal.
+For Compact-16B-A3B-v4 served locally via \texttt{llama-server} (\texttt{Q4\_K\_M} backbone plus a $17$\,MB rank-$16$ \texttt{f16} LoRA soup across $160$ wrapped modules and $30$ permuted \texttt{ssm\_out} V-heads, maximum releakage $3.93\times10^{-9}$), DPO loss on $581$ Python/TypeScript preference pairs (\texttt{--dpo-nll-weight 0.40}) falls from $1.1409$ to $0.2296$ with $1.0$ \texttt{eval\_reward\_accuracy}, followed by online Subspace-Safe GRPO reaching $0.7500$ final-group mean reward. Evaluated end-to-end on the $80$-episode Python and TypeScript \texttt{SecGym v0.4} holdout suite ($73$ vulnerable episodes and $7$ Paired-SAFE twins, $971.7$\,s total wall time), Compact-16B reaches $53.4\%$ ($39/73$) visible-sandbox \texttt{vuln\_pass@4} ($26.0\%$ \texttt{pass@1}) and $57.1\%$ ($4/7$) Paired-SAFE abstention at $59.0$ mean CoT words. Crucially, gating admission on unseen post-patch holdout exploit mutations without leaking holdout feedback into the retry prompt lowers \texttt{vuln\_pass@4} to $35.6\%$ ($26/73$; $37.5\%$ overall \texttt{pass@4}, $+13$ multi-turn self-repair recoveries), directly quantifying a $17.8$\,pp narrow-patch reward-hacking gap that visible unit-test suites miss.
 
 \subsection{Blind six-ecosystem transfer (\textsc{Stratified-72})}
 \label{sec:stratified72}
@@ -248,7 +249,7 @@ Table~\ref{tab:ghsa} lists the twenty-one advisories: one Critical, twelve High,
 Every report was submitted privately through the GitHub Private Vulnerability Reporting flow with a minimal reproducer and a ready-to-merge patch. We did not publish exploit specifics, affected endpoint paths, repository names, or payloads before maintainer release, and we withhold them for the fifteen advisories still in triage under the 90-day coordinated-disclosure window. No repository was tested against a live third-party deployment; all execution occurred in local sandboxes. Because the pipeline is air-gapped by construction, no customer source or credential reached an external inference provider during evaluation.
 
 \subsection{Limitations}
-Our sample is twenty-one advisories, which supports existence claims, not population estimates. The SecGym operating points are measured on $n=16$ episodes (12 vulnerable and 4 paired safe twins); Strict-SAFE abstains often enough that its 100.0\% Paired-SAFE abstention rests on four accepted safe twins. The blind re-attack pass explores payload, encoding, and sink variations within the declared scope, but a determined adversary may still find vectors outside it, so re-attack refutation bounds rather than eliminates residual risk. While \textsc{Stratified-72} ($N=72$, $36$ blind held-out) provides Clopper--Pearson bounds across six ecosystems, historical toolchain/dependency build walls in C\#, Rust, and Solidity remain the primary gap between Stage-A localization ($83.3\%$) and automated Stage-B exploit execution ($31.9\%$).
+Our sample is twenty-one advisories, which supports existence claims, not population estimates. While \texttt{SecGym v0.4} expands closed-loop local GGUF evaluation to $n=80$ Python and TypeScript episodes ($73$ vulnerable and $7$ Paired-SAFE twins), the Edge-4B operating-point ablations are measured on $n=16$ episodes ($12$ vulnerable and $4$ paired safe twins). The blind re-attack pass explores payload, encoding, and sink variations within the declared scope, but a determined adversary may still find vectors outside it, so re-attack refutation bounds rather than eliminates residual risk. While \textsc{Stratified-72} ($N=72$, $36$ blind held-out) provides Clopper--Pearson bounds across six ecosystems, historical toolchain/dependency build walls in C\#, Rust, and Solidity remain the primary gap between Stage-A localization ($83.3\%$) and automated Stage-B exploit execution ($31.9\%$).
 
 \subsection{Related work}
 Static analysers~\cite{codeql,semgrep} find sinks and report dataflow but stop
@@ -283,7 +284,7 @@ pass sequence and keeps its bibliography inline so that no external
 
 \section{Conclusion}
 \label{sec:conclusion}
-Air-gapped vulnerability remediation is a verification problem before it is a generation problem. SecGym makes admission depend on executed evidence via Eq.~\eqref{eq:verify}; Paired-SAFE calibration turns abstention into a calibrated decision instead of a length artefact, and the projected soup of Eq.~\eqref{eq:soup} keeps safety adapters numerically orthogonal to capability adapters ($4.22\times10^{-9}$ releakage on Compact-16B). Blind post-patch adversarial re-attack (\texttt{--reattack}) closes the loop by requiring that a renewed exploit against the patched tree be refuted before admission. Twenty-one coordinated advisories, each verified by a red-to-green transition with zero regressions and confirmed under re-attack, indicate that the loop closes on real code rather than benchmark fixtures. Next we plan a longitudinal study over a larger advisory corpus.
+Air-gapped vulnerability remediation is a verification problem before it is a generation problem. SecGym makes admission depend on executed evidence via Eq.~\eqref{eq:verify}; Paired-SAFE calibration turns abstention into a calibrated decision instead of a length artefact, and the projected soup of Eq.~\eqref{eq:soup} keeps safety adapters numerically orthogonal to capability adapters ($3.93\times10^{-9}$ releakage on Compact-16B). Blind post-patch adversarial re-attack (\texttt{--reattack}) and unseen holdout exploit mutations ($17.8$\,pp narrow-patch gap caught on \texttt{SecGym v0.4}, $n=80$) close the loop by requiring that a renewed exploit against the patched tree be refuted before admission. Twenty-one coordinated advisories, each verified by a red-to-green transition with zero regressions and confirmed under re-attack, indicate that the loop closes on real code rather than benchmark fixtures. Next we plan a longitudinal study over a larger advisory corpus.
 
 \begin{thebibliography}{13}
 \bibitem{mcp2025} Anthropic, ``Model Context Protocol specification,'' \url{https://modelcontextprotocol.io}, 2025.

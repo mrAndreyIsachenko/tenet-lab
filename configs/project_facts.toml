@@ -84,6 +84,15 @@ secgym_vuln_pass_at_4_pct = "83.3"
 secgym_vuln_pass_at_1_pct = "66.7"
 secgym_safe_abstention_pct = "100.0"
 secgym_mean_cot_words = "25.3"
+compact_16b_secgym_v04_episodes = 80
+compact_16b_secgym_v04_vuln_episodes = 73
+compact_16b_secgym_v04_safe_episodes = 7
+compact_16b_secgym_v04_visible_vuln_pass_at_4_pct = "53.4"
+compact_16b_secgym_v04_holdout_vuln_pass_at_4_pct = "35.6"
+compact_16b_secgym_v04_overall_pass_at_4_pct = "37.5"
+compact_16b_secgym_v04_safe_abstention_at_4_pct = "57.1"
+compact_16b_secgym_v04_reward_hacking_gap_pp = "17.8"
+compact_16b_secgym_v04_max_releakage = "3.93e-9"
 
 [advisories_summary]
 total_count = 21

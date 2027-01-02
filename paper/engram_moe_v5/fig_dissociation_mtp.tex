@@ -36,40 +36,40 @@
     \node[left=3pt, font=\scriptsize\sffamily, text=axisgray] at (0,\yy) {\p\%};
 }
 
-% Group 1: Base (256) -> MMLU 42.9% (1.888), Python 89.4% (3.934)
-\fill[engterra] (0.48,0) rectangle (1.04,1.888);
-\fill[ctrlslate] (1.12,0) rectangle (1.68,3.934);
-\node[above=1.5pt, font=\scriptsize\sffamily\bfseries, text=engterra!90!black] at (0.76,1.888) {42.9\%};
-\node[above=1.5pt, font=\scriptsize\sffamily\bfseries, text=ctrlslate] at (1.40,3.934) {89.4\%};
+% Group 1: Base (256) -> MMLU 43.2% (1.901), Python 89.5% (3.938)
+\fill[engterra] (0.48,0) rectangle (1.04,1.901);
+\fill[ctrlslate] (1.12,0) rectangle (1.68,3.938);
+\node[above=1.5pt, font=\scriptsize\sffamily\bfseries, text=engterra!90!black] at (0.76,1.901) {43.2\%};
+\node[above=1.5pt, font=\scriptsize\sffamily\bfseries, text=ctrlslate] at (1.40,3.938) {89.5\%};
 
-% Group 2: Static-112 (I_route) -> MMLU 24.5% (1.078), Python 87.9% (3.868)
-\fill[engterra] (2.56,0) rectangle (3.12,1.078);
+% Group 2: Static-112 (I_route) -> MMLU 24.3% (1.069), Python 87.9% (3.868)
+\fill[engterra] (2.56,0) rectangle (3.12,1.069);
 \fill[ctrlslate] (3.20,0) rectangle (3.76,3.868);
-\node[above=1.5pt, font=\scriptsize\sffamily\bfseries, text=engterra!90!black] at (2.84,1.078) {24.5\%};
+\node[above=1.5pt, font=\scriptsize\sffamily\bfseries, text=engterra!90!black] at (2.84,1.069) {24.3\%};
 \node[above=1.5pt, font=\scriptsize\sffamily\bfseries, text=ctrlslate] at (3.48,3.868) {87.9\%};
 
-% Group 3: PLE=0 (I_ple) -> MMLU 9.1% (0.400), Python 69.8% (3.071)
-\fill[engterra] (4.64,0) rectangle (5.20,0.400);
-\fill[ctrlslate] (5.28,0) rectangle (5.84,3.071);
-\node[above=1.5pt, font=\scriptsize\sffamily\bfseries, text=ctrlslate] at (5.56,3.071) {69.8\%};
+% Group 3: PLE=0 (I_ple) -> MMLU 11.0% (0.484), Python 69.9% (3.076)
+\fill[engterra] (4.64,0) rectangle (5.20,0.484);
+\fill[ctrlslate] (5.28,0) rectangle (5.84,3.076);
+\node[above=1.5pt, font=\scriptsize\sffamily\bfseries, text=ctrlslate] at (5.56,3.076) {69.9\%};
 
 % Dashed 10% random floor line across Panel (a)
 \draw[failred!80!black, densely dashed, line width=0.85pt] (0,0.440) -- (6.30,0.440);
 \node[fill=white, inner sep=1.2pt, font=\scriptsize\sffamily\bfseries, text=engterra!90!black]
-    at (4.92,0.64) {9.1\%};
+    at (4.92,0.72) {11.0\%};
 
-% Clean callout for 10% random floor in wide open space above 24.5% bar
+% Clean callout for 10% random floor in wide open space above 24.3% bar
 \node[align=center, font=\scriptsize\sffamily, text=failred!85!black, fill=white, inner sep=1.2pt] (randlbl) at (2.44,2.16)
     {10\%\\[-1.5pt]random};
 \draw[->, failred!80!black, line width=0.65pt] (2.12,1.80) -- (2.12,0.48);
 
-% Selective recall collapse bracket at PLE=0 (+29.5 pp)
-\draw[ctrlslate!65, densely dotted, line width=0.7pt] (4.76,3.071) -- (5.28,3.071);
-\draw[<->, engterra!90!black, line width=0.9pt] (4.92,0.90) -- (4.92,3.05);
+% Selective recall collapse bracket at PLE=0 (+21.8 pp)
+\draw[ctrlslate!65, densely dotted, line width=0.7pt] (4.76,3.076) -- (5.28,3.076);
+\draw[<->, engterra!90!black, line width=0.9pt] (4.92,0.96) -- (4.92,3.05);
 \node[
     draw=engterra, fill=softterra, rounded corners=2pt, line width=0.65pt,
     inner xsep=3.5pt, inner ysep=2pt, align=center, font=\scriptsize\sffamily, text=axisgray
-] (plegap) at (4.96,4.10) {\textbf{\color{engterra!90!black}$+29.5$\,pp} recall\\selectivity};
+] (plegap) at (4.96,4.10) {\textbf{\color{engterra!90!black}$+21.8$\,pp} PLE\\selectivity};
 \draw[engterra, line width=0.65pt] (4.54,3.68) -- (4.54,2.05) -- (4.86,2.05);
 
 % Panel (a) frame & X-axis labels
@@ -97,21 +97,21 @@
     \node[left=3pt, font=\scriptsize\sffamily, text=axisgray] at (7.45,\yy) {\lbl};
 }
 
-% Bar 1: Indep. mtp.0 REAP (0.9205 -> 4.050 cm)
-\fill[engterra] (7.95,0) rectangle (8.77,4.050);
-\node[above=2pt, font=\scriptsize\sffamily\bfseries, text=axisgray] at (8.36,4.050) {0.9205};
+% Bar 1: Indep. mtp.0 REAP (0.9196 -> 4.046 cm)
+\fill[engterra] (7.95,0) rectangle (8.77,4.046);
+\node[above=2pt, font=\scriptsize\sffamily\bfseries, text=axisgray] at (8.36,4.046) {0.9196};
 \node[
     draw=passgreen, fill=softgreen, rounded corners=1.5pt, line width=0.6pt,
     inner xsep=3pt, inner ysep=1.2pt, font=\scriptsize\sffamily\bfseries, text=passgreen
 ] at (8.36,3.15) {PASS};
 
-% Bar 2: Layer-39 Copy (0.3657 -> 1.609 cm)
-\fill[ctrlslate] (9.63,0) rectangle (10.45,1.609);
-\node[above=2pt, font=\scriptsize\sffamily\bfseries, text=axisgray] at (10.04,1.609) {0.3657};
+% Bar 2: Layer-39 Copy (0.4096 -> 1.802 cm)
+\fill[ctrlslate] (9.63,0) rectangle (10.45,1.802);
+\node[above=2pt, font=\scriptsize\sffamily\bfseries, text=axisgray] at (10.04,1.802) {0.4096};
 \node[
     draw=failred, fill=softred, rounded corners=1.5pt, line width=0.6pt,
     inner xsep=3pt, inner ysep=1.2pt, font=\scriptsize\sffamily\bfseries, text=failred
-] at (10.04,2.36) {FAIL};
+] at (10.04,2.50) {FAIL};
 
 % Dashed 0.85 gate line (0.85 * 4.40 = 3.740 cm)
 \draw[passgreen!85!black, densely dashed, line width=0.95pt] (7.45,3.740) -- (10.95,3.740);
@@ -119,9 +119,9 @@
     {$0.85$ gate};
 
 % Drop indicator on Layer-39 Copy
-\draw[->, failred!80!black, line width=0.75pt] (10.04,3.66) -- (10.04,2.64);
-\node[font=\scriptsize\sffamily, text=failred!85!black, fill=white, inner sep=1pt] at (10.04,3.18)
-    {$-55.5$\,pp};
+\draw[->, failred!80!black, line width=0.75pt] (10.04,3.66) -- (10.04,2.78);
+\node[font=\scriptsize\sffamily, text=failred!85!black, fill=white, inner sep=1pt] at (10.04,3.26)
+    {$-51.0$\,pp};
 
 % Panel (b) frame & X-axis labels
 \draw[axisgray, line width=0.8pt] (7.45,4.45) -- (7.45,0) -- (10.95,0);
@@ -132,6 +132,6 @@
 
 \end{tikzpicture}%
 }
-\caption{Hierarchical coupling and speculative drafter calibration on \texttt{Qwen4-35B-A3B}. \textbf{(a)} Zeroing \texttt{PLE} ($I_{\mathrm{ple}}$) collapses $10$-way MMLU-Pro recall to the $10\%$ random floor ($42.9\%\rightarrow9.1\%$) while preserving $69.8\%$ Python token accuracy ($+29.5$\,pp selectivity), whereas uncalibrated static norm pruning ($I_{\mathrm{route}}$, $256\rightarrow112$) degrades downstream \texttt{PLE}-readout routers ($24.5\%$) without harming local code syntax ($87.9\%$). \textbf{(b)} At $|S|=80$, independent \texttt{mtp.0} \texttt{REAP} profiling passes the $0.85$ draft cosine gate ($0.9205$), whereas copying layer-$39$ keep indices fails ($0.3657$).}
+\caption{Hierarchical coupling and speculative drafter calibration on \texttt{Qwen4-35B-A3B}. \textbf{(a)} On full populations ($n=1{,}008$ MMLU-Pro, $n=164$ HumanEval), zeroing \texttt{PLE} ($I_{\mathrm{ple}}$) collapses $10$-way MMLU-Pro recall to the $10\%$ random floor ($43.2\%\rightarrow11.0\%$) while preserving $69.9\%$ Python token accuracy ($+21.8$\,pp composite selectivity), whereas uncalibrated static norm pruning ($I_{\mathrm{route}}$, $256\rightarrow112$) degrades downstream \texttt{PLE}-readout routers ($24.3\%$) without harming local code syntax ($87.9\%$). \textbf{(b)} At $|S|=80$, independent \texttt{mtp.0} \texttt{REAP} profiling passes the $0.85$ draft cosine gate ($0.9196$), whereas copying layer-$39$ keep indices fails ($0.4096$).}
 \label{fig:dd_mtp}
 \end{figure}
