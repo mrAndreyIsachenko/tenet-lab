@@ -213,6 +213,22 @@ TENET_SIZER_CATALOG: dict[str, dict[str, Any]] = {
         "kv_layer_ratio": 0.25,
         "is_moe": True,
     },
+    "qwen4-12b-a3b": {
+        "model_id": "tenet-lab/Tenet-Qwen4-12B-A3B-UltraCompact-Terse-Unslop-v4-GGUF",
+        "gguf_repo": "tenet-lab/Tenet-Qwen4-12B-A3B-UltraCompact-Terse-Unslop-v4-GGUF",
+        "mlx_repo": None,
+        "total_params_b": 12.93,
+        "routed_params_b": 10.16,
+        "ple_params_b": 20.50,
+        "default_ple_bpw": 4.504,
+        "has_ple_engram": True,
+        "has_mtp_head": True,
+        "num_layers": 40,
+        "num_kv_heads": 2,
+        "head_dim": 256,
+        "kv_layer_ratio": 0.25,
+        "is_moe": True,
+    },
     "qwen4-16b-a3b": {
         "model_id": "tenet-lab/Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF",
         "gguf_repo": "tenet-lab/Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF",
@@ -758,6 +774,7 @@ def _match_catalog_entry(identifier: str) -> dict[str, Any] | None:
     if low in TENET_SIZER_CATALOG:
         return dict(TENET_SIZER_CATALOG[low])
     checks = (
+        (("qwen4-12b", "qwen4_12b", "tenet-qwen4-12b", "ultracompact"), "qwen4-12b-a3b"),
         (("qwen4-16b", "qwen4_16b", "tenet-qwen4-16b"), "qwen4-16b-a3b"),
         (("qwen4-35b", "qwen4_35b", "qwen/qwen4", "qwen4"), "qwen4-35b-a3b"),
         (("qwen3.6-16b", "qwen36-16b", "tenet-qwen3.6-16b"), "qwen3.6-16b-a3b"),
@@ -1183,7 +1200,8 @@ def build_llama_offload_plan(
         else:
             ple_b = float(spec.get("ple_params_b") or 20.50)
             norm_pq = (ple_quant or "auto").strip().upper()
-            ple_bpw = _lookup_quant_bpw(norm_pq) if norm_pq != "AUTO" else max(bpw, 8.50)
+            default_ple_bpw = float(spec.get("default_ple_bpw") or max(bpw, 8.50))
+            ple_bpw = _lookup_quant_bpw(norm_pq) if norm_pq != "AUTO" else default_ple_bpw
             ple_ram_bytes = int(ple_b * 1e9 * (ple_bpw / 8.0))
     else:
         ple_ram_bytes = 0

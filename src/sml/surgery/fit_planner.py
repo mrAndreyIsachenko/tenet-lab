@@ -143,10 +143,20 @@ def build_fit_parser() -> argparse.ArgumentParser:
 
 def _lookup_builtin_config(raw: str) -> tuple[dict[str, Any], str] | None:
     """Return a zero-download Qwen4 MoE config for known built-in identifiers."""
-    key = raw.strip().lower()
+    clean_raw = re.sub(r"^hf://", "", raw.strip(), flags=re.IGNORECASE).strip("/")
+    key = clean_raw.lower()
+    canonical_12b = "tenet-lab/Tenet-Qwen4-12B-A3B-UltraCompact-Terse-Unslop-v4-GGUF"
     canonical_16b = "tenet-lab/Tenet-Qwen4-16B-A3B-Compact-Terse-Unslop-v4-GGUF"
     canonical_35b = "tenet-lab/Tenet-Qwen4-35B-A3B-Terse-Unslop-v4-GGUF"
     if key in {
+        "qwen4-12b",
+        "qwen4-12b-a3b",
+        "tenet-qwen4-12b-a3b-ultracompact-terse-unslop-v4-gguf",
+        "tenet-lab/tenet-qwen4-12b-a3b-ultracompact-terse-unslop-v4-gguf",
+    }:
+        num_experts = 80
+        label = clean_raw if "/" in clean_raw else canonical_12b
+    elif key in {
         "qwen4-16b",
         "qwen4-16b-a3b",
         "tenet-qwen4-16b-a3b-compact-terse-unslop-v4-gguf",
