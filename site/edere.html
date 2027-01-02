@@ -300,7 +300,7 @@
         </div>
         <div style="display: flex; align-items: center; gap: 8px;">
           <button id="copy-npx-btn" type="button" class="demo-tab" style="color: var(--accent); border-color: #c2d1e5;">Copy command</button>
-          <a href="https://github.com/mrAndreyIsachenko/edere-eval" style="font-weight: 600;">GitHub (v0.9.6) &rarr;</a>
+          <a href="https://github.com/mrAndreyIsachenko/edere-eval" style="font-weight: 600;">GitHub (v0.9.7) &rarr;</a>
         </div>
       </div>
     </header>
@@ -389,9 +389,9 @@
           </p>
         </div>
         <div class="card">
-          <p class="paper-title">Read-Only Code &amp; Local IDE / CI Gate</p>
+          <p class="paper-title">Read-Only Code &amp; NDA / BYOK Runner Gate</p>
           <p style="font-size: 14px; margin: 0;">
-            Requests <code>Contents: Read-only</code> (zero direct branch pushes, zero code retention). Want pre-push hooks &amp; self-hosted CI too? Run <code>npx edere-eval init</code> (or <code>uvx --from edere-eval edere init</code>) from <a href="https://github.com/mrAndreyIsachenko/edere-eval"><code>edere-eval</code></a> or add the free <a href="https://github.com/marketplace/actions/edere-silent-pr-gate-layer-0-anti-sabotage">GitHub Action</a>.
+            Requests <code>Contents: Read-only</code> (zero direct branch pushes, zero code retention). Under strict NDA? Pass your own <code>llm-api-key</code> (OpenRouter, OpenAI, or VPC vLLM) to the <a href="https://github.com/marketplace/actions/edere-silent-pr-gate-layer-0-anti-sabotage">GitHub Action</a> or <a href="https://github.com/mrAndreyIsachenko/edere-eval"><code>edere-eval</code></a> (<code>npx edere-eval init</code>) so 0 bytes of private code leave your runner.
           </p>
         </div>
       </div>
@@ -490,26 +490,42 @@
             </p>
           </div>
           <div class="pill-row">
-            <a class="pill-cta secondary" href="#unlock">Unlock Unlimited &rarr;</a>
+            <a class="pill-cta secondary" href="#unlock" data-select-plan="repo_unlimited_29usd">Unlock Unlimited &rarr;</a>
+          </div>
+        </div>
+        <div class="card card-featured">
+          <div>
+            <p class="paper-title">Private Repo CI Pilot + BYOK Setup</p>
+            <p class="price-tag">$299 <span style="font-size: 13px; font-weight: 500; color: var(--muted);">one-time</span></p>
+            <p style="font-size: 14px; margin: 0;">
+              Turnkey CI integration for 1 private repo: benchmarked on <strong>3 real complex PRs</strong> from your history, tailored <code>.edere.toml</code> / <code>AGENTS.md</code> invariants, and NDA-safe <strong>in-runner BYOK</strong> setup. <strong>$0 upfront — invoiced (Net-15) only after pilot sign-off.</strong>
+            </p>
+          </div>
+          <div class="pill-row">
+            <a class="pill-cta" href="#unlock" data-select-plan="ci_pilot_byok_299usd">Book $299 CI Pilot &rarr;</a>
           </div>
         </div>
       </div>
     </section>
 
     <section id="unlock">
-      <h2>Unlock Private Repo Quota / Team Access</h2>
+      <h2>Book $299 CI Pilot or Unlock Private Repo Quota</h2>
       <div class="card">
         <p class="meta" style="margin: 0;">
-          Already installed Edere? Paste your installation ID and repository slug to request quota unlock or team access.
-          <strong>$0 charged during beta.</strong>
+          Book a turnkey <strong>$299 Private Repo CI Pilot + BYOK Setup</strong> (no GitHub App install needed upfront — works inside your own GitHub Actions runner under NDA), or paste your installation ID to unlock hosted app quota (<strong>$0 charged during hosted app beta</strong>).
         </p>
         <form id="unlock-form">
           <div class="field">
-            <label for="installation-id"><strong>Installation ID</strong></label>
-            <input id="installation-id" name="installation_id" type="number" min="1" required placeholder="e.g. 12345678">
+            <label for="unlock-plan"><strong>Offer / Plan</strong></label>
+            <select id="unlock-plan" name="plan">
+              <option value="ci_pilot_byok_299usd">Private Repo CI Pilot + BYOK Setup ($299 &middot; invoiced Net-15 after pilot)</option>
+              <option value="pack_50_19usd">Private Repo 50-PR Pack ($19 &middot; $0 during hosted beta)</option>
+              <option value="repo_unlimited_29usd">Private Repo Unlimited ($29/mo &middot; $0 during hosted beta)</option>
+              <option value="team_rlvr_vpc">Team / VPC Custom Paired-SAFE RLVR</option>
+            </select>
           </div>
           <div class="field">
-            <label for="repo-slug"><strong>Repository Slug</strong></label>
+            <label for="repo-slug"><strong>Repository Slug (or Org Name)</strong></label>
             <input id="repo-slug" name="repo_slug" type="text" required placeholder="owner/repo">
           </div>
           <div class="field">
@@ -517,15 +533,11 @@
             <input id="unlock-email" name="email" type="email" required placeholder="you@company.com">
           </div>
           <div class="field">
-            <label for="unlock-plan"><strong>Plan</strong></label>
-            <select id="unlock-plan" name="plan">
-              <option value="pack_50_19usd">Private Repo 50-PR Pack ($19)</option>
-              <option value="repo_unlimited_29usd">Private Repo Unlimited ($29/mo)</option>
-              <option value="team_rlvr_vpc">Team / VPC Custom Paired-SAFE RLVR</option>
-            </select>
+            <label for="installation-id"><strong>GitHub App Installation ID (optional for BYOK CI Pilot)</strong></label>
+            <input id="installation-id" name="installation_id" type="number" min="0" placeholder="Optional for BYOK Pilot (or e.g. 12345678)">
           </div>
           <div class="pill-row">
-            <button id="unlock-submit" class="pill-cta" type="submit">Request Quota Unlock &rarr;</button>
+            <button id="unlock-submit" class="pill-cta" type="submit">Request Pilot / Quota Unlock &rarr;</button>
           </div>
           <div id="unlock-status" class="status"></div>
         </form>
@@ -560,6 +572,14 @@
 
       if (params.get("installation_id")) installEl.value = params.get("installation_id");
       if (params.get("repo")) repoEl.value = params.get("repo");
+      if (params.get("plan")) planEl.value = params.get("plan");
+
+      document.querySelectorAll("[data-select-plan]").forEach(function(link) {
+        link.addEventListener("click", function() {
+          const p = link.getAttribute("data-select-plan");
+          if (p && planEl) planEl.value = p;
+        });
+      });
 
       if (params.get("unlock") === "1") {
         const target = document.getElementById("unlock");
@@ -571,13 +591,13 @@
       form.addEventListener("submit", async function(ev) {
         ev.preventDefault();
         const payload = {
-          installation_id: Number(installEl.value),
+          installation_id: installEl.value ? Number(installEl.value) : 0,
           repo_slug: repoEl.value.trim(),
           email: emailEl.value.trim(),
           plan: planEl.value
         };
         statusEl.style.display = "block";
-        statusEl.textContent = "Submitting quota unlock request...";
+        statusEl.textContent = "Submitting request...";
         if (submitBtn) submitBtn.disabled = true;
         try {
           const resp = await fetch(FOUNDRY_UNLOCK_API, {
@@ -586,13 +606,20 @@
             body: JSON.stringify(payload)
           });
           if (!resp.ok) throw new Error("HTTP " + resp.status);
-          statusEl.innerHTML = "<strong>$0 charged during beta — quota unlock request recorded</strong> for <code>" +
-            String(payload.repo_slug).replace(/[&<>"']/g, function(c) {
-              return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
-            }) +
-            "</code>. We will email activation details to <strong>" + payload.email.replace(/[&<>"']/g, function(c) {
-              return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
-            }) + "</strong>.";
+          const safeRepo = String(payload.repo_slug).replace(/[&<>"']/g, function(c) {
+            return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+          });
+          const safeEmail = String(payload.email).replace(/[&<>"']/g, function(c) {
+            return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+          });
+          if (payload.plan === "ci_pilot_byok_299usd") {
+            statusEl.innerHTML = "<strong>$299 CI Pilot + BYOK Setup request recorded</strong> for <code>" +
+              safeRepo + "</code> ($0 charged upfront). We will email your 3-PR pilot kickoff instructions to <strong>" +
+              safeEmail + "</strong> within 24 hours; Net-15 invoice is issued only after pilot sign-off.";
+          } else {
+            statusEl.innerHTML = "<strong>$0 charged during beta — quota unlock request recorded</strong> for <code>" +
+              safeRepo + "</code>. We will email activation details to <strong>" + safeEmail + "</strong>.";
+          }
           if (submitBtn) submitBtn.textContent = "Request Recorded \u2713";
         } catch (err) {
           statusEl.textContent = "Network capture unavailable — email andrey.isachenko@tenet-lab.org with your installation ID, repo slug, and plan.";
