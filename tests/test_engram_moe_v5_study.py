@@ -965,6 +965,7 @@ def _reference_distill_step(model, cal_ids, tea_idx, tea_logp) -> None:
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=1, eta_min=2e-6)
     trainable = [p for group in groups for p in group["params"]]
 
+    @torch.no_grad()
     def holdout() -> float:
         model.eval()
         vals = []
@@ -1045,3 +1046,39 @@ def test_distill_batched_grad_accum_matches_sequential() -> None:
         strict=True,
     ):
         assert torch.allclose(p_batched, p_ref, atol=1e-6), f"mismatch in {name}"
+
+
+def test_distill_cross_device_cpu_profile_on_accelerator() -> None:
+    from sml.surgery.qwen4_compact import distill_qwen4_kl_subspace_safe
+
+    accel = (
+        torch.device("cuda")
+        if torch.cuda.is_available()
+        else (
+            torch.device("mps")
+            if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available()
+            else torch.device("cpu")
+        )
+    )
+    cal_ids = torch.tensor(
+        [[1, 2, 3, 4, 5, 6], [2, 3, 4, 5, 6, 7], [3, 4, 5, 6, 7, 8], [4, 5, 6, 7, 8, 9]],
+        dtype=torch.long,
+        device="cpu",
+    )
+    tea_idx = (
+        torch.arange(16, dtype=torch.int32, device="cpu").view(1, 1, 16).expand(4, 5, 16).clone()
+    )
+    tea_logp = torch.log_softmax(torch.randn(4, 5, 16, device="cpu"), dim=-1).to(torch.float16)
+    basis = {0: torch.eye(2, 8, device="cpu")}
+
+    model = _MiniMoE().to(accel)
+    before, best = distill_qwen4_kl_subspace_safe(
+        model,
+        cal_ids,
+        tea_idx,
+        tea_logp,
+        basis,
+        steps=2,
+        grad_accum=2,
+    )
+    assert math.isfinite(before) and math.isfinite(best)

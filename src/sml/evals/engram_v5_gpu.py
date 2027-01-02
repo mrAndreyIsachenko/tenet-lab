@@ -675,13 +675,30 @@ def _qwen36_bpb(qwen36_eval: dict[str, Any] | None, wiki: str, fallback: Any) ->
 
 
 def _safetensors(root: Path, suffixes: tuple[str, ...]) -> dict[str, Any]:
-    from safetensors.torch import load_file
+    from safetensors import safe_open
 
     found: dict[str, Any] = {}
+    index_file = root / "model.safetensors.index.json"
+    if index_file.is_file():
+        with contextlib.suppress(OSError, json.JSONDecodeError, KeyError):
+            wm = json.loads(index_file.read_text(encoding="utf-8")).get("weight_map") or {}
+            by_shard: dict[str, list[str]] = {}
+            for key, shard_name in wm.items():
+                if any(key.endswith(suffix) for suffix in suffixes):
+                    by_shard.setdefault(str(shard_name), []).append(str(key))
+            for shard_name, keys in by_shard.items():
+                shard_path = root / shard_name
+                if shard_path.is_file():
+                    with safe_open(str(shard_path), framework="pt", device="cpu") as fh:
+                        for key in keys:
+                            found[key] = fh.get_tensor(key)
+            if len(found) >= len(suffixes):
+                return found
     for shard in sorted(root.glob("*.safetensors")):
-        for key, value in load_file(str(shard)).items():
-            if any(key.endswith(suffix) for suffix in suffixes):
-                found[key] = value
+        with safe_open(str(shard), framework="pt", device="cpu") as fh:
+            for key in fh.keys():  # noqa: SIM118
+                if any(key.endswith(suffix) for suffix in suffixes):
+                    found[key] = fh.get_tensor(key)
         if len(found) >= len(suffixes):
             break
     return found
@@ -789,8 +806,13 @@ def _llama_bpb(
         match = _PPL.search(proc.stdout + proc.stderr)
         if match is None:
             results[context] = float("inf")
-            continue
-        results[context] = math.log2(float(match.group(1))) * tok_per_byte
+        else:
+            results[context] = math.log2(float(match.group(1))) * tok_per_byte
+        print(
+            f"[engram_v5][heartbeat] llama-perplexity gguf={gguf.name} "
+            f"ctx={context} bpb={results[context]:.4f}",
+            flush=True,
+        )
     return results
 
 
@@ -897,6 +919,11 @@ def _run_systems(
         )
         results["alpha_mtp_ratio"] = alpha_indep
         results["alpha_mtp_copied39_ratio"] = alpha_copied
+        print(
+            f"[engram_v5][heartbeat] systems mtp_alpha={alpha_indep:.4f} "
+            f"copied39={alpha_copied:.4f}",
+            flush=True,
+        )
 
     wiki, code = _load_eval_corpora(smoke)
     corpus = output_dir / "long_ctx_corpus.txt"

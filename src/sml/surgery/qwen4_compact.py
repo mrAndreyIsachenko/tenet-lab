@@ -371,7 +371,9 @@ def distill_qwen4_kl_subspace_safe(
                 perm, cursor = torch.randperm(train_n), 0
             idx_list.append(int(perm[cursor].item()))
             cursor += 1
-        idx_t = torch.tensor(idx_list, dtype=torch.long, device=device)
+        idx_cal = torch.tensor(idx_list, dtype=torch.long, device=cal_ids.device)
+        idx_ti = torch.tensor(idx_list, dtype=torch.long, device=tea_idx.device)
+        idx_tl = torch.tensor(idx_list, dtype=torch.long, device=tea_logp.device)
 
         def _sequential_accum(indices: list[int] = idx_list) -> None:
             for j in indices:
@@ -384,11 +386,11 @@ def distill_qwen4_kl_subspace_safe(
                 (kl / grad_accum).backward()
 
         try:
-            batch = cal_ids[idx_t].to(device)
+            batch = cal_ids[idx_cal].to(device)
             logits = model(input_ids=batch, use_cache=False).logits[:, :-1, :].float()
             logp = F.log_softmax(logits, dim=-1)
-            ti = tea_idx[idx_t].to(device).long()
-            tl = tea_logp[idx_t].to(device).float()
+            ti = tea_idx[idx_ti].to(device).long()
+            tl = tea_logp[idx_tl].to(device).float()
             kl = (tl.exp() * (tl - torch.gather(logp, 2, ti))).sum(-1).mean()
             kl.backward()
         except torch.cuda.OutOfMemoryError:
@@ -404,9 +406,10 @@ def distill_qwen4_kl_subspace_safe(
         sched.step()
         for i, base in init.items():
             weight = layers[i].mlp.shared_expert.down_proj.weight
-            delta = (weight.data - base).float()
+            base_dev = base.to(device=weight.device, dtype=weight.dtype)
+            delta = (weight.data - base_dev).float()
             proj = _project_delta_orthogonal(delta, basis_per_layer[i].to(weight.device))
-            weight.data.copy_((base.float() + proj).to(weight.dtype))
+            weight.data.copy_((base_dev.float() + proj).to(weight.dtype))
         if (step + 1) % 20 == 0 or (step + 1) == steps:
             current = holdout()
             if current < best:
