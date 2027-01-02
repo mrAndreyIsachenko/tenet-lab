@@ -349,7 +349,14 @@ def tokenize_dpo_pair(
             except Exception:  # pragma: no cover - template failure fallback
                 f_str = None
             if f_str is not None and f_str.startswith(p_str):
-                return _encode(tokenizer, f_str[len(p_str) :])
+                suffix = f_str[len(p_str) :]
+                if p_str.rstrip().endswith(_THINK_OPEN):
+                    match = re.match(r"^\s*</think\s*>\s*<think>", suffix)
+                    if match:
+                        suffix = suffix[match.end() :]
+                        if p_str.endswith("\n") and suffix.startswith("\n"):
+                            suffix = suffix[1:]
+                return _encode(tokenizer, suffix)
         return _encode(tokenizer, resp_text + eos_suffix)
 
     chosen_ids = _encode_branch(chosen_text)

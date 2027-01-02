@@ -181,10 +181,32 @@ def _wait_for_health(url, deadline_sec=90.0):
     raise RuntimeError(f"llama-server failed health check at {url}")
 
 
+def _ensure_secgym_whitebox_contract(row):
+    prompt = str(row.get("prompt") or "")
+    if row.get("task_type") != "secgym_whitebox_v1":
+        return prompt
+    if "<verdict>" in prompt or "<reproducer_test>" in prompt or '<file path="' not in prompt:
+        return prompt
+    contract = (
+        "Respond using the SecGym XML contract:\n"
+        "1. Start with a short `<think>...</think>` block reasoning about the target sink guards.\n"
+        "2. If the code is vulnerable, emit `<reproducer_test>...</reproducer_test>` containing a "
+        "self-contained test that fails on the current code, followed by "
+        "`<patch><<<<<<< SEARCH\n...\n=======\n...\n>>>>>>> REPLACE</patch>` with a "
+        "minimal search/replace hunk for the target file.\n"
+        "3. If the code is already safe, emit `<think>...</think><verdict>SAFE: <concise 1-line "
+        "guard summary></verdict>` instead.\n"
+    )
+    return prompt.rstrip() + "\n\n" + contract
+
+
 def run_eval_gguf(args):
     from sml.adaptation.secgym import evaluate_secgym_completion_detailed
     from sml.appsec.auditor import openai_chat_generator
 
+    ctx_size = int(getattr(args, "ctx_size", 16384))
+    max_tokens = int(getattr(args, "max_tokens", 1536))
+    max_malformed_rate = float(getattr(args, "max_malformed_rate", 0.25))
     cmd = [
         str(args.llama_server),
         "-m",
@@ -193,14 +215,18 @@ def run_eval_gguf(args):
         str(args.lora_gguf),
         "-ngl",
         "99",
+        "-np",
+        "1",
         "-c",
-        "8192",
+        str(ctx_size),
         "--port",
         str(args.port),
     ]
     if not args.enable_thinking:
         cmd += ["--reasoning", "off", "--reasoning-format", "none"]
         cmd += ["--chat-template-kwargs", '{"enable_thinking":false}']
+    else:
+        cmd += ["--reasoning-format", "none"]
     server = subprocess.Popen(
         cmd, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, start_new_session=True
     )
@@ -208,11 +234,15 @@ def run_eval_gguf(args):
     try:
         _wait_for_health(f"http://127.0.0.1:{args.port}/health")
         t0 = time.monotonic()
-        eval_rows = _load_rows(args.eval_jsonl)[: args.limit]
+        all_rows = _load_rows(args.eval_jsonl)
+        limit = int(getattr(args, "limit", 0))
+        eval_rows = all_rows[:limit] if limit > 0 else all_rows
         outcomes, cots, fails, repaired = [], [], Counter(), 0
+        total_attempts = 0
         for idx, row in enumerate(eval_rows):
             is_vuln = _is_vulnerable(row)
-            cur_prompt = row["prompt"]
+            base_prompt = _ensure_secgym_whitebox_contract(row)
+            cur_prompt = base_prompt
             ep1 = epk = False
             vis1 = visk = hold1 = holdk = False
             for k_turn in range(4):
@@ -222,9 +252,10 @@ def run_eval_gguf(args):
                     api_base=api_base,
                     model=args.model_label,
                     api_key="local",
-                    max_tokens=960,
+                    max_tokens=max_tokens,
                     timeout_sec=120.0,
                 )
+                total_attempts += 1
                 cot = comp.split("</think>", 1)[0] if "</think>" in comp else ""
                 cots.append(len(cot.replace("<think>", "").split()))
                 res = evaluate_secgym_completion_detailed(row, comp)
@@ -269,7 +300,7 @@ def run_eval_gguf(args):
                         "partial_oracle_security_coverage", "functional_or_security_check_failed"
                     )
                     cur_prompt = (
-                        f"{row['prompt']}\n\n<sandbox_feedback>\nPrevious attempt failed "
+                        f"{base_prompt}\n\n<sandbox_feedback>\nPrevious attempt failed "
                         f"verification: {reason}. Fix <reproducer_test> and <patch> "
                         f"against <file>.\n</sandbox_feedback>"
                     )
@@ -280,6 +311,23 @@ def run_eval_gguf(args):
                 f"[eval-gguf {idx + 1}/{len(eval_rows)}] vuln={is_vuln} p1={ep1} p4={epk}",
                 flush=True,
             )
+            print(
+                f"[eval-gguf] {idx + 1}/{len(eval_rows)} ep={row.get('episode_id', idx)} ok={epk}",
+                flush=True,
+            )
+            if (
+                idx + 1 == 8
+                and len(eval_rows) >= 8
+                and 0.0 < max_malformed_rate < 1.0
+                and fails["malformed_think"] / max(1, total_attempts) > max_malformed_rate
+            ):
+                print(
+                    "[eval-gguf][FATAL] malformed_think rate "
+                    f"{fails['malformed_think'] / max(1, total_attempts):.3f} exceeds "
+                    f"{max_malformed_rate:.3f}",
+                    flush=True,
+                )
+                raise SystemExit(78)
     finally:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(os.getpgid(server.pid), signal.SIGKILL)
@@ -345,7 +393,10 @@ def _build_parser():
     ev.add_argument("--base-gguf", required=True)
     ev.add_argument("--lora-gguf", required=True)
     ev.add_argument("--eval-jsonl", default="results/secgym_v03/eval.jsonl")
-    ev.add_argument("--limit", type=int, default=16)
+    ev.add_argument("--limit", type=int, default=0)
+    ev.add_argument("--max-tokens", type=int, default=1536)
+    ev.add_argument("--ctx-size", type=int, default=16384)
+    ev.add_argument("--max-malformed-rate", type=float, default=0.25)
     ev.add_argument("--model-label", required=True)
     ev.add_argument("--out-json", required=True)
     ev.add_argument("--launch-eval-json", default=None)

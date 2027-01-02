@@ -131,79 +131,287 @@ def _device(model: Any):
     return next(model.parameters()).device
 
 
-def _bpb(model: Any, tokenizer: Any, text: str, max_windows: int = 32) -> float:
+def _resolve_left_pad_id(tokenizer: Any) -> int:
+    eos = getattr(tokenizer, "eos_token_id", None)
+    if isinstance(eos, int):
+        return int(eos)
+    if isinstance(eos, (list, tuple)):
+        for value in eos:
+            if isinstance(value, int):
+                return int(value)
+    return int(getattr(tokenizer, "pad_token_id", 0) or 0)
+
+
+def _place_model_on_accelerator(model: Any, *, allow_gpu_ple: bool) -> bool:
+    import torch
+
+    if not torch.cuda.is_available():
+        return False
+    from sml.surgery.qwen4_compact import activate_qwen4_cuda_kernels, offload_qwen4_ple_to_cpu
+
+    force_cpu_ple = os.environ.get("SML_FORCE_CPU_PLE") == "1"
+    if allow_gpu_ple and not force_cpu_ple:
+        try:
+            total = torch.cuda.get_device_properties(0).total_memory
+            if total >= 120 * (1024**3):
+                model.to("cuda")
+                activate_qwen4_cuda_kernels(model, training=False)
+                return True
+        except torch.cuda.OutOfMemoryError:
+            torch.cuda.empty_cache()
+        except Exception:
+            torch.cuda.empty_cache()
+    with contextlib.suppress(Exception):
+        offload_qwen4_ple_to_cpu(model)
+    _move_non_ple_to_device(model, "cuda")
+    activate_qwen4_cuda_kernels(model, training=False)
+    return False
+
+
+def _bpb(
+    model: Any, tokenizer: Any, text: str, max_windows: int = 32, batch_size: int = 8
+) -> float:
     import torch
     import torch.nn.functional as F
 
     ids = tokenizer(text, add_special_tokens=False, return_tensors="pt").input_ids[0]
     nll, predicted, utf8_bytes = 0.0, 0, 0
+    device = _device(model)
+    full_chunks: list[Any] = []
+    pending: list[Any] = []
     for windows, start in enumerate(range(0, max(0, int(ids.numel()) - 1), 512)):
         if windows >= max_windows:
             break
         chunk = ids[start : start + 512]
         if chunk.numel() < 2:
             break
-        batch = chunk.unsqueeze(0).to(_device(model))
+        pending.append(chunk)
+        if chunk.numel() == 512:
+            full_chunks.append(chunk)
+        else:
+            pending_partial = chunk
+            pending = [x for x in pending if x is not pending_partial]
+            with torch.no_grad():
+                batch = pending_partial.unsqueeze(0).to(device)
+                logits = model(input_ids=batch, use_cache=False).logits
+            nll += float(F.cross_entropy(logits[0, :-1].float(), batch[0, 1:], reduction="sum"))
+            predicted += int(pending_partial.numel()) - 1
+            utf8_bytes += len(
+                tokenizer.decode(pending_partial, skip_special_tokens=False).encode("utf-8")
+            )
+    bs = max(1, int(batch_size))
+    for start in range(0, len(full_chunks), bs):
+        group = full_chunks[start : start + bs]
+        batch = torch.stack(group).to(device)
         with torch.no_grad():
             logits = model(input_ids=batch, use_cache=False).logits
-        nll += float(F.cross_entropy(logits[0, :-1].float(), batch[0, 1:], reduction="sum"))
-        predicted += int(chunk.numel()) - 1
-        utf8_bytes += len(tokenizer.decode(chunk, skip_special_tokens=False).encode("utf-8"))
+        nll += float(
+            F.cross_entropy(
+                logits[:, :-1, :].reshape(-1, logits.size(-1)).float(),
+                batch[:, 1:].reshape(-1),
+                reduction="sum",
+            )
+        )
+        predicted += len(group) * 511
+        utf8_bytes += sum(
+            len(tokenizer.decode(chunk, skip_special_tokens=False).encode("utf-8"))
+            for chunk in group
+        )
     if predicted <= 0 or utf8_bytes <= 0:
         return float("nan")
     return _study().compute_bits_per_byte(math.exp(nll / predicted), predicted, utf8_bytes)
 
 
-def _generate(model: Any, tokenizer: Any, prompt: str, max_new_tokens: int) -> str:
-    import torch
-
+def _render_prompt(tokenizer: Any, prompt: str) -> str:
     messages = [{"role": "user", "content": prompt}]
     try:
-        text = tokenizer.apply_chat_template(
+        return tokenizer.apply_chat_template(
             messages, tokenize=False, add_generation_prompt=True, enable_thinking=False
         )
     except TypeError:
-        text = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
-    inputs = {k: v.to(_device(model)) for k, v in tokenizer(text, return_tensors="pt").items()}
-    with torch.no_grad():
-        out = model.generate(
-            **inputs, do_sample=False, max_new_tokens=max_new_tokens, use_cache=True
+        return tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+
+
+def _generate_many(
+    model: Any,
+    tokenizer: Any,
+    prompts: list[str],
+    max_new_tokens: int,
+    *,
+    batch_size: int | None = None,
+    sla_tag: str = "",
+    enforce_sla: bool = False,
+) -> list[str]:
+    import torch
+
+    if not prompts:
+        return []
+    device = _device(model)
+    pad_id = _resolve_left_pad_id(tokenizer)
+    encoded: list[tuple[int, list[int]]] = []
+    for orig_idx, prompt in enumerate(prompts):
+        text = _render_prompt(tokenizer, prompt)
+        ids = tokenizer(text, return_tensors="pt").input_ids[0].tolist()
+        encoded.append((orig_idx, ids))
+    encoded.sort(key=lambda item: len(item[1]))
+    if batch_size is None:
+        if device.type != "cuda":
+            eff_bs = 4
+        else:
+            total_params = sum(int(p.numel()) for p in model.parameters())
+            eff_bs = 16 if total_params > 45_000_000_000 else 32
+    else:
+        eff_bs = max(1, int(batch_size))
+    results: list[str] = [""] * len(prompts)
+    started = time.perf_counter()
+    pos = 0
+    done = 0
+    while pos < len(encoded):
+        group = encoded[pos : pos + eff_bs]
+        max_len = max(len(ids) for _, ids in group)
+        input_rows, mask_rows = [], []
+        for _, ids in group:
+            pad = max_len - len(ids)
+            input_rows.append([pad_id] * pad + list(ids))
+            mask_rows.append([0] * pad + [1] * len(ids))
+        batch_ids = torch.tensor(input_rows, dtype=torch.long, device=device)
+        attn_mask = torch.tensor(mask_rows, dtype=torch.long, device=device)
+        try:
+            with torch.no_grad():
+                try:
+                    out = model.generate(
+                        input_ids=batch_ids,
+                        attention_mask=attn_mask,
+                        do_sample=False,
+                        max_new_tokens=max_new_tokens,
+                        use_cache=True,
+                        pad_token_id=pad_id,
+                    )
+                except TypeError:
+                    try:
+                        out = model.generate(
+                            input_ids=batch_ids,
+                            attention_mask=attn_mask,
+                            do_sample=False,
+                            max_new_tokens=max_new_tokens,
+                            use_cache=True,
+                        )
+                    except TypeError:
+                        out = model.generate(
+                            input_ids=batch_ids,
+                            do_sample=False,
+                            max_new_tokens=max_new_tokens,
+                            use_cache=True,
+                        )
+        except torch.cuda.OutOfMemoryError:
+            if torch.cuda.is_available():
+                with contextlib.suppress(Exception):
+                    from sml.surgery.qwen4_compact import offload_qwen4_ple_to_cpu
+
+                    if any(
+                        n.endswith(("ple_embedding.ngram_embedding.weight",)) and p.is_cuda
+                        for n, p in model.named_parameters()
+                    ):
+                        offload_qwen4_ple_to_cpu(model)
+                        torch.cuda.empty_cache()
+                        continue
+                torch.cuda.empty_cache()
+            eff_bs = max(1, eff_bs // 2)
+            if eff_bs == 1 and len(group) == 1:
+                raise
+            continue
+        for row_i, (orig_idx, _) in enumerate(group):
+            results[orig_idx] = tokenizer.decode(
+                out[row_i, batch_ids.shape[1] :], skip_special_tokens=True
+            )
+        pos += len(group)
+        done += len(group)
+        elapsed = max(time.perf_counter() - started, 1e-9)
+        rate = done / elapsed
+        print(
+            f"[engram_v5][heartbeat] {sla_tag} done={done}/{len(prompts)} "
+            f"elapsed={elapsed:.1f}s rate={rate:.2f}p/s",
+            flush=True,
         )
-    return tokenizer.decode(out[0, inputs["input_ids"].shape[1] :], skip_special_tokens=True)
+        if enforce_sla and done >= eff_bs and rate < 0.35:
+            print(
+                f"[engram_v5][FATAL_SLA] {sla_tag} rate={rate:.2f}p/s < 0.35p/s",
+                flush=True,
+            )
+            raise SystemExit(78)
+    return results
 
 
-def _mmlu(model: Any, tokenizer: Any, n: int) -> float:
+def _generate(model: Any, tokenizer: Any, prompt: str, max_new_tokens: int) -> str:
+    return _generate_many(model, tokenizer, [prompt], max_new_tokens)[0]
+
+
+def _mmlu(model: Any, tokenizer: Any, n: int, batch_size: int = 16) -> float:
     import torch
 
     rows = _wave()._rows("TIGER-Lab/MMLU-Pro", "data/test-00000-of-00001.parquet", n)
-    letters, correct, total = "ABCDEFGHIJ", 0, 0
-    for row in rows:
+    letters = "ABCDEFGHIJ"
+    items: list[tuple[int, list[int], list[str], Any]] = []
+    for idx, row in enumerate(rows):
         options = list(row.get("options") or [])
         if not options:
             continue
         body = "\n".join(f"{letters[i]}. {opt}" for i, opt in enumerate(options))
         prompt = f"{row.get('question', '')}\n{body}\nAnswer:"
-        ids = tokenizer(prompt, add_special_tokens=False, return_tensors="pt").input_ids
+        ids = tokenizer(prompt, add_special_tokens=False, return_tensors="pt").input_ids[0].tolist()
+        items.append((idx, ids, options, row))
+    items.sort(key=lambda item: len(item[1]))
+    device = _device(model)
+    pad_id = _resolve_left_pad_id(tokenizer)
+    best_choices: dict[int, int] = {}
+    bs = max(1, int(batch_size))
+    for start in range(0, len(items), bs):
+        group = items[start : start + bs]
+        max_len = max(len(ids) for _, ids, _, _ in group)
+        input_rows, mask_rows = [], []
+        for _, ids, _, _ in group:
+            pad = max_len - len(ids)
+            input_rows.append([pad_id] * pad + list(ids))
+            mask_rows.append([0] * pad + [1] * len(ids))
+        batch_ids = torch.tensor(input_rows, dtype=torch.long, device=device)
+        attn_mask = torch.tensor(mask_rows, dtype=torch.long, device=device)
         with torch.no_grad():
-            logits = model(input_ids=ids.to(_device(model)), use_cache=False).logits[0, -1].float()
-        best, best_val = 0, -math.inf
-        for i in range(len(options)):
-            values = []
-            for text in (f" {letters[i]}", letters[i]):
-                enc = tokenizer(text, add_special_tokens=False).input_ids
-                if len(enc) == 1:
-                    values.append(float(logits[enc[0]]))
-            if values and max(values) > best_val:
-                best, best_val = i, max(values)
+            try:
+                out = model(input_ids=batch_ids, attention_mask=attn_mask, use_cache=False).logits
+            except TypeError:
+                out = model(input_ids=batch_ids, use_cache=False).logits
+        last_logits = out[:, -1, :].float()
+        for row_i, (idx, _, options, _row) in enumerate(group):
+            logits = last_logits[row_i]
+            best, best_val = 0, -math.inf
+            for i in range(len(options)):
+                values = []
+                for text in (f" {letters[i]}", letters[i]):
+                    enc = tokenizer(text, add_special_tokens=False).input_ids
+                    if len(enc) == 1:
+                        values.append(float(logits[enc[0]]))
+                if values and max(values) > best_val:
+                    best, best_val = i, max(values)
+            best_choices[idx] = best
+    total, correct = len(items), 0
+    for idx, _ids, _options, row in items:
+        best = best_choices.get(idx, 0)
         golden = row.get("answer_index", row.get("answer"))
         if isinstance(golden, str) and golden.strip()[:1].upper() in letters:
             golden = letters.index(golden.strip()[:1].upper())
-        total += 1
         correct += int(isinstance(golden, int) and golden == best)
     return correct / total if total else 0.0
 
 
-def _code_acc(model: Any, tokenizer: Any, kind: str, n: int, max_new: int) -> float:
+def _code_acc(
+    model: Any,
+    tokenizer: Any,
+    kind: str,
+    n: int,
+    max_new: int,
+    *,
+    smoke: bool = False,
+) -> float:
     wave = _wave()
     if kind == "gsm8k":
         rows = wave._rows("openai/gsm8k", "main/test-00000-of-00001.parquet", n)
@@ -211,33 +419,62 @@ def _code_acc(model: Any, tokenizer: Any, kind: str, n: int, max_new: int) -> fl
         rows = wave._rows(
             "openai/openai_humaneval", "openai_humaneval/test-00000-of-00001.parquet", n
         )
-    ok = 0
-    for row in rows:
-        if kind == "gsm8k":
-            prompt = (
+    enforce_sla = (not smoke) and len(rows) >= 100
+    if kind == "gsm8k":
+        prompts, golds = [], []
+        for row in rows:
+            prompts.append(
                 "Solve the problem concisely and end with `#### <number>`.\n\n"
                 f"Problem: {row.get('question', '')}"
             )
-            completion = _generate(model, tokenizer, prompt, max_new)
             try:
-                gold = float(str(row.get("answer", "")).split("####")[-1].strip().replace(",", ""))
+                golds.append(
+                    float(str(row.get("answer", "")).split("####")[-1].strip().replace(",", ""))
+                )
+            except Exception:
+                golds.append(None)
+        completions = _generate_many(
+            model,
+            tokenizer,
+            prompts,
+            max_new,
+            sla_tag=f"code_acc:{kind}",
+            enforce_sla=enforce_sla,
+        )
+        ok = 0
+        for completion, gold in zip(completions, golds, strict=False):
+            if gold is None:
+                continue
+            try:
                 pred = wave._extract_gsm8k_number(completion)
                 ok += int(pred is not None and abs(float(pred) - gold) <= 1e-4)
             except Exception:
                 continue
-            continue
+        return ok / len(rows) if rows else 0.0
+    raw_prompts, prompts, entries = [], [], []
+    for row in rows:
         raw_prompt = str(row.get("prompt", ""))
-        prompt = (
+        raw_prompts.append(raw_prompt)
+        prompts.append(
             f"Complete the Python function `{row.get('entry_point', '')}`. "
             f"Reply with a single ```python``` code block only.\n\n{raw_prompt}"
         )
-        completion = _generate(model, tokenizer, prompt, max_new)
+        entries.append((row.get("entry_point", ""), row.get("test", "")))
+    completions = _generate_many(
+        model,
+        tokenizer,
+        prompts,
+        max_new,
+        sla_tag=f"code_acc:{kind}",
+        enforce_sla=enforce_sla,
+    )
+    ok = 0
+    for raw_prompt, completion, (entry_point, test) in zip(
+        raw_prompts, completions, entries, strict=False
+    ):
         try:
             program = wave._assemble_humaneval_program(
-                raw_prompt,
-                completion,
-                str(row.get("entry_point", "")),
-                str(row.get("test", "")),
+                raw_prompt, completion, str(entry_point), str(test)
             )
         except Exception:
             program = raw_prompt + completion
@@ -314,8 +551,12 @@ def _score_mem_and_comp(
     lim = resolve_dissociation_eval_limits(smoke=smoke, limit=limit)
     mmlu = _mmlu(model, tokenizer, lim["mmlu_n"])
     gsm_tok, hum_tok = _comp_token_acc(model, tokenizer, lim["gsm_tok_n"], lim["hum_tok_n"])
-    gsm8k = _code_acc(model, tokenizer, "gsm8k", lim["gsm_gen_n"], lim["max_new_tokens"])
-    human = _code_acc(model, tokenizer, "humaneval", lim["hum_gen_n"], lim["max_new_tokens"])
+    gsm8k = _code_acc(
+        model, tokenizer, "gsm8k", lim["gsm_gen_n"], lim["max_new_tokens"], smoke=smoke
+    )
+    human = _code_acc(
+        model, tokenizer, "humaneval", lim["hum_gen_n"], lim["max_new_tokens"], smoke=smoke
+    )
     return {
         "mmlu_acc": float(mmlu),
         "gsm_tok_acc": float(gsm_tok),
@@ -805,18 +1046,8 @@ def _eval_reference_family_bpb(
     path = Path(model_dir)
     if not model_dir or not path.is_dir():
         return {}
-    from sml.surgery.qwen4_compact import offload_qwen4_ple_to_cpu
-
     tokenizer, model = _load_model(path)
-    with contextlib.suppress(Exception):
-        offload_qwen4_ple_to_cpu(model)
-    try:
-        import torch
-
-        if torch.cuda.is_available():
-            _move_non_ple_to_device(model, "cuda")
-    except Exception:
-        pass
+    _place_model_on_accelerator(model, allow_gpu_ple=True)
     max_win = 2 if smoke else 32
     try:
         return {
@@ -849,7 +1080,6 @@ def _sweep_reference_moe_bf16_pareto(
 
     from sml.surgery.qwen4_compact import (
         distill_qwen4_kl_subspace_safe,
-        offload_qwen4_ple_to_cpu,
         profile_qwen4_reap_and_teacher_logits,
         select_qwen4_keep_indices,
         slice_qwen4_experts_inplace,
@@ -876,10 +1106,7 @@ def _sweep_reference_moe_bf16_pareto(
             )
     if not profile_path.is_file() or n_native <= 0 or str(n_native) not in results:
         tokenizer, model = _load_model(path)
-        with contextlib.suppress(Exception):
-            offload_qwen4_ple_to_cpu(model)
-        if torch.cuda.is_available():
-            _move_non_ple_to_device(model, "cuda")
+        _place_model_on_accelerator(model, allow_gpu_ple=False)
         layers = unwrap_qwen4_layers(model)
         gate0 = layers[0].mlp.gate
         n_native = int(getattr(gate0, "out_features", 0)) or int(gate0.weight.shape[0])
@@ -907,7 +1134,7 @@ def _sweep_reference_moe_bf16_pareto(
                 model,
                 cal_ids,
                 top_k_experts=top_k_exp,
-                batch_size=(1 if smoke else 2),
+                batch_size=(1 if smoke else 4),
             )
             profile_path.parent.mkdir(parents=True, exist_ok=True)
             torch.save(
@@ -927,10 +1154,7 @@ def _sweep_reference_moe_bf16_pareto(
         if k > n_native or str(k) in results:
             continue
         tokenizer, model = _load_model(path)
-        with contextlib.suppress(Exception):
-            offload_qwen4_ple_to_cpu(model)
-        if torch.cuda.is_available():
-            _move_non_ple_to_device(model, "cuda")
+        _place_model_on_accelerator(model, allow_gpu_ple=False)
         if k < n_native:
             profile = torch.load(profile_path, map_location="cpu", weights_only=False)
             layers = unwrap_qwen4_layers(model)
@@ -1009,7 +1233,6 @@ def run_engram_v5_gpu_pipeline(
     from sml.surgery.qwen4_compact import (
         distill_qwen4_kl_subspace_safe,
         export_calibrated_qwen4_checkpoint,
-        offload_qwen4_ple_to_cpu,
         profile_qwen4_reap_and_teacher_logits,
         select_qwen4_keep_indices,
         slice_qwen4_experts_inplace,
@@ -1051,9 +1274,7 @@ def run_engram_v5_gpu_pipeline(
         if not skip_bpb:
             print("[engram_v5] starting step bpb + teacher profile on mat_35b", flush=True)
             tokenizer, model = _load_model(paths["mat_35b"])
-            offload_qwen4_ple_to_cpu(model)
-            if torch.cuda.is_available():
-                _move_non_ple_to_device(model, "cuda")
+            _place_model_on_accelerator(model, allow_gpu_ple=True)
             wiki, code = _load_eval_corpora(smoke)
             mixed = _load_mixed_corpus(paths, wiki, code)
             max_win = 2 if smoke else 32
@@ -1080,7 +1301,7 @@ def run_engram_v5_gpu_pipeline(
                     )
             cal_ids = _calibration_ids(tokenizer, smoke)
             reap_cpu, freq_cpu, tea_idx, tea_logp = profile_qwen4_reap_and_teacher_logits(
-                model, cal_ids, batch_size=(1 if smoke else 2)
+                model, cal_ids, batch_size=(1 if smoke else 4)
             )
             torch.save(
                 {
@@ -1140,9 +1361,7 @@ def run_engram_v5_gpu_pipeline(
                 }
                 if paths["mat_16b"].exists():
                     kd_tok, kd_model = _load_model(paths["mat_16b"])
-                    offload_qwen4_ple_to_cpu(kd_model)
-                    if torch.cuda.is_available():
-                        _move_non_ple_to_device(kd_model, "cuda")
+                    _place_model_on_accelerator(kd_model, allow_gpu_ple=True)
                     bpb_kd_on_wiki = _bpb(kd_model, kd_tok, wiki, max_win)
                     bpb_kd_on_code = _bpb(kd_model, kd_tok, code, max_win)
                     kd_ple_on = _score_mem_and_comp(
@@ -1221,9 +1440,7 @@ def run_engram_v5_gpu_pipeline(
                 pareto.setdefault("qwen4", {})[str(k)] = step_bpb.get("qwen4_256") or {}
             elif k == 112 and (paths["mat_16b"] / "model.safetensors.index.json").is_file():
                 tokenizer, model = _load_model(paths["mat_16b"])
-                offload_qwen4_ple_to_cpu(model)
-                if torch.cuda.is_available():
-                    _move_non_ple_to_device(model, "cuda")
+                _place_model_on_accelerator(model, allow_gpu_ple=False)
                 pareto.setdefault("qwen4", {})[str(k)] = {
                     "corpus": _bpb(model, tokenizer, mixed, 2 if smoke else 32),
                     "wiki": _bpb(model, tokenizer, wiki, 2 if smoke else 32),
@@ -1232,9 +1449,7 @@ def run_engram_v5_gpu_pipeline(
                 _free(model)
             else:
                 tokenizer, model = _load_model(paths["mat_35b"])
-                offload_qwen4_ple_to_cpu(model)
-                if torch.cuda.is_available():
-                    _move_non_ple_to_device(model, "cuda")
+                _place_model_on_accelerator(model, allow_gpu_ple=False)
                 profile = torch.load(profile_path, map_location="cpu", weights_only=False)
                 cal_ids = profile["cal_ids"]
                 reap = profile["reap"]

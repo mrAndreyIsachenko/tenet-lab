@@ -633,6 +633,20 @@ def _render_unified_diff(rel_path: str, original: str, patched: str) -> str:
     )
 
 
+def canonicalize_prefilled_think(text: str) -> str:
+    """Normalize template-prefilled or open-``<think>`` completions for SecGym."""
+    out = text.lstrip()
+    out = re.sub(r"^(?:<think>\s*</think>\s*)+(?=<think>)", "", out)
+    if (
+        "</think>" in out
+        and not out.lstrip().startswith("<think>")
+        and "<think>" not in out.split("</think>", 1)[0]
+        and "<|channel>thought" not in out
+    ):
+        out = "<think>" + out
+    return out
+
+
 def openai_chat_generator(
     prompt: str,
     candidate_idx: int,
@@ -689,8 +703,8 @@ def openai_chat_generator(
     content = str(msg.get("content") or "")
     reasoning = str(msg.get("reasoning_content") or msg.get("reasoning") or "").strip()
     if reasoning and "<think>" not in content and "<|channel>thought" not in content:
-        return f"<think>{reasoning}</think>\n{content.lstrip()}"
-    return content
+        return canonicalize_prefilled_think(f"<think>{reasoning}</think>\n{content.lstrip()}")
+    return canonicalize_prefilled_think(content)
 
 
 _REPO_SANDBOX_RUNNER = """\

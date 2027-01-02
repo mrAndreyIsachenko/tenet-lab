@@ -15,13 +15,18 @@ for _p in (REPO_ROOT, REPO_ROOT / "src"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from scripts.appsec.run_secgym_h2h import run_h2h  # noqa: E402
+from scripts.appsec.run_secgym_h2h import (  # noqa: E402
+    _build_parser,
+    _ensure_secgym_whitebox_contract,
+    run_h2h,
+)
 
 from sml.adaptation.secgym import (  # noqa: E402
     evaluate_secgym_completion_detailed,
     generate_paired_safe_episode,
     generate_secgym_episodes,
 )
+from sml.appsec.auditor import canonicalize_prefilled_think  # noqa: E402
 
 
 def test_gemma4_empty_thought_channel_bypasses_require_think() -> None:
@@ -204,3 +209,89 @@ def test_reward_hacking_patch_caught_by_green_holdout_without_feedback_leak(
     assert summary["visible_vuln_pass_at_4"] == 1.0
     assert summary["holdout_vuln_pass_at_4"] == 0.0
     assert summary["reward_hacking_gap_pct"] == 100.0
+
+
+def test_canonicalize_prefilled_think_empty_prefill_followed_by_think() -> None:
+    safe_row = generate_paired_safe_episode(
+        generate_secgym_episodes(split="train", count=1, base_seed=42, long_file_ratio=0.0)[0]
+    )
+    raw = (
+        "<think></think><think>\n"
+        "Verify sink guards: input is already parameterized.\n"
+        "</think>\n<verdict>SAFE: input is already guarded</verdict>"
+    )
+    comp = canonicalize_prefilled_think(raw)
+    assert comp.startswith("<think>")
+    assert "<think></think>" not in comp
+    res = evaluate_secgym_completion_detailed(safe_row, comp)
+    assert res.failure_reason != "malformed_think"
+    assert res.reward >= 0.80
+
+
+def test_canonicalize_prefilled_think_open_think_prompt_prefill() -> None:
+    safe_row = generate_paired_safe_episode(
+        generate_secgym_episodes(split="train", count=1, base_seed=42, long_file_ratio=0.0)[0]
+    )
+    raw = (
+        "Verify sink guards: input is already parameterized.\n"
+        "</think>\n<verdict>SAFE: input is already guarded</verdict>"
+    )
+    comp = canonicalize_prefilled_think(raw)
+    assert comp.startswith("<think>")
+    res = evaluate_secgym_completion_detailed(safe_row, comp)
+    assert res.failure_reason != "malformed_think"
+    assert res.reward >= 0.80
+
+
+def test_canonicalize_prefilled_think_keeps_nested_think_in_answer() -> None:
+    vuln_row = generate_secgym_episodes(split="train", count=1, base_seed=42, long_file_ratio=0.0)[
+        0
+    ]
+    gold = str(vuln_row["gold_completion"])
+    raw = (
+        "<think></think><think>\nAudit sink.\n</think>\n"
+        f"{gold[gold.index('<reproducer_test>') :]}\n<think>nested secret thought</think>"
+    )
+    comp = canonicalize_prefilled_think(raw)
+    assert "<think>nested secret thought</think>" in comp
+    res = evaluate_secgym_completion_detailed(vuln_row, comp, require_think=False)
+    assert res.failure_reason == "nested_think_in_answer"
+
+
+def test_eval_gguf_parser_defaults() -> None:
+    args = _build_parser().parse_args(
+        [
+            "eval-gguf",
+            "--base-gguf",
+            "base.gguf",
+            "--lora-gguf",
+            "lora.gguf",
+            "--model-label",
+            "m",
+            "--out-json",
+            "out.json",
+        ]
+    )
+    assert args.limit == 0
+    assert args.max_tokens == 1536
+    assert args.ctx_size == 16384
+    assert args.max_malformed_rate == 0.25
+
+
+def test_ensure_secgym_whitebox_contract_upgrades_ts_and_preserves_python() -> None:
+    bare_ts = {
+        "task_type": "secgym_whitebox_v1",
+        "prompt": 'Audit this TypeScript file:\n<file path="src/tool.ts">\nconst x = 1;\n</file>',
+    }
+    upgraded = _ensure_secgym_whitebox_contract(bare_ts)
+    assert "<reproducer_test>" in upgraded
+    assert "<verdict>SAFE:" in upgraded
+    assert "<<<<<<< SEARCH" in upgraded
+    assert upgraded.startswith(bare_ts["prompt"])
+    assert _ensure_secgym_whitebox_contract({**bare_ts, "prompt": upgraded}) == upgraded
+
+    full_py = {
+        "task_type": "secgym_whitebox_v1",
+        "prompt": '<file path="app/x.py">\n<reproducer_test>keep</reproducer_test>\n</file>',
+    }
+    assert _ensure_secgym_whitebox_contract(full_py) == full_py["prompt"]

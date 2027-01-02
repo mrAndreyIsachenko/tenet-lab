@@ -23,6 +23,7 @@ __all__ = [
     "slice_qwen4_experts_inplace",
     "distill_qwen4_kl_subspace_safe",
     "export_calibrated_qwen4_checkpoint",
+    "activate_qwen4_cuda_kernels",
 ]
 _LAYER_PATHS = (
     "model.language_model.layers",
@@ -264,6 +265,31 @@ def slice_qwen4_experts_inplace(
                 _clamp_topk(section, k_target)
 
 
+def activate_qwen4_cuda_kernels(model: Any, *, training: bool = False) -> bool:
+    """Enable Hub CUDA kernels when running on CUDA; best-effort/no-op otherwise."""
+    try:
+        if not torch.cuda.is_available():
+            return False
+        if not any(p.is_cuda for p in model.parameters()):
+            return False
+        if not hasattr(model, "set_use_kernels"):
+            return False
+        import importlib
+
+        Mode = importlib.import_module("kernels").Mode
+
+        model.set_use_kernels(
+            True,
+            None,
+            Mode.TRAINING if training else Mode.INFERENCE,
+            {"": "cuda"},
+            False,
+        )
+        return True
+    except Exception:
+        return False
+
+
 def distill_qwen4_kl_subspace_safe(
     model: nn.Module,
     cal_ids: torch.Tensor,
@@ -314,6 +340,7 @@ def distill_qwen4_kl_subspace_safe(
     @torch.no_grad()
     def holdout() -> float:
         was = model.training
+        activate_qwen4_cuda_kernels(model, training=False)
         model.eval()
         vals, n, m = [], int(cal_ids.shape[0]), min(8, int(cal_ids.shape[0]))
         for j in range(n - m, n):
@@ -324,6 +351,7 @@ def distill_qwen4_kl_subspace_safe(
             tl = tea_logp[j : j + 1].to(device).float()
             vals.append(float((tl.exp() * (tl - torch.gather(logp, 2, ti))).sum(-1).mean()))
         if was:
+            activate_qwen4_cuda_kernels(model, training=True)
             model.train()
         return sum(vals) / max(1, len(vals))
 
@@ -333,21 +361,44 @@ def distill_qwen4_kl_subspace_safe(
         max(1, int(cal_ids.shape[0]) - 8) if int(cal_ids.shape[0]) > 8 else int(cal_ids.shape[0])
     )
     perm, cursor = torch.randperm(train_n), 0
+    activate_qwen4_cuda_kernels(model, training=True)
     model.train()
     for step in range(steps):
         opt.zero_grad(set_to_none=True)
+        idx_list: list[int] = []
         for _ in range(grad_accum):
             if cursor >= train_n:
                 perm, cursor = torch.randperm(train_n), 0
-            j = int(perm[cursor].item())
+            idx_list.append(int(perm[cursor].item()))
             cursor += 1
-            batch = cal_ids[j : j + 1].to(device)
+        idx_t = torch.tensor(idx_list, dtype=torch.long, device=device)
+
+        def _sequential_accum(indices: list[int] = idx_list) -> None:
+            for j in indices:
+                batch = cal_ids[j : j + 1].to(device)
+                logits = model(input_ids=batch, use_cache=False).logits[:, :-1, :].float()
+                logp = F.log_softmax(logits, dim=-1)
+                ti = tea_idx[j : j + 1].to(device).long()
+                tl = tea_logp[j : j + 1].to(device).float()
+                kl = (tl.exp() * (tl - torch.gather(logp, 2, ti))).sum(-1).mean()
+                (kl / grad_accum).backward()
+
+        try:
+            batch = cal_ids[idx_t].to(device)
             logits = model(input_ids=batch, use_cache=False).logits[:, :-1, :].float()
             logp = F.log_softmax(logits, dim=-1)
-            ti = tea_idx[j : j + 1].to(device).long()
-            tl = tea_logp[j : j + 1].to(device).float()
+            ti = tea_idx[idx_t].to(device).long()
+            tl = tea_logp[idx_t].to(device).float()
             kl = (tl.exp() * (tl - torch.gather(logp, 2, ti))).sum(-1).mean()
-            (kl / grad_accum).backward()
+            kl.backward()
+        except torch.cuda.OutOfMemoryError:
+            if grad_accum > 1:
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+                opt.zero_grad(set_to_none=True)
+                _sequential_accum()
+            else:
+                raise
         torch.nn.utils.clip_grad_norm_(trainable, 1.0)
         opt.step()
         sched.step()
@@ -361,11 +412,13 @@ def distill_qwen4_kl_subspace_safe(
             if current < best:
                 best = current
                 state = [p.detach().cpu().clone() for p in trainable]
+            print(f"[kd] step {step + 1}/{steps} holdout_kl={current:.4f}", flush=True)
     with torch.no_grad():
         for param, saved in zip(trainable, state, strict=True):
             param.data.copy_(saved.to(device=param.device, dtype=param.dtype))
     for param in trainable:
         param.requires_grad_(False)
+    activate_qwen4_cuda_kernels(model, training=False)
     model.eval()
     return before, best
 

@@ -8,9 +8,12 @@ from pathlib import Path
 
 import pytest
 
+from sml.adaptation.dpo import tokenize_dpo_pair
 from sml.adaptation.secgym import evaluate_secgym_completion_detailed
 from sml.adaptation.secgym_ts import (
     SECGYM_TS_VULN_FAMILIES,
+    build_secgym_ts_prompt,
+    generate_secgym_ts_dpo_pairs,
     generate_secgym_ts_episodes,
 )
 
@@ -86,6 +89,90 @@ def test_ts_holdout_security_mutations_verified(episodes: list[dict]) -> None:
         result = evaluate_secgym_completion_detailed(ep, ep["gold_completion"], timeout_sec=8.0)
         assert result.visible_sandbox_passed is True, (ep["episode_id"], result)
         assert result.green_holdout_passed is True, (ep["episode_id"], result)
+
+
+def test_ts_prompt_contract_on_safe_and_vuln(episodes: list[dict]) -> None:
+    prompt = build_secgym_ts_prompt("src/tools/sample.ts", "export function f() {}")
+    assert '<file path="src/tools/sample.ts">' in prompt
+    for token in ("<reproducer_test>", "<patch>", "<verdict>SAFE:"):
+        assert token in prompt
+    for ep in episodes:
+        for token in ("<reproducer_test>", "<patch>", "<verdict>SAFE:"):
+            assert token in ep["prompt"], ep["episode_id"]
+
+
+def test_ts_dpo_pairs_have_positive_and_negative_safe_supervision() -> None:
+    from sml.adaptation.secgym_ts import _SAFE_COMPLETION
+
+    pairs = generate_secgym_ts_dpo_pairs(count=10)
+    positive = [p for p in pairs if p["chosen"] == _SAFE_COMPLETION]
+    negative = [p for p in pairs if p["rejected"] == _SAFE_COMPLETION]
+    assert positive, "expected positive SAFE pairs on safe code"
+    assert negative, "expected negative SAFE pairs on vulnerable code"
+    for p in positive:
+        assert p["rejected_bucket"] == "false_positive_on_safe"
+        assert "<verdict>SAFE:" in p["prompt"]
+    for p in negative:
+        assert p["rejected_bucket"] == "false_negative_on_vuln"
+
+
+class _Qwen4StyleTokenizer:
+    """Real-template-style tokenizer fixture for the Qwen4 think handling."""
+
+    eos_token = "<|im_end|>"
+
+    def apply_chat_template(
+        self,
+        messages: list[dict],
+        *,
+        tokenize: bool = False,
+        add_generation_prompt: bool = False,
+        enable_thinking: bool = True,
+        **kwargs,
+    ) -> str:
+        out = ""
+        for m in messages:
+            if m["role"] == "assistant":
+                has_reasoning = "reasoning_content" in m
+                if has_reasoning:
+                    reasoning = m["reasoning_content"]
+                    content = m["content"]
+                else:
+                    content = m["content"]
+                    reasoning = None
+                if reasoning is not None:
+                    out += (
+                        f"<|im_start|>assistant\n<think>\n{reasoning}\n</think>\n{content}"
+                        "<|im_end|>\n"
+                    )
+                else:
+                    out += f"<|im_start|>assistant\n<think></think>{content}<|im_end|>\n"
+            else:
+                out += f"<|im_start|>{m['role']}\n{m['content']}<|im_end|>\n"
+        if add_generation_prompt:
+            out += "<|im_start|>assistant\n"
+            if enable_thinking:
+                out += "<think>"
+        return out
+
+    def encode(self, text: str, add_special_tokens: bool = False) -> list[int]:
+        return [ord(ch) for ch in text]
+
+
+def test_tokenize_dpo_pair_qwen4_no_empty_think_double_open() -> None:
+    tokenizer = _Qwen4StyleTokenizer()
+    row = {
+        "prompt_messages": [{"role": "user", "content": "Reply with Answer 42."}],
+        "chosen_text": "<think>\nAnswer is 42.\n</think>\nAnswer 42",
+        "rejected_text": "<think>\nMaybe 41.\n</think>\nAnswer 41",
+        "require_think": True,
+    }
+    out = tokenize_dpo_pair(tokenizer, row, max_seq_len=4096)
+    assert out is not None
+    full = "".join(chr(tok) for tok in out["chosen_input_ids"])
+    assert full.count("<think>\n") == 1
+    assert "</think><think>" not in full
+    assert "Answer 42" in full
 
 
 def _load_builder():
