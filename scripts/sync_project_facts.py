@@ -76,6 +76,10 @@ def render_citations_toml(facts: dict[str, Any]) -> str:
         "orcid": identity["orcid"],
         "zenodo_doi": citation["v3_zenodo_doi"],
         "v4_zenodo_doi": citation["v4_zenodo_doi"],
+        "v4_latest_zenodo_doi": citation["v4_latest_zenodo_doi"],
+        "v4_concept_doi": citation["v4_concept_doi"],
+        "v5_zenodo_doi": citation["v5_zenodo_doi"],
+        "v5_concept_doi": citation["v5_concept_doi"],
         "concept_doi": citation["concept_doi"],
         "software_doi": citation["software_doi"],
     }
@@ -126,6 +130,13 @@ def render_citation_cff(facts: dict[str, Any]) -> str:
                 "authors": [{"given-names": given, "family-names": family}],
                 "year": identity["year"],
                 "doi": citation["v4_zenodo_doi"],
+            },
+            {
+                "type": "report",
+                "title": citation["v5_paper_title"],
+                "authors": [{"given-names": given, "family-names": family}],
+                "year": 2027,
+                "doi": citation["v5_zenodo_doi"],
             },
             {
                 "type": "dataset",
@@ -179,6 +190,16 @@ def render_zenodo_json(facts: dict[str, Any]) -> str:
             },
             {
                 "identifier": citation["v4_zenodo_doi"],
+                "relation": "isSupplementTo",
+                "scheme": "doi",
+            },
+            {
+                "identifier": citation["v4_latest_zenodo_doi"],
+                "relation": "isSupplementTo",
+                "scheme": "doi",
+            },
+            {
+                "identifier": citation["v5_zenodo_doi"],
                 "relation": "isSupplementTo",
                 "scheme": "doi",
             },
