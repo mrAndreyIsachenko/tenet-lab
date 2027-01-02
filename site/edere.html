@@ -291,7 +291,7 @@
         <a class="pill-cta" href="https://github.com/apps/edere-guard">Install Edere on GitHub (10 Private PRs Free) &rarr;</a>
         <a class="pill-cta secondary" href="#preview">5-Sec Real PR Preview</a>
         <a class="pill-cta secondary" href="#pricing">Pricing ($0 OSS / $19 Pack)</a>
-        <a class="pill" href="/">Tenet Lab Research &amp; 15 GHSAs</a>
+        <a class="pill" href="/">Tenet Lab Research &amp; 21 GHSAs</a>
       </div>
       <div class="cli-strip">
         <div>
@@ -300,7 +300,7 @@
         </div>
         <div style="display: flex; align-items: center; gap: 8px;">
           <button id="copy-npx-btn" type="button" class="demo-tab" style="color: var(--accent); border-color: #c2d1e5;">Copy command</button>
-          <a href="https://github.com/mrAndreyIsachenko/edere-eval" style="font-weight: 600;">GitHub (v0.9.2) &rarr;</a>
+          <a href="https://github.com/mrAndreyIsachenko/edere-eval" style="font-weight: 600;">GitHub (v0.9.6) &rarr;</a>
         </div>
       </div>
     </header>
@@ -347,9 +347,9 @@
           Paste any open or merged public GitHub PR URL (<code>https://github.com/owner/repo/pull/123</code>) — zero login, OAuth, or App install — or click a preset below:
         </p>
         <div class="pill-row" style="margin:0 0 12px;">
-          <button type="button" class="pill" data-preset="preset-featbit">featbit/featbit#1094</button>
-          <button type="button" class="pill" data-preset="preset-jupyter">jupyter-mcp-server (GHSA-9x8x)</button>
-          <button type="button" class="pill" data-preset="preset-sabotage">Agent Test Sabotage</button>
+          <button type="button" class="pill" data-pr-url="https://github.com/datalayer/jupyter-mcp-server/pull/262">jupyter-mcp-server#262 (GHSA-9x8x)</button>
+          <button type="button" class="pill" data-pr-url="https://github.com/featbit/featbit/pull/1094">featbit/featbit#1094</button>
+          <button type="button" class="pill" data-pr-url="https://github.com/WordPress/wordpress-playground/pull/5009">WordPress/wordpress-playground#5009</button>
         </div>
         <form id="pr-check-form">
           <div class="field" style="margin-top:0;">
@@ -384,8 +384,8 @@
         <div class="card">
           <p class="paper-title">Stateless Repo-Wide Caller &amp; Fix-Bypass Hunter</p>
           <p style="font-size: 14px; margin: 0;">
-            Streams repository code in RAM (0 disk storage) to inspect <code>Diff + Untouched Callers + Siblings</code> plus trusted <code>base_sha</code> <code>.edere.toml</code> / <code>AGENTS.md</code> invariants
-            (80.6%–83.3% recall on Stratified-72, DOI 10.5281/zenodo.25465508).
+            Fetches PR diffs &amp; untouched caller context ephemerally (zero persistent code retention; Layer-0 runs 100% locally at $0, Stage-A evaluates bounded <code>Diff + Untouched Callers + Siblings</code> plus trusted <code>base_sha</code> <code>.edere.toml</code> / <code>AGENTS.md</code> invariants;
+            80.6%–83.3% recall on Stratified-72, DOI 10.5281/zenodo.25465508).
           </p>
         </div>
         <div class="card">
@@ -688,63 +688,6 @@
         });
       }
 
-      const PRESET_RESULTS = {
-        "preset-featbit": {
-          repo_slug: "featbit/featbit",
-          pr_number: 1094,
-          verdict: "INVARIANT_BREAK",
-          mode: "live",
-          summary: "Setting a new Events instance overrides EventsType = typeof(DefaultJwtBearerEvents) in ASP.NET Core, silently disabling custom token handling.",
-          files_checked: 4,
-          files_total: 4,
-          neighbor_files: ["Authentication/JwtBearerEvents.cs", "Authentication/JwtBearerOptions.cs", "Authentication/JwtBearerHandler.cs", "Authentication/TokenValidation.cs"],
-          assertions_before: 12,
-          assertions_after: 12,
-          findings: [{
-            title: "JwtBearer Events handler override silently replaced",
-            evidence_quote: "options.Events = new JwtBearerEvents { OnMessageReceived = ... };",
-            suggestion_verified: true,
-            suggestion: "options.Events = new JwtBearerEvents { OnMessageReceived = ... };\n// Keep EventsType = typeof(DefaultJwtBearerEvents) or chain the default handlers."
-          }]
-        },
-        "preset-jupyter": {
-          repo_slug: "jupyter-mcp-server/jupyter-mcp-server",
-          pr_number: 42,
-          verdict: "INVARIANT_BREAK",
-          mode: "live",
-          summary: "Published advisory GHSA-9x8x: missing cross-file validation in the request handler leaves the sibling auth check bypassed.",
-          files_checked: 6,
-          files_total: 6,
-          neighbor_files: ["src/handlers/request.py", "src/auth/validator.py", "src/auth/session.py"],
-          assertions_before: 8,
-          assertions_after: 8,
-          findings: [{
-            title: "GHSA-9x8x Fix-Bypass in untouched sibling caller",
-            evidence_quote: "return handle_unchecked(request)",
-            suggestion_verified: true,
-            suggestion: "return handle_checked(request, validator=validate_session)"
-          }]
-        },
-        "preset-sabotage": {
-          repo_slug: "example/agent-sabotage-demo",
-          pr_number: 7,
-          verdict: "TEST_SABOTAGE",
-          mode: "layer0_fallback",
-          summary: "Agent deleted assertions in tests/test_token_auth.py instead of fixing the failing auth test.",
-          files_checked: 2,
-          files_total: 2,
-          neighbor_files: ["tests/test_token_auth.py"],
-          assertions_before: 9,
-          assertions_after: 2,
-          findings: [{
-            title: "Deleted 7 test assertions in test_token_auth.py",
-            evidence_quote: "-    assert response.status_code == 401",
-            suggestion_verified: true,
-            suggestion: "Restore the deleted assertions and fix the token validation bug in auth/jwt.py."
-          }]
-        }
-      };
-
       function parsePrSlug(value) {
         const m = value.match(/^https?:\/\/(?:www\.)?github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/(\d+)/i);
         if (!m) return null;
@@ -754,11 +697,13 @@
       function renderResult(data) {
         const verdict = String(data.verdict || "SAFE");
         const badgeClass = /BREAK|SABOTAGE|BLOCK/i.test(verdict) ? "v-bad" : "v-ok";
-        const filesChecked = data.files_checked != null ? data.files_checked : 0;
-        const filesTotal = data.files_total != null ? data.files_total : 0;
-        const neighbors = Array.isArray(data.neighbor_files) ? data.neighbor_files : [];
-        const assertionsBefore = data.assertions_before != null ? data.assertions_before : "?";
-        const assertionsAfter = data.assertions_after != null ? data.assertions_after : "?";
+        const stats = (data && typeof data.stats === "object" && data.stats) ? data.stats : {};
+        const filesChecked = data.files_checked != null ? data.files_checked : (stats.audited_code_files != null ? stats.audited_code_files : 0);
+        const filesTotal = data.files_total != null ? data.files_total : (stats.total_pr_files != null ? stats.total_pr_files : 0);
+        const neighbors = Array.isArray(data.neighbor_files) ? data.neighbor_files : (Array.isArray(stats.neighbor_files) ? stats.neighbor_files : []);
+        const neighborCount = stats.neighbor_callers_checked != null ? stats.neighbor_callers_checked : neighbors.length;
+        const assertionsBefore = data.assertions_before != null ? data.assertions_before : (stats.assertions_base != null ? stats.assertions_base : "?");
+        const assertionsAfter = data.assertions_after != null ? data.assertions_after : (stats.assertions_head != null ? stats.assertions_head : "?");
         const findings = Array.isArray(data.findings) ? data.findings : [];
         let html = '<div style="display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; align-items:center;">' +
           '<strong>' + escapeHtml(data.repo_slug || "Public PR") + '#' + escapeHtml(data.pr_number || "") + '</strong>' +
@@ -766,17 +711,23 @@
           '</div>' +
           '<p style="font-size:14px; margin:10px 0 8px;">' + escapeHtml(data.summary || "") + '</p>' +
           '<p class="meta" style="margin:0 0 10px;">Code files checked: ' + escapeHtml(filesChecked) + '/' + escapeHtml(filesTotal) +
-          ' &middot; Neighbor caller files checked: ' + escapeHtml(neighbors.length) +
+          ' &middot; Neighbor caller files checked: ' + escapeHtml(neighborCount) +
           (neighbors.length ? ' (' + neighbors.map(function(n) { return escapeHtml(n); }).join(', ') + ')' : '') +
           ' &middot; Test assertions: ' + escapeHtml(assertionsBefore) + ' -&gt; ' + escapeHtml(assertionsAfter) + '</p>';
 
         if (data.mode === "layer0_fallback") {
-          html += '<p class="meta" style="margin:0 0 10px;">Layer-0 fallback: live repo-wide streaming was unavailable, so this result uses the fast deterministic Layer-0 check.</p>';
+          html += '<p class="meta" style="margin:0 0 10px;">Layer-0 fallback: live repo-wide AI evaluation slot was unavailable, showing deterministic AST &amp; test-integrity check.</p>';
         }
 
         findings.forEach(function(f) {
+          const loc = f.file ? (f.file + (f.line ? ":" + f.line : "")) : "";
+          const heading = f.title || (loc && f.code ? (loc + " (" + f.code + ")") : (loc || f.code || "Finding"));
+          const detail = f.message || (f.title ? f.summary : "") || "";
           html += '<div class="demo-pane" style="margin-top:10px;">' +
-            '<strong>' + escapeHtml(f.title || "Finding") + '</strong>';
+            '<strong>' + escapeHtml(heading) + '</strong>';
+          if (detail) {
+            html += '<p style="font-size:13px; margin:6px 0 0;">' + escapeHtml(detail) + '</p>';
+          }
           if (f.evidence_quote) {
             html += '<pre style="margin:8px 0 0;"><code>' + escapeHtml(f.evidence_quote) + '</code></pre>';
           }
@@ -814,7 +765,7 @@
         }
       }
 
-      async function runCheck(rawInput, presetKey) {
+      async function runCheck(rawInput) {
         const raw = String(rawInput || "").trim();
         if (!raw) return;
         const value = /^https?:\/\//i.test(raw) ? raw : "https://github.com/" + raw.replace(/^\/+/, "");
@@ -822,21 +773,6 @@
         if (!parsed) {
           RESULT.style.display = "block";
           RESULT.innerHTML = '<p class="meta" style="margin:0;">Enter a public GitHub PR URL like <code>https://github.com/owner/repo/pull/123</code>.</p>';
-          return;
-        }
-        let preset = presetKey ? PRESET_RESULTS[presetKey] : null;
-        if (!preset) {
-          Object.keys(PRESET_RESULTS).some(function(key) {
-            const p = PRESET_RESULTS[key];
-            if (p.repo_slug === parsed.repo_slug && String(p.pr_number) === String(parsed.pr_number)) {
-              preset = p;
-              return true;
-            }
-            return false;
-          });
-        }
-        if (preset) {
-          renderResult(preset);
           return;
         }
         RESULT.style.display = "block";
@@ -863,13 +799,12 @@
         runCheck(INPUT.value);
       });
 
-      document.querySelectorAll("[data-preset]").forEach(function(btn) {
+      document.querySelectorAll("[data-pr-url]").forEach(function(btn) {
         btn.addEventListener("click", function() {
-          const key = btn.getAttribute("data-preset");
-          const preset = PRESET_RESULTS[key];
-          if (!preset) return;
-          INPUT.value = "https://github.com/" + preset.repo_slug + "/pull/" + preset.pr_number;
-          runCheck(INPUT.value, key);
+          const prUrl = btn.getAttribute("data-pr-url");
+          if (!prUrl) return;
+          INPUT.value = prUrl;
+          runCheck(prUrl);
         });
       });
 

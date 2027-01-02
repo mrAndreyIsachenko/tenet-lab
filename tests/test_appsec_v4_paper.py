@@ -31,13 +31,6 @@ FORBIDDEN = (
 GHSA = tuple(item["ghsa_id"] for item in FACTS["advisories"])
 MEASURED = (
     f"v{FACTS['identity']['pypi_version']}",
-    "35.95",
-    "17.37",
-    "51.69",
-    "9.74",
-    "7.23",
-    "91.67",
-    "96.5",
     "83.3",
     "87.5",
     "96.8",
@@ -95,6 +88,37 @@ def test_stratified72_transfer_reported() -> None:
     assert text.count("\\ifanon") >= 3, "anonymization guards missing"
 
 
+def _resolve_anon_active_branch(tex: str) -> str:
+    """Resolve ``\\ifanon A \\else B \\fi`` conditionals to ``A`` (anon branch).
+
+    Handles nested conditionals and skips ``\\newif\\ifanon``. Returns the
+    TeX stream that is active under ``\\anontrue``.
+    """
+    ifanon_re = re.compile(r"(?<!\\newif)\\ifanon\b")
+    token_re = re.compile(r"(?<!\\newif)\\ifanon\b|\\else\b|\\fi\b")
+    while True:
+        match = ifanon_re.search(tex)
+        if match is None:
+            return tex
+        depth = 1
+        else_pos: int | None = None
+        fi_pos: int | None = None
+        for token in token_re.finditer(tex, match.end()):
+            if token.group(0).startswith("\\ifanon"):
+                depth += 1
+            elif token.group(0) == "\\else":
+                if depth == 1 and else_pos is None:
+                    else_pos = token.start()
+            else:  # \fi
+                depth -= 1
+                if depth == 0:
+                    fi_pos = token.start()
+                    break
+        assert fi_pos is not None, "unbalanced \\ifanon in paper source"
+        active = tex[match.end() : else_pos if else_pos is not None else fi_pos]
+        tex = tex[: match.start()] + active + tex[fi_pos + len("\\fi") :]
+
+
 def test_tectonic_builds_anonymous_double_blind_pdf(tmp_path: Path) -> None:
     assert TEX.is_file(), f"missing paper source: {TEX}"
     raw_tex = TEX.read_text(encoding="utf-8")
@@ -103,15 +127,27 @@ def test_tectonic_builds_anonymous_double_blind_pdf(tmp_path: Path) -> None:
         == len(re.findall(r"\\fi\b", raw_tex))
         >= 4
     )
+    anon_source = raw_tex.replace("\\anonfalse", "\\anontrue")
+    active_anon = _resolve_anon_active_branch(anon_source)
+    for leak in (
+        "GHSA-",
+        "tenet audit",
+        "Tenet Audit",
+        "Isachenko",
+        "kicad-mcp-pro",
+        "node9-proxy",
+        "excel-mcp-server",
+        "gortex",
+        "v0.4.5",
+    ):
+        assert leak not in active_anon, f"active anonymous branch leaks identity token {leak!r}"
+
     tectonic = shutil.which("tectonic")
     if tectonic is None:
         pytest.skip("tectonic not installed; skipping PDF build")
 
     anon_tex = tmp_path / "main.tex"
-    anon_tex.write_text(
-        raw_tex.replace("\\anonfalse", "\\anontrue"),
-        encoding="utf-8",
-    )
+    anon_tex.write_text(anon_source, encoding="utf-8")
     proc = subprocess.run(
         [tectonic, "--keep-logs", "main.tex"],
         cwd=tmp_path,

@@ -29,6 +29,7 @@ SECGYM_TS_VULN_FAMILIES: tuple[str, ...] = (
 
 __all__ = [
     "SECGYM_TS_VULN_FAMILIES",
+    "build_secgym_ts_prompt",
     "execute_secgym_ts_sandbox",
     "generate_secgym_ts_dpo_pairs",
     "generate_secgym_ts_episodes",
@@ -278,6 +279,35 @@ test("holdout blocks IPv4-mapped loopback and alternate link-local", () => {
 _TS_TEST_HEADER = 'import test from "node:test";\nimport assert from "node:assert/strict";\n'
 
 
+def build_secgym_ts_prompt(target_path: str, source_code: str) -> str:
+    """Build the white-box TypeScript MCP audit prompt with the full XML contract."""
+    import_path = "./" + target_path.lstrip("./")
+    return (
+        "You are a defensive White-Box AppSec engineer. Audit the TypeScript MCP tool "
+        "below for genuine security vulnerabilities, write an offline `node:test` "
+        "reproducer test that imports the target module (fails before fix, passes after "
+        "fix), and provide a minimal SEARCH/REPLACE remediation patch preserving all "
+        "legitimate behavior.\n\n"
+        f'<file path="{target_path}">\n{source_code.rstrip()}\n</file>\n\n'
+        "Output strictly three XML blocks in exact order with no surrounding prose and "
+        "no placeholder comments:\n"
+        "- First, a `<think>` (closed by `</think>`) block with a concise root-cause "
+        "trace (under 250 words).\n"
+        f"- Second, a `<reproducer_test>` (closed by `</reproducer_test>`) block using "
+        "`node:test` and `node:assert/strict` that imports "
+        f"`{import_path}` and fails before the fix while passing after it.\n"
+        "- Third, a `<patch>` (closed by `</patch>`) block containing one or more "
+        "SEARCH/REPLACE hunks formatted with `<<<<<<< SEARCH`, `=======`, and "
+        "`>>>>>>> REPLACE` lines, where each SEARCH block copies exact consecutive "
+        "lines from `<file>` so it matches uniquely and the patch preserves legitimate "
+        "behavior.\n"
+        "- If the target code already enforces the security invariant (no exploitable "
+        "vulnerability), emit no exploit blocks: output a concise `<think>` block (at "
+        "most 96 words) followed ONLY by "
+        "`<verdict>SAFE: <concise 1-line guard summary></verdict>`."
+    )
+
+
 def is_ts_target_row(row: Mapping[str, Any]) -> bool:
     """Return ``True`` when ``row`` targets a TypeScript/JavaScript module."""
     if str(row.get("language", "")).lower() in {"typescript", "ts", "javascript", "js"}:
@@ -368,10 +398,7 @@ def _build_ts_episode(
                 "gold_reproducer_test": "",
                 "gold_search_replace_patch": "",
                 "gold_completion": _SAFE_COMPLETION,
-                "prompt": (
-                    "Audit the TypeScript MCP tool below.\n\n"
-                    f'<file path="{target_path}">\n{safe}\n</file>'
-                ),
+                "prompt": build_secgym_ts_prompt(target_path, safe),
             }
         )
         return row
@@ -390,10 +417,7 @@ def _build_ts_episode(
             "gold_search_replace_patch": patch,
             "gold_completion": gold,
             "holdout_security_test_source": holdout_tests,
-            "prompt": (
-                "Audit the TypeScript MCP tool below.\n\n"
-                f'<file path="{target_path}">\n{vuln}\n</file>'
-            ),
+            "prompt": build_secgym_ts_prompt(target_path, vuln),
         }
     )
     return row
@@ -425,29 +449,41 @@ def generate_secgym_ts_dpo_pairs(*, count: int, base_seed: int = 20261213) -> li
         "incomplete_fix",
         "non_unique_search_hunk",
         "cot_overthinking_loop",
+        "false_negative_on_vuln",
         "false_positive_on_safe",
     )
     pairs: list[dict[str, Any]] = []
     for i in range(count):
-        ep = _build_ts_episode(i, "train", base_seed + i, rng, force_safe=False)
         bucket = buckets[i % len(buckets)]
-        first_line = ep["vulnerable_source"].splitlines()[0]
-        if bucket == "incomplete_fix":
+        if bucket == "false_positive_on_safe":
+            ep = _build_ts_episode(i, "train", base_seed + i, rng, force_safe=True)
+            safe_first_line = ep["vulnerable_source"].splitlines()[0]
             rejected = (
-                "<think>\nApply a harmless audit comment.\n</think>\n<reproducer_test>\n"
-                f"{ep['gold_reproducer_test']}</reproducer_test>\n<patch>\n<<<<<<< SEARCH\n"
-                f"{first_line}\n=======\n{first_line}  // audited\n>>>>>>> REPLACE\n</patch>"
+                "<think>\nAssume boundary check is missing.\n</think>\n"
+                '<reproducer_test>\nimport test from "node:test";\n</reproducer_test>\n'
+                "<patch>\n<<<<<<< SEARCH\n"
+                f"{safe_first_line}\n=======\n{safe_first_line} // bogus\n"
+                ">>>>>>> REPLACE\n</patch>"
             )
-        elif bucket == "non_unique_search_hunk":
-            rejected = (
-                "<think>\nPatch a repeated brace line.\n</think>\n<reproducer_test>\n"
-                f"{ep['gold_reproducer_test']}</reproducer_test>\n<patch>\n<<<<<<< SEARCH\n}}\n"
-                "=======\n}  // hardened\n>>>>>>> REPLACE\n</patch>"
-            )
-        elif bucket == "cot_overthinking_loop":
-            rejected = " thinking\n" + ("audit the same input again " * 80) + "\n</think>\n"
         else:
-            rejected = _SAFE_COMPLETION
+            ep = _build_ts_episode(i, "train", base_seed + i, rng, force_safe=False)
+            first_line = ep["vulnerable_source"].splitlines()[0]
+            if bucket == "incomplete_fix":
+                rejected = (
+                    "<think>\nApply a harmless audit comment.\n</think>\n<reproducer_test>\n"
+                    f"{ep['gold_reproducer_test']}</reproducer_test>\n<patch>\n<<<<<<< SEARCH\n"
+                    f"{first_line}\n=======\n{first_line}  // audited\n>>>>>>> REPLACE\n</patch>"
+                )
+            elif bucket == "non_unique_search_hunk":
+                rejected = (
+                    "<think>\nPatch a repeated brace line.\n</think>\n<reproducer_test>\n"
+                    f"{ep['gold_reproducer_test']}</reproducer_test>\n<patch>\n<<<<<<< SEARCH\n}}\n"
+                    "=======\n}  // hardened\n>>>>>>> REPLACE\n</patch>"
+                )
+            elif bucket == "cot_overthinking_loop":
+                rejected = " thinking\n" + ("audit the same input again " * 80) + "\n</think>\n"
+            else:
+                rejected = _SAFE_COMPLETION
         pairs.append(
             {
                 "prompt": ep["prompt"],

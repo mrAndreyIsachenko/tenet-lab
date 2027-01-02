@@ -138,6 +138,23 @@ def _extract_size_b(name: str) -> float | None:
     return float(match.group(1)) if match else None
 
 
+def _resolve_num_params_b(raw: Any) -> float:
+    """Normalize a raw parameter count or ``<N>B`` string to billions."""
+    if raw is None or isinstance(raw, bool):
+        return 0.0
+    if isinstance(raw, str):
+        size_b = _extract_size_b(raw)
+        if size_b is not None:
+            return size_b
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return 0.0
+    if value <= 0:
+        return 0.0
+    return round(value / 1e9, 1) if value >= 1e6 else value
+
+
 def build_day0_spec_from_headers(
     base_model: str,
     config: dict[str, Any],
@@ -187,8 +204,13 @@ def build_day0_spec_from_headers(
         )
     )
 
-    loop_ticks = int(effective_cfg.get("num_loop_ticks") or effective_cfg.get("loop_steps") or 1)
-    looped = loop_ticks > 1
+    loop_ticks = int(
+        effective_cfg.get("num_loop_ticks")
+        or effective_cfg.get("loop_cycles")
+        or effective_cfg.get("loop_steps")
+        or 1
+    )
+    looped = loop_ticks > 1 or any("loop" in mt for mt in model_types)
 
     weight_map = (index_data or {}).get("weight_map") or {}
     mtp_cfg = effective_cfg.get("mtp") if isinstance(effective_cfg.get("mtp"), dict) else {}
@@ -226,11 +248,11 @@ def build_day0_spec_from_headers(
 
     # Full-SEO model id: Tenet-<UpstreamNameWithSizeB>-Abliterated-Unslop-<rev>
     upstream_name = base_model.split("/")[-1]
-    size_b = total_params_b
-    if size_b is None:
-        size_b = _extract_size_b(upstream_name)
-    if size_b is None:
-        size_b = _extract_size_b(str(effective_cfg.get("num_parameters") or "")) or 0.0
+    size_b = _resolve_num_params_b(total_params_b) if total_params_b is not None else 0.0
+    if not size_b:
+        size_b = _extract_size_b(upstream_name) or 0.0
+    if not size_b:
+        size_b = _resolve_num_params_b(effective_cfg.get("num_parameters"))
 
     stem = upstream_name
     if not _SIZE_B_RE.search(stem):

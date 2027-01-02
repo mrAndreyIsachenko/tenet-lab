@@ -27,7 +27,7 @@ forbidden_urls = [
 software_title = "Tenet Lab: Reproducible Local LLM Customization, MoE Compaction, CKA-Guided Quantization Survival, and Air-Gapped DevSecOps Auditing"
 zenodo_title = "Tenet Lab: Structure-Preserving Subspace Surgery (Lancet & Strata), Streaming MoE Compaction, Low-Bit Quantization Survival, and Air-Gapped Vulnerability Remediation"
 paper_title = "Lancet & Strata: Anchor-Orthogonal Subspace Surgery, Coupled Speculative Drafter Sync, and CKA-Guided Low-Bit Quantization Survival Across 3B-125B Language Models"
-v4_paper_title = "Tenet Audit & SecGym: Subspace-Safe RLVR, Paired-SAFE Abstention, and Streaming MoE Compaction for Air-Gapped Vulnerability Patching"
+v4_paper_title = "Tenet Audit & SecGym: Subspace-Safe RLVR, Paired-SAFE Abstention, and Adversarial Re-Attack Verification for Air-Gapped Vulnerability Patching"
 v5_paper_title = "Compute-Memory Dissociation in Engram-MoE Language Models: Functional Specialization, Leftward Pareto Pruning Shift, and Zero-Copy Disaggregated Serving"
 arxiv_id = ""
 v3_hal_id = "hal-05889094"
@@ -86,12 +86,12 @@ secgym_safe_abstention_pct = "100.0"
 secgym_mean_cot_words = "25.3"
 
 [advisories_summary]
-total_count = 15
-published_count = 2
-triage_count = 13
+total_count = 21
+published_count = 6
+triage_count = 15
 critical_count = 1
-high_count = 11
-medium_count = 3
+high_count = 12
+medium_count = 8
 
 [[advisories]]
 ghsa_id = "GHSA-r6vv-4vqv-8m75"
@@ -199,3 +199,49 @@ state = "triage"
 severity = "high"
 cwe_ids = ["CWE-22", "CWE-863"]
 public_target = "Python MCP virtualization control server (withheld under 90d PVR)"
+
+[[advisories]]
+ghsa_id = "GHSA-9m5x-97c3-j6j5"
+state = "triage"
+severity = "high"
+cwe_ids = ["CWE-863", "CWE-345"]
+public_target = "TypeScript MCP authentication & agent server (withheld under 90d PVR)"
+
+[[advisories]]
+ghsa_id = "GHSA-fgqh-p4hj-c77j"
+state = "published"
+severity = "medium"
+cwe_ids = ["CWE-20", "CWE-116", "CWE-184"]
+public_target = "haris-musa/excel-mcp-server"
+public_url = "https://github.com/haris-musa/excel-mcp-server/security/advisories/GHSA-fgqh-p4hj-c77j"
+
+[[advisories]]
+ghsa_id = "GHSA-7m9v-8239-vr8w"
+state = "published"
+severity = "medium"
+cwe_ids = ["CWE-20", "CWE-116", "CWE-184"]
+public_target = "haris-musa/excel-mcp-server"
+public_url = "https://github.com/haris-musa/excel-mcp-server/security/advisories/GHSA-7m9v-8239-vr8w"
+
+[[advisories]]
+ghsa_id = "GHSA-rffh-2qh9-g6m6"
+state = "published"
+severity = "medium"
+cwe_ids = ["CWE-20", "CWE-116", "CWE-184"]
+public_target = "haris-musa/excel-mcp-server"
+public_url = "https://github.com/haris-musa/excel-mcp-server/security/advisories/GHSA-rffh-2qh9-g6m6"
+
+[[advisories]]
+ghsa_id = "GHSA-8j96-42rf-pxww"
+state = "published"
+severity = "medium"
+cwe_ids = ["CWE-184", "CWE-200"]
+public_target = "zzet/gortex"
+public_url = "https://github.com/zzet/gortex/security/advisories/GHSA-8j96-42rf-pxww"
+
+[[advisories]]
+ghsa_id = "GHSA-p6j7-g8r3-hvpf"
+state = "triage"
+severity = "medium"
+cwe_ids = ["CWE-20", "CWE-345"]
+public_target = "Go consensus & validator server (withheld under 90d PVR)"

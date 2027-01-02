@@ -24,7 +24,12 @@ from huggingface_hub import HfApi, hf_hub_download  # noqa: E402
 
 from sml.hub.day0_registry import build_day0_spec_from_headers  # noqa: E402
 
-DEFAULT_ORGS = "Qwen,zai-org,google,deepseek-ai,mistralai,meta-llama,thinkingmachines"
+DEFAULT_ORGS = (
+    "Qwen,deepseek-ai,mistralai,google,zai-org,meta-llama,meta-models,"
+    "moonshotai,MiniMaxAI,stepfun-ai,ByteDance-Seed,allenai,NousResearch,"
+    "nvidia,microsoft,CohereLabs,tiiuae,thinkingmachines,inclusionAI,"
+    "LiquidAI,XiaomiMiMo,openbmb,tencent,ibm-granite"
+)
 
 
 def _fetch_json(repo_id: str, filename: str) -> dict[str, Any] | None:
@@ -108,10 +113,12 @@ def main(argv: list[str] | None = None) -> int:
     else:
         api = HfApi()
         orgs = [org.strip() for org in args.orgs.split(",") if org.strip()]
+        limit = max(args.limit_per_org, 0)
         targets = []
-        for org in orgs:
-            models = api.list_models(author=org, sort="createdAt", direction=-1)
-            targets.extend(model.id for model in list(models)[: max(args.limit_per_org, 0)])
+        if limit > 0:
+            for org in orgs:
+                models = api.list_models(author=org, sort="createdAt", limit=limit)
+                targets.extend(model.id for model in list(models)[:limit])
 
     out_dir = Path(args.out_dir)
     for repo_id in targets:
