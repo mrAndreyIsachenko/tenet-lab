@@ -531,25 +531,108 @@ def _synthesize_cka_from_hf_config(
     return recipe
 
 
+_GGUF_PRECISION_SUFFIX_RE = re.compile(
+    r"-(?:BF16|F16|F32|FP16|FP32|(?:UD-)?I?Q\d_[A-Z0-9_]+|MXFP4_MOE)$",
+    re.IGNORECASE,
+)
+
+
+def _clean_gguf_stem(filename: str) -> str:
+    stem = Path(filename).name
+    if stem.lower().endswith(".gguf"):
+        stem = stem[:-5]
+    cleaned = _GGUF_PRECISION_SUFFIX_RE.sub("", stem)
+    return cleaned or stem or "model"
+
+
+def _raw_cfg_from_gguf_inspect(report: dict[str, Any]) -> dict[str, Any]:
+    arch = str(report.get("architecture") or "").lower()
+    n_layers = int(report.get("block_count") or 0)
+    is_moe = bool(report.get("is_moe", False))
+    has_ple = bool(report.get("has_engram_ple", False))
+    ssm_count = int(((report.get("roles") or {}).get("ssm_linear") or {}).get("tensor_count") or 0)
+    is_looped = arch.startswith("dory") or any(
+        isinstance(f, dict) and f.get("code") == "looped_gates_sub_q8"
+        for f in (report.get("findings") or ())
+    )
+    has_linear = (
+        ssm_count > 0
+        or is_looped
+        or arch
+        in {
+            "dory2",
+            "qwen3next",
+            "qwen3_5",
+            "qwen3_5_moe",
+            "qwen4",
+            "mamba",
+            "falcon_h1",
+            "jamba",
+        }
+    )
+    cfg: dict[str, Any] = {
+        "model_type": arch,
+        "num_hidden_layers": n_layers,
+    }
+    if has_linear:
+        cfg["layer_types"] = ["linear_attention"]
+    if is_looped:
+        cfg["n_recurrent_loops"] = 2
+    if is_moe:
+        cfg["num_experts"] = 8
+    if has_ple:
+        cfg["ple_layer_ids"] = [0]
+    return cfg
+
+
 def resolve_quant_bundle(path_or_recipe: Path | str) -> dict[str, Any]:
-    """Resolve ``(ckpt_dir, cka_recipe, strata_config, is_moe, is_vlm)`` from a path."""
-    target = Path(path_or_recipe).expanduser()
-    if not target.exists():
-        raise FileNotFoundError(f"Quantization target not found: {target}")
+    """Resolve quant bundle from a checkpoint dir, recipe, `.gguf`, or `hf://` URI."""
+    raw_str = str(path_or_recipe).strip()
+    is_remote_uri = raw_str.startswith(("hf://", "https://", "http://"))
+    target = Path(raw_str).expanduser() if not is_remote_uri else Path(raw_str)
+    is_hf_slug = (
+        not is_remote_uri
+        and not target.exists()
+        and re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/.*)?$", raw_str) is not None
+    )
 
     ckpt_dir: Path | None = None
     cka_recipe: dict[str, Any] = {}
     strata_cfg: dict[str, Any] = {}
     raw_cfg: dict[str, Any] = {}
+    source_gguf: Path | None = None
+    resolved_gguf_name: str | None = None
 
-    if target.is_file():
+    if is_remote_uri or is_hf_slug:
+        from sml.inspect_cli import inspect_gguf_target
+
+        report = inspect_gguf_target(raw_str)
+        raw_cfg = _raw_cfg_from_gguf_inspect(report)
+        resolved_gguf_name = str(report.get("resolved_file") or Path(raw_str).name)
+    elif not target.exists():
+        raise FileNotFoundError(f"Quantization target not found: {target}")
+    elif target.is_file():
         ckpt_dir = target.parent
-        if target.suffix.lower() == ".toml":
+        suffix_low = target.suffix.lower()
+        if suffix_low == ".gguf":
+            from sml.inspect_cli import inspect_gguf_target
+
+            source_gguf = target
+            resolved_gguf_name = target.name
+            report = inspect_gguf_target(target)
+            raw_cfg = _raw_cfg_from_gguf_inspect(report)
+            sib_strata = ckpt_dir / "strata.toml"
+            if sib_strata.is_file():
+                strata_cfg = parse_strata_config(sib_strata)
+            sib_cka = ckpt_dir / "cka_quant_recipe.json"
+            if sib_cka.is_file():
+                cka_recipe = json.loads(sib_cka.read_text(encoding="utf-8"))
+        elif suffix_low == ".toml":
             strata_cfg = parse_strata_config(target)
             sib_cka = ckpt_dir / "cka_quant_recipe.json"
             if sib_cka.is_file():
                 cka_recipe = json.loads(sib_cka.read_text(encoding="utf-8"))
-        elif target.suffix.lower() == ".json":
+        elif suffix_low == ".json":
             loaded = json.loads(target.read_text(encoding="utf-8"))
             if "q8_0_layers" in loaded or "layer_assignments" in loaded:
                 cka_recipe = loaded
@@ -609,6 +692,8 @@ def resolve_quant_bundle(path_or_recipe: Path | str) -> dict[str, Any]:
         "strata_config": strata_cfg,
         "is_moe": is_moe,
         "is_vlm": is_vlm,
+        "source_gguf": source_gguf,
+        "resolved_gguf_name": resolved_gguf_name,
     }
 
 
@@ -671,16 +756,26 @@ def build_quant_plan(
     is_moe = bool(moe_override) if moe_override is not None else bool(bundle["is_moe"])
     is_vlm = bool(vlm_override) if vlm_override is not None else bool(bundle["is_vlm"])
     has_ple = bool(cka_recipe.get("has_ple", False))
-    stem = ckpt_dir.name if ckpt_dir is not None else "model"
+    source_gguf: Path | None = bundle.get("source_gguf")
+    resolved_gguf_name: str | None = bundle.get("resolved_gguf_name")
+    if source_gguf is not None:
+        stem = _clean_gguf_stem(source_gguf.name)
+    elif resolved_gguf_name:
+        stem = _clean_gguf_stem(resolved_gguf_name)
+    else:
+        stem = ckpt_dir.name if ckpt_dir is not None else "model"
 
     if backend == "gguf":
         quant_upper = target_quant.upper()
         t_args = build_tensor_type_args(cka_recipe, quant_upper, is_moe=is_moe, loop_safe=loop_safe)
-        resolved_in = (
-            Path(input_gguf).expanduser()
-            if input_gguf is not None
-            else (ckpt_dir or Path(".")) / f"{stem}-F16.gguf"
-        )
+        if input_gguf is not None:
+            resolved_in = Path(input_gguf).expanduser()
+        elif source_gguf is not None:
+            resolved_in = source_gguf
+        elif resolved_gguf_name:
+            resolved_in = Path(resolved_gguf_name)
+        else:
+            resolved_in = (ckpt_dir or Path(".")) / f"{stem}-F16.gguf"
         resolved_out = (
             Path(output_path).expanduser()
             if output_path is not None
@@ -769,7 +864,31 @@ def execute_quant_plan(plan: QuantPlan) -> None:
                 f"Input GGUF file not found: {in_path} (pass --input-gguf <file.gguf>)"
             )
         plan.output_path.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(plan.argv, check=True)
+        proc = subprocess.run(plan.argv, capture_output=True, text=True)
+        if proc.returncode != 0:
+            combined = f"{proc.stdout or ''}\n{proc.stderr or ''}".strip()
+            if "unknown model architecture" in combined.lower():
+                arch_line = next(
+                    (
+                        ln.strip()
+                        for ln in combined.splitlines()
+                        if "unknown model architecture" in ln.lower()
+                    ),
+                    combined.splitlines()[-1] if combined else "unknown model architecture",
+                )
+                raise RuntimeError(
+                    f"{plan.argv[0]} does not support this GGUF architecture ({arch_line}); "
+                    "pass --quantize-bin <path-to-architecture-fork/llama-quantize>."
+                )
+            if proc.stdout:
+                print(proc.stdout, end="")
+            if proc.stderr:
+                import sys
+
+                print(proc.stderr, end="", file=sys.stderr)
+            raise subprocess.CalledProcessError(
+                proc.returncode, plan.argv, output=proc.stdout, stderr=proc.stderr
+            )
         return
 
     if plan.backend == "mlx":

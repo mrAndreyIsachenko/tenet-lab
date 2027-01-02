@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
 import sys
 import types
 from pathlib import Path
@@ -209,12 +208,20 @@ def test_tenet_quant_synthesizes_from_raw_hf_config_and_executes(
     in_gguf = raw_ckpt / "Raw-Qwen4-F16.gguf"
     in_gguf.write_bytes(b"GGUF")
 
-    called_cmds: list[list[str]] = []
-    monkeypatch.setattr(
-        "sml.quant_cli.subprocess.run",
-        lambda cmd, check: called_cmds.append(list(cmd)) or subprocess.CompletedProcess(cmd, 0),
+    argv_log = tmp_path / "argv_log.txt"
+    recorder_bin = tmp_path / "record_quantize"
+    recorder_bin.write_text(
+        "#!/bin/sh\n"
+        f"printf '%s\\n' \"$@\" > '{argv_log}'\n",
+        encoding="utf-8",
     )
-    plan = build_quant_plan(raw_ckpt, backend="gguf", target_quant="Q4_K_M")
+    recorder_bin.chmod(0o755)
+    plan = build_quant_plan(
+        raw_ckpt,
+        backend="gguf",
+        target_quant="Q4_K_M",
+        quantize_bin=str(recorder_bin),
+    )
     assert any("ssm_out" in a for a in plan.tensor_type_args)
     assert r"ssm_beta_alpha\.weight=Q8_0" in plan.tensor_type_args
     assert (
@@ -222,8 +229,8 @@ def test_tenet_quant_synthesizes_from_raw_hf_config_and_executes(
         in plan.tensor_type_args
     )
     execute_quant_plan(plan)
-    assert len(called_cmds) == 1
-    assert called_cmds[0][0] == "llama-quantize"
+    recorded_argv = argv_log.read_text(encoding="utf-8").splitlines()
+    assert recorded_argv[-1] == "Q4_K_M"
 
     # Stub mlx_lm.convert for in-process --backend mlx execution.
     mlx_calls: list[dict[str, Any]] = []
@@ -363,3 +370,100 @@ def test_inspect_hybrid_arch_findings() -> None:
             resolved_file="UD-Q4_K_XL.gguf",
         )
     )
+
+
+def test_quant_plan_and_real_llama_quantize_execution_from_gguf(tmp_path: Path) -> None:
+    import shutil
+
+    import gguf
+    import numpy as np
+
+    from sml.inspect_cli import inspect_gguf_target
+    from sml.quant_cli import build_quant_plan, execute_quant_plan
+
+    src_gguf = tmp_path / "MiniLlama-BF16.gguf"
+    writer = gguf.GGUFWriter(str(src_gguf), arch="llama")
+    writer.add_block_count(1)
+    writer.add_context_length(128)
+    writer.add_embedding_length(64)
+    writer.add_feed_forward_length(128)
+    writer.add_head_count(2)
+    writer.add_head_count_kv(2)
+    writer.add_layer_norm_rms_eps(1e-5)
+    writer.add_tensor(
+        "token_embd.weight",
+        np.linspace(-0.5, 0.5, 128 * 64, dtype=np.float32).reshape(128, 64),
+    )
+    writer.add_tensor("blk.0.attn_norm.weight", np.ones((64,), dtype=np.float32))
+    for attn_name in ("attn_q", "attn_k", "attn_v", "attn_output"):
+        writer.add_tensor(
+            f"blk.0.{attn_name}.weight",
+            np.linspace(-0.2, 0.2, 64 * 64, dtype=np.float32).reshape(64, 64),
+        )
+    writer.add_tensor("blk.0.ffn_norm.weight", np.ones((64,), dtype=np.float32))
+    for ffn_name, shape in (
+        ("ffn_gate", (128, 64)),
+        ("ffn_up", (128, 64)),
+        ("ffn_down", (64, 128)),
+    ):
+        writer.add_tensor(
+            f"blk.0.{ffn_name}.weight",
+            np.linspace(-0.2, 0.2, shape[0] * shape[1], dtype=np.float32).reshape(shape),
+        )
+    writer.add_tensor("output_norm.weight", np.ones((64,), dtype=np.float32))
+    writer.add_tensor(
+        "output.weight",
+        np.linspace(-0.5, 0.5, 128 * 64, dtype=np.float32).reshape(128, 64),
+    )
+    writer.write_header_to_file()
+    writer.write_kv_data_to_file()
+    writer.write_tensors_to_file()
+    writer.close()
+
+    qbin = shutil.which("llama-quantize") or "/opt/homebrew/bin/llama-quantize"
+    plan = build_quant_plan(
+        src_gguf,
+        backend="gguf",
+        target_quant="Q4_K_M",
+        quantize_bin=qbin,
+        loop_safe=True,
+    )
+    assert plan.argv[-3] == str(src_gguf)
+    assert plan.output_path == tmp_path / "MiniLlama-Q4_K_M.gguf"
+    assert r"ssm_alpha\.weight=Q8_0" in plan.tensor_type_args
+    assert r"loop_.*\.weight=Q8_0" in plan.tensor_type_args
+
+    if Path(qbin).is_file():
+        execute_quant_plan(plan)
+        assert plan.output_path.is_file() and plan.output_path.stat().st_size > 0
+        insp = inspect_gguf_target(plan.output_path)
+        assert insp["architecture"] == "llama"
+        assert insp["overall_bpw"] < 16.0
+
+        dory_gguf = tmp_path / "MiniDory2-BF16.gguf"
+        dw = gguf.GGUFWriter(str(dory_gguf), arch="dory2")
+        dw.add_block_count(2)
+        dw.add_context_length(128)
+        dw.add_embedding_length(64)
+        dw.add_feed_forward_length(128)
+        dw.add_head_count(2)
+        dw.add_tensor("blk.0.ffn_down.weight", np.ones((64, 128), dtype=np.float32))
+        dw.write_header_to_file()
+        dw.write_kv_data_to_file()
+        dw.write_tensors_to_file()
+        dw.close()
+
+        dory_plan = build_quant_plan(
+            dory_gguf,
+            backend="gguf",
+            target_quant="Q4_K_M",
+            quantize_bin=qbin,
+            loop_safe=True,
+        )
+        assert r"ssm_beta_alpha\.weight=Q8_0" in dory_plan.tensor_type_args
+        try:
+            execute_quant_plan(dory_plan)
+        except RuntimeError as exc:
+            assert "--quantize-bin" in str(exc)
+        else:
+            assert dory_plan.output_path.is_file()
