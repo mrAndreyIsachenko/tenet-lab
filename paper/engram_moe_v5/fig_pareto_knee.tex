@@ -14,107 +14,107 @@
 \definecolor{softband}{HTML}{FEF2F2}
 \definecolor{softterra}{HTML}{FDF4F2}
 
-% Coordinate mapping:
-% x(S) = (256 - S) * 0.052  => 256->0.000, 160->4.992, 144->5.824, 128->6.656, 112->7.488, 96->8.320, 80->9.152, 64->9.984
-% y(p) = p * 0.23           => 0%->0.000, 20%->4.600, 26%->5.980
+% Coordinate mapping (Direct BF16 WikiText-2 Pareto sweep):
+% x(S) = (256 - S) * 0.052  => 256->0.000, 144->5.824, 112->7.488, 96->8.320, 80->9.152, 64->9.984
+% y(p) = p * 0.135          => 0%->0.000, 20%->2.700, 40%->5.400, 43%->5.805
 
 % Subtle inadmissible region (>20%)
-\fill[softband] (0,4.600) rectangle (10.15,5.980);
+\fill[softband] (0,2.700) rectangle (10.15,5.805);
 
 % Horizontal Tufte gridlines
-\foreach \p/\lbl in {0/0, 5/5, 10/10, 15/15, 25/25} {
-    \pgfmathsetmacro{\yy}{\p*0.23}
+\foreach \p/\lbl in {0/0, 10/10, 30/30, 40/40} {
+    \pgfmathsetmacro{\yy}{\p*0.135}
     \draw[gridgray, line width=0.45pt] (0,\yy) -- (10.15,\yy);
     \node[left=4pt, font=\footnotesize\sffamily, text=axisgray] at (0,\yy) {\lbl\%};
 }
 
 % Admissibility gate at +20.0%
-\draw[gateamber!85!black, densely dashed, line width=1.0pt] (0,4.600) -- (10.15,4.600);
-\node[left=4pt, font=\footnotesize\sffamily\bfseries, text=gateamber!85!black] at (0,4.600) {20\%};
+\draw[gateamber!85!black, densely dashed, line width=1.0pt] (0,2.700) -- (10.15,2.700);
+\node[left=4pt, font=\footnotesize\sffamily\bfseries, text=gateamber!85!black] at (0,2.700) {20\%};
 \node[anchor=south west, font=\footnotesize\sffamily\bfseries, text=gateamber!85!black, inner sep=1.5pt]
-    at (4.70,4.66) {$\epsilon = +20\%$ gate};
+    at (0.24,2.76) {$\epsilon = +20\%$ gate};
 
 % Axes (Tufte open top/right frame)
-\draw[axisgray, line width=0.8pt] (0,5.980) -- (0,0) -- (10.15,0);
+\draw[axisgray, line width=0.8pt] (0,5.805) -- (0,0) -- (10.15,0);
 
 % X-axis ticks (256 down to 64)
-\foreach \s/\xx in {256/0.000, 160/4.992, 144/5.824, 128/6.656, 112/7.488, 96/8.320, 80/9.152, 64/9.984} {
+\foreach \s/\xx in {256/0.000, 144/5.824, 112/7.488, 96/8.320, 80/9.152, 64/9.984} {
     \draw[axisgray, line width=0.7pt] (\xx,0) -- (\xx,-0.12);
     \node[below=4pt, font=\footnotesize\sffamily, text=axisgray] at (\xx,-0.04) {\s};
 }
 
 % Axis titles
 \node[ font=\small\sffamily\bfseries, text=axisgray ] at (5.075,-0.78)
-    {Retained Routed Experts $|S|$ ($256 \rightarrow 64$)};
-\node[ rotate=90, font=\small\sffamily\bfseries, text=axisgray ] at (-1.45,2.99)
-    {Relative BPB Degradation $\Delta\mathrm{BPB}_{\mathrm{rel}}$ (\%)};
+    {Retained Routed Experts $|S|$ ($256 \rightarrow 64$, Direct \texttt{BF16})};
+\node[ rotate=90, font=\small\sffamily\bfseries, text=axisgray ] at (-1.45,2.90)
+    {Relative WikiText-2 $\Delta\mathrm{BPB}_{\mathrm{rel}}$ (\%)};
 
 % Legend box (top-left clear space)
 \draw[rounded corners=2.5pt, fill=white, draw=gridgray!90!black, line width=0.6pt]
-    (0.24,4.86) rectangle (4.52,5.88);
-\draw[ctrlslate, densely dashed, line width=1.25pt] (0.42,5.60) -- (1.08,5.60);
-\filldraw[fill=white, draw=ctrlslate, line width=1.1pt] (0.75,5.60) circle (2.2pt);
-\node[anchor=west, font=\scriptsize\sffamily, text=axisgray] at (1.18,5.60)
-    {\textbf{Qwen3.6-35B} ($0$ PLE, pure MoE ctrl)};
+    (0.24,4.66) rectangle (4.58,5.68);
+\draw[ctrlslate, densely dashed, line width=1.25pt] (0.42,5.40) -- (1.08,5.40);
+\filldraw[fill=white, draw=ctrlslate, line width=1.1pt] (0.75,5.40) circle (2.2pt);
+\node[anchor=west, font=\scriptsize\sffamily, text=axisgray] at (1.18,5.40)
+    {\textbf{Qwen3.6-35B} ($0$ PLE, \texttt{BF16} ctrl)};
 
-\draw[engterra, solid, line width=1.65pt] (0.42,5.16) -- (1.08,5.16);
-\fill[engterra] (0.75,5.16) +(-2.2pt,-2.2pt) rectangle +(2.2pt,2.2pt);
-\node[anchor=west, font=\scriptsize\sffamily, text=axisgray] at (1.18,5.16)
-    {\textbf{Qwen4-35B} ($+20.5$B PLE, Engram)};
+\draw[engterra, solid, line width=1.65pt] (0.42,4.96) -- (1.08,4.96);
+\fill[engterra] (0.75,4.96) +(-2.2pt,-2.2pt) rectangle +(2.2pt,2.2pt);
+\node[anchor=west, font=\scriptsize\sffamily, text=axisgray] at (1.18,4.96)
+    {\textbf{Qwen4-35B} ($+20.5$B PLE, \texttt{BF16})};
 
-% Knee shift guide band between |S*|=112 and |S*|=80
-\draw[ctrlslate!55, dotted, line width=0.75pt] (7.488,0) -- (7.488,3.583);
-\draw[engterra!65, dotted, line width=0.75pt] (9.152,0) -- (9.152,3.777);
+% Knee shift guide lines at |S*|=144 and |S*|=96
+\draw[ctrlslate!55, dotted, line width=0.75pt] (5.824,0) -- (5.824,2.221);
+\draw[engterra!65, dotted, line width=0.75pt] (8.320,0) -- (8.320,2.495);
 
-% Curve 1: Pure MoE Control Qwen3.6-35B (0 PLE)
-% (256, 0.00%), (160, 7.94%), (144, 9.79%), (128, 12.24%), (112, 15.58%), (96, 20.33%)
+% Curve 1: Pure MoE Control Qwen3.6-35B (0 PLE, direct BF16)
+% (256, 0.00%), (144, 16.45%), (112, 23.64%), (96, 28.63%), (80, 33.06%), (64, 40.46%)
 \draw[ctrlslate, densely dashed, line width=1.35pt]
-    (0.000,0.000) -- (4.992,1.826) -- (5.824,2.252) -- (6.656,2.815) -- (7.488,3.583) -- (8.320,4.676);
+    (0.000,0.000) -- (5.824,2.221) -- (7.488,3.191) -- (8.320,3.865) -- (9.152,4.463) -- (9.984,5.462);
 
-\foreach \xx/\yy in {0.000/0.000, 4.992/1.826, 5.824/2.252, 6.656/2.815, 8.320/4.676} {
+\foreach \xx/\yy in {0.000/0.000, 7.488/3.191, 8.320/3.865, 9.152/4.463, 9.984/5.462} {
     \filldraw[fill=white, draw=ctrlslate, line width=1.1pt] (\xx,\yy) circle (2.2pt);
 }
-% Emphasized Ctrl knee marker (112, 15.58%)
-\filldraw[fill=ctrlslate!20, draw=ctrlslate, line width=1.4pt] (7.488,3.583) circle (3.2pt);
+% Emphasized Ctrl knee marker (144, 16.45%)
+\filldraw[fill=ctrlslate!20, draw=ctrlslate, line width=1.4pt] (5.824,2.221) circle (3.2pt);
 
-% Curve 2: Engram-MoE Qwen4-35B (+20.5B PLE)
-% (256, 0.00%), (144, 5.67%), (112, 8.90%), (96, 11.75%), (80, 16.42%), (64, 23.86%)
+% Curve 2: Engram-MoE Qwen4-35B (+20.5B PLE, direct BF16)
+% (256, 0.00%), (144, 10.09%), (112, 17.08%), (96, 18.48%), (80, 26.06%), (64, 31.85%)
 \draw[engterra, solid, line width=1.75pt]
-    (0.000,0.000) -- (5.824,1.304) -- (7.488,2.047) -- (8.320,2.703) -- (9.152,3.777) -- (9.984,5.488);
+    (0.000,0.000) -- (5.824,1.362) -- (7.488,2.306) -- (8.320,2.495) -- (9.152,3.518) -- (9.984,4.300);
 
-\foreach \xx/\yy in {0.000/0.000, 5.824/1.304, 7.488/2.047, 8.320/2.703, 9.984/5.488} {
+\foreach \xx/\yy in {0.000/0.000, 5.824/1.362, 7.488/2.306, 9.152/3.518, 9.984/4.300} {
     \fill[engterra] (\xx,\yy) +(-2.2pt,-2.2pt) rectangle +(2.2pt,2.2pt);
 }
-% Emphasized Engram knee marker (80, 16.42%)
-\draw[engterra, line width=0.9pt] (9.152,3.777) circle (4.6pt);
-\fill[engterra] (9.152,3.777) +(-2.7pt,-2.7pt) rectangle +(2.7pt,2.7pt);
+% Emphasized Engram knee marker (96, 18.48%)
+\draw[engterra, line width=0.9pt] (8.320,2.495) circle (4.6pt);
+\fill[engterra] (8.320,2.495) +(-2.7pt,-2.7pt) rectangle +(2.7pt,2.7pt);
 
 % Clean point labels at key transitions
-\node[above left=1pt and -1pt, font=\scriptsize\sffamily, text=ctrlslate] at (4.992,1.86) {7.9\%};
-\node[above left=2pt and 0pt, font=\scriptsize\sffamily\bfseries, text=ctrlslate] at (8.30,4.72) {20.3\%};
-\node[above left=1pt and 1pt, font=\scriptsize\sffamily, text=engterra!90!black] at (7.488,2.08) {8.9\%};
-\node[above left=1pt and 2pt, font=\scriptsize\sffamily\bfseries, text=engterra!90!black] at (9.96,5.46) {23.9\%};
+\node[above left=1pt and 1pt, font=\scriptsize\sffamily\bfseries, text=ctrlslate] at (7.46,3.22) {23.6\%};
+\node[above left=1pt and 1pt, font=\scriptsize\sffamily, text=ctrlslate] at (9.96,5.46) {40.5\%};
+\node[below right=1pt and 1pt, font=\scriptsize\sffamily, text=engterra!90!black] at (7.49,2.28) {17.1\%};
+\node[below right=1pt and 0pt, font=\scriptsize\sffamily\bfseries, text=engterra!90!black] at (9.15,3.50) {26.1\%};
 
-% Callout 1: Control knee |S*|=112
+% Callout 1: Control knee |S*|=144
 \node[
     draw=ctrlslate!75, fill=white, rounded corners=2pt, line width=0.65pt,
     inner xsep=4.5pt, inner ysep=3pt, align=left, font=\scriptsize\sffamily, text=axisgray
-] (ctrlbox) at (3.20,3.583) {\textbf{Ctrl knee $|S^*|{=}112$}\\{\color{ctrlslate}$+15.58\%$ $\Delta\mathrm{BPB}_{\mathrm{rel}}$}};
-\draw[->, ctrlslate, line width=0.85pt] (ctrlbox.east) -- (7.33,3.583);
+] (ctrlbox) at (2.85,3.70) {\textbf{Ctrl knee $|S^*|{=}144$}\\{\color{ctrlslate}$+16.45\%$ ($+23.64\%$ @ $112$)}};
+\draw[->, ctrlslate, line width=0.85pt] (ctrlbox.south east) -- (5.70,2.30);
 
-% Horizontal knee-shift indicator in clean corridor between dotted lines
-\draw[->, engterra!90!black, line width=0.95pt] (7.54,1.64) -- (9.08,1.64);
-\node[above=1.5pt, font=\scriptsize\sffamily\bfseries, text=engterra!90!black] at (8.32,1.64) {$-32$ exp.};
+% Horizontal knee-shift indicator in clean corridor below curve (curve is at y=1.36..2.50)
+\draw[->, engterra!90!black, line width=0.95pt] (5.90,1.18) -- (8.24,1.18);
+\node[above=1pt, font=\scriptsize\sffamily\bfseries, text=engterra!90!black] at (7.25,1.18) {$-48$ exp.};
 
-% Highlighted Callout 2: Engram knee |S*|=80
+% Highlighted Callout 2: Engram knee |S*|=96 (and corpus knee 112)
 \node[
     draw=engterra, fill=softterra, rounded corners=2.5pt, line width=0.85pt,
-    inner xsep=5pt, inner ysep=3.5pt, align=left, font=\scriptsize\sffamily, text=axisgray
-] (engbox) at (8.05,0.76) {\textbf{\color{engterra!90!black}Engram knee $|S^*|{=}80$} ($+16.42\%$)\\$7.77$\,GiB Q4 / $5.95$\,GiB IQ3};
-\draw[->, engterra, line width=1.0pt] (9.152,1.28) -- (9.152,3.57);
+    inner xsep=4.5pt, inner ysep=2.8pt, align=left, font=\scriptsize\sffamily, text=axisgray
+] (engbox) at (7.95,0.54) {\textbf{\color{engterra!90!black}Engram wiki knee $|S^*|{=}96$} ($+18.48\%$)\\Mixed/code knee: $|S^*|{=}112$ vs.\ $256$ ctrl};
+\draw[->, engterra, line width=1.0pt] (8.320,0.98) -- (8.320,2.28);
 
 \end{tikzpicture}%
 }
-\caption{Leftward shift of the $\epsilon=0.20$ Pareto pruning knee under externalized n-gram lookup capacity (\texttt{H24a}). Relative bits-per-byte degradation $\Delta\mathrm{BPB}_{\mathrm{rel}}$ is measured after $200$-step Top-64 Forward-KL recovery against each family's unpruned $256$-expert baseline. The pure MoE control (\texttt{Qwen3.6-35B}, $0$ \texttt{PLE}) crosses $+20\%$ at $|S|=96$ ($+20.33\%$, fixing $|S^*|=112$), whereas the Engram treatment (\texttt{Qwen4-35B}, $+20.50$B \texttt{PLE}) remains admissible down to $|S^*|=80$ ($+16.42\%$) before crossing at $|S|=64$ ($+23.86\%$).}
+\caption{Direct \texttt{bfloat16} leftward shift of the $\epsilon=0.20$ Pareto pruning knee (\texttt{H24a}) after matched $200$-step Subspace-Safe Top-64 Forward-KL recovery on both families. On WikiText-2, the pure MoE control (\texttt{Qwen3.6-35B}, $0$ \texttt{PLE}) crosses $+20\%$ at $|S|=112$ ($+23.64\%$, fixing $|S^*_{\mathrm{wiki}}|=144$), whereas the Engram treatment (\texttt{Qwen4-35B}, $+20.50$B \texttt{PLE}) stays admissible down to $|S^*_{\mathrm{wiki}}|=96$ ($+18.48\%$, crossing at $|S|=80$ with $+26.06\%$). On the mixed prose/code corpus, the direct \texttt{BF16} shift widens to $256\rightarrow112$ ($+18.77\%$ vs.\ $+60.32\%$ control at $|S|=112$).}
 \label{fig:knee}
 \end{figure}
