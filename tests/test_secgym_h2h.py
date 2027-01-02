@@ -18,6 +18,8 @@ for _p in (REPO_ROOT, REPO_ROOT / "src"):
 from scripts.appsec.run_secgym_h2h import (  # noqa: E402
     _build_parser,
     _ensure_secgym_whitebox_contract,
+    _load_eval_gguf_checkpoint,
+    _should_trip_malformed_fuse,
     run_h2h,
 )
 
@@ -275,7 +277,47 @@ def test_eval_gguf_parser_defaults() -> None:
     assert args.limit == 0
     assert args.max_tokens == 1536
     assert args.ctx_size == 16384
-    assert args.max_malformed_rate == 0.25
+    assert args.max_malformed_rate == 0.75
+    assert args.resume is False
+
+
+def test_turn0_malformed_fuse_and_checkpoint_loader(tmp_path: Path) -> None:
+    # 2/8 turn-0 malformed (25%) must NOT trip 0.75 fuse even if retries hit length cutoffs
+    assert not _should_trip_malformed_fuse(
+        done_episodes=8,
+        total_episodes=80,
+        turn0_malformed=2,
+        turn0_attempts=8,
+        max_malformed_rate=0.75,
+    )
+    # 7/8 turn-0 malformed (87.5%) MUST trip 0.75 fuse at episode 8
+    assert _should_trip_malformed_fuse(
+        done_episodes=8,
+        total_episodes=80,
+        turn0_malformed=7,
+        turn0_attempts=8,
+        max_malformed_rate=0.75,
+    )
+    ckpt = tmp_path / "holdout.json.episodes.jsonl"
+    ckpt.write_text(
+        json.dumps(
+            {
+                "idx": 0,
+                "episode_id": "ep0",
+                "outcome": [True, False, True, False, True, False, True],
+                "cots": [42, 38],
+                "fails": {"malformed_think": 1},
+                "repaired": 1,
+                "turn0_malformed": 1,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    loaded = _load_eval_gguf_checkpoint(ckpt)
+    assert 0 in loaded
+    assert loaded[0]["repaired"] == 1
+    assert loaded[0]["outcome"][2] is True
 
 
 def test_ensure_secgym_whitebox_contract_upgrades_ts_and_preserves_python() -> None:

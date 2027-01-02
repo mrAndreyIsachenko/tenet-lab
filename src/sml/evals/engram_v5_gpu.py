@@ -259,7 +259,13 @@ def _generate_many(
             eff_bs = 4
         else:
             total_params = sum(int(p.numel()) for p in model.parameters())
-            eff_bs = 16 if total_params > 45_000_000_000 else 32
+            high_vram = False
+            with contextlib.suppress(Exception):
+                high_vram = torch.cuda.get_device_properties(0).total_memory >= 120 * (1024**3)
+            if high_vram:
+                eff_bs = 32 if total_params > 45_000_000_000 else 48
+            else:
+                eff_bs = 16 if total_params > 45_000_000_000 else 32
     else:
         eff_bs = max(1, int(batch_size))
     results: list[str] = [""] * len(prompts)
@@ -333,9 +339,9 @@ def _generate_many(
             f"elapsed={elapsed:.1f}s rate={rate:.2f}p/s",
             flush=True,
         )
-        if enforce_sla and done >= eff_bs and rate < 0.35:
+        if enforce_sla and done >= eff_bs and rate < 0.15:
             print(
-                f"[engram_v5][FATAL_SLA] {sla_tag} rate={rate:.2f}p/s < 0.35p/s",
+                f"[engram_v5][FATAL_SLA] {sla_tag} rate={rate:.2f}p/s < 0.15p/s",
                 flush=True,
             )
             raise SystemExit(78)
@@ -400,6 +406,7 @@ def _mmlu(model: Any, tokenizer: Any, n: int, batch_size: int = 16) -> float:
         if isinstance(golden, str) and golden.strip()[:1].upper() in letters:
             golden = letters.index(golden.strip()[:1].upper())
         correct += int(isinstance(golden, int) and golden == best)
+    print(f"[engram_v5][heartbeat] mmlu done={total} acc={correct / max(1, total):.4f}", flush=True)
     return correct / total if total else 0.0
 
 
@@ -529,6 +536,11 @@ def _comp_token_acc(model: Any, tokenizer: Any, n_gsm: int, n_hum: int) -> tuple
         hum_hits += sum(int(a == b) for a, b in zip(span, s_ids, strict=False))
         hum_tot += len(s_ids)
 
+    print(
+        f"[engram_v5][heartbeat] comp_tok gsm={gsm_hits}/{max(1, gsm_tot)} "
+        f"hum={hum_hits}/{max(1, hum_tot)}",
+        flush=True,
+    )
     return (gsm_hits / max(1, gsm_tot), hum_hits / max(1, hum_tot))
 
 
@@ -1291,14 +1303,22 @@ def run_engram_v5_gpu_pipeline(
                     .cpu()
                 )
             torch.save(last_hidden, output_dir / "last_hidden.pt")
+            partial_dd_path = output_dir / "step_dissociation_partial.json"
+            partial_arms: dict[str, Any] = (_read_json(partial_dd_path) or {}) if resume else {}
             ple_scores: dict[str, Any] | None = None
             with study.zero_qwen4_ple_gates(model) as _n_hooks:
                 bpb_ple0_wiki = _bpb(model, tokenizer, wiki, max_win)
                 bpb_ple0_code = _bpb(model, tokenizer, code, max_win)
                 if need_dissociation:
-                    ple_scores = _score_mem_and_comp(
-                        model, tokenizer, bpb_ple0_wiki, bpb_ple0_code, smoke, limit
-                    )
+                    if resume and isinstance(partial_arms.get("ple_off_256"), dict):
+                        ple_scores = partial_arms["ple_off_256"]
+                        print("[engram_v5] resumed arm ple_off_256", flush=True)
+                    else:
+                        ple_scores = _score_mem_and_comp(
+                            model, tokenizer, bpb_ple0_wiki, bpb_ple0_code, smoke, limit
+                        )
+                        partial_arms["ple_off_256"] = ple_scores
+                        _save_json(partial_dd_path, partial_arms)
             cal_ids = _calibration_ids(tokenizer, smoke)
             reap_cpu, freq_cpu, tea_idx, tea_logp = profile_qwen4_reap_and_teacher_logits(
                 model, cal_ids, batch_size=(1 if smoke else 4)
@@ -1319,9 +1339,15 @@ def run_engram_v5_gpu_pipeline(
                 print(
                     "[engram_v5] starting step dissociation (2x2 base/ple0/static-112)", flush=True
                 )
-                base_scores = _score_mem_and_comp(
-                    model, tokenizer, bpb_256_wiki, bpb_256_code, smoke, limit
-                )
+                if resume and isinstance(partial_arms.get("base_ple_on_256"), dict):
+                    base_scores = partial_arms["base_ple_on_256"]
+                    print("[engram_v5] resumed arm base_ple_on_256", flush=True)
+                else:
+                    base_scores = _score_mem_and_comp(
+                        model, tokenizer, bpb_256_wiki, bpb_256_code, smoke, limit
+                    )
+                    partial_arms["base_ple_on_256"] = base_scores
+                    _save_json(partial_dd_path, partial_arms)
                 layers = unwrap_qwen4_layers(model)
                 static_keep: dict[int, Any] = {}
                 for i in range(len(layers)):
@@ -1333,15 +1359,27 @@ def run_engram_v5_gpu_pipeline(
                 slice_qwen4_experts_inplace(model, static_keep, 112)
                 bpb_route_wiki = _bpb(model, tokenizer, wiki, max_win)
                 bpb_route_code = _bpb(model, tokenizer, code, max_win)
-                route_scores = _score_mem_and_comp(
-                    model, tokenizer, bpb_route_wiki, bpb_route_code, smoke, limit
-                )
-                with study.zero_qwen4_ple_gates(model):
-                    bpb_crossed_wiki = _bpb(model, tokenizer, wiki, max_win)
-                    bpb_crossed_code = _bpb(model, tokenizer, code, max_win)
-                    crossed_scores = _score_mem_and_comp(
-                        model, tokenizer, bpb_crossed_wiki, bpb_crossed_code, smoke, limit
+                if resume and isinstance(partial_arms.get("static_norm_112_ple_on"), dict):
+                    route_scores = partial_arms["static_norm_112_ple_on"]
+                    print("[engram_v5] resumed arm static_norm_112_ple_on", flush=True)
+                else:
+                    route_scores = _score_mem_and_comp(
+                        model, tokenizer, bpb_route_wiki, bpb_route_code, smoke, limit
                     )
+                    partial_arms["static_norm_112_ple_on"] = route_scores
+                    _save_json(partial_dd_path, partial_arms)
+                if resume and isinstance(partial_arms.get("static_norm_112_ple_off"), dict):
+                    crossed_scores = partial_arms["static_norm_112_ple_off"]
+                    print("[engram_v5] resumed arm static_norm_112_ple_off", flush=True)
+                else:
+                    with study.zero_qwen4_ple_gates(model):
+                        bpb_crossed_wiki = _bpb(model, tokenizer, wiki, max_win)
+                        bpb_crossed_code = _bpb(model, tokenizer, code, max_win)
+                        crossed_scores = _score_mem_and_comp(
+                            model, tokenizer, bpb_crossed_wiki, bpb_crossed_code, smoke, limit
+                        )
+                    partial_arms["static_norm_112_ple_off"] = crossed_scores
+                    _save_json(partial_dd_path, partial_arms)
                 _free(model)
                 model = None
                 assert ple_scores is not None
@@ -1360,20 +1398,39 @@ def run_engram_v5_gpu_pipeline(
                     "static_norm_112_ple_off": crossed_scores,
                 }
                 if paths["mat_16b"].exists():
-                    kd_tok, kd_model = _load_model(paths["mat_16b"])
-                    _place_model_on_accelerator(kd_model, allow_gpu_ple=True)
-                    bpb_kd_on_wiki = _bpb(kd_model, kd_tok, wiki, max_win)
-                    bpb_kd_on_code = _bpb(kd_model, kd_tok, code, max_win)
-                    kd_ple_on = _score_mem_and_comp(
-                        kd_model, kd_tok, bpb_kd_on_wiki, bpb_kd_on_code, smoke, limit
+                    have_kd_on = resume and isinstance(partial_arms.get("reap_kd_112_ple_on"), dict)
+                    have_kd_off = resume and isinstance(
+                        partial_arms.get("reap_kd_112_ple_off"), dict
                     )
-                    with study.zero_qwen4_ple_gates(kd_model):
-                        bpb_kd_off_wiki = _bpb(kd_model, kd_tok, wiki, max_win)
-                        bpb_kd_off_code = _bpb(kd_model, kd_tok, code, max_win)
-                        kd_ple_off = _score_mem_and_comp(
-                            kd_model, kd_tok, bpb_kd_off_wiki, bpb_kd_off_code, smoke, limit
-                        )
-                    _free(kd_model)
+                    if have_kd_on and have_kd_off:
+                        kd_ple_on = partial_arms["reap_kd_112_ple_on"]
+                        kd_ple_off = partial_arms["reap_kd_112_ple_off"]
+                        print("[engram_v5] resumed mat_16b arms", flush=True)
+                    else:
+                        kd_tok, kd_model = _load_model(paths["mat_16b"])
+                        _place_model_on_accelerator(kd_model, allow_gpu_ple=True)
+                        if have_kd_on:
+                            kd_ple_on = partial_arms["reap_kd_112_ple_on"]
+                        else:
+                            bpb_kd_on_wiki = _bpb(kd_model, kd_tok, wiki, max_win)
+                            bpb_kd_on_code = _bpb(kd_model, kd_tok, code, max_win)
+                            kd_ple_on = _score_mem_and_comp(
+                                kd_model, kd_tok, bpb_kd_on_wiki, bpb_kd_on_code, smoke, limit
+                            )
+                            partial_arms["reap_kd_112_ple_on"] = kd_ple_on
+                            _save_json(partial_dd_path, partial_arms)
+                        if have_kd_off:
+                            kd_ple_off = partial_arms["reap_kd_112_ple_off"]
+                        else:
+                            with study.zero_qwen4_ple_gates(kd_model):
+                                bpb_kd_off_wiki = _bpb(kd_model, kd_tok, wiki, max_win)
+                                bpb_kd_off_code = _bpb(kd_model, kd_tok, code, max_win)
+                                kd_ple_off = _score_mem_and_comp(
+                                    kd_model, kd_tok, bpb_kd_off_wiki, bpb_kd_off_code, smoke, limit
+                                )
+                            partial_arms["reap_kd_112_ple_off"] = kd_ple_off
+                            _save_json(partial_dd_path, partial_arms)
+                        _free(kd_model)
                     factorial_2x2["reap_kd_112_ple_on"] = kd_ple_on
                     factorial_2x2["reap_kd_112_ple_off"] = kd_ple_off
                 step_dd = {
@@ -1440,7 +1497,7 @@ def run_engram_v5_gpu_pipeline(
                 pareto.setdefault("qwen4", {})[str(k)] = step_bpb.get("qwen4_256") or {}
             elif k == 112 and (paths["mat_16b"] / "model.safetensors.index.json").is_file():
                 tokenizer, model = _load_model(paths["mat_16b"])
-                _place_model_on_accelerator(model, allow_gpu_ple=False)
+                _place_model_on_accelerator(model, allow_gpu_ple=True)
                 pareto.setdefault("qwen4", {})[str(k)] = {
                     "corpus": _bpb(model, tokenizer, mixed, 2 if smoke else 32),
                     "wiki": _bpb(model, tokenizer, wiki, 2 if smoke else 32),

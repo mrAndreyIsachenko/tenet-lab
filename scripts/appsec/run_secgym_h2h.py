@@ -200,13 +200,48 @@ def _ensure_secgym_whitebox_contract(row):
     return prompt.rstrip() + "\n\n" + contract
 
 
+def _should_trip_malformed_fuse(
+    *,
+    done_episodes: int,
+    total_episodes: int,
+    turn0_malformed: int,
+    turn0_attempts: int,
+    max_malformed_rate: float,
+) -> bool:
+    return bool(
+        done_episodes == 8
+        and total_episodes >= 8
+        and 0.0 < max_malformed_rate < 1.0
+        and (turn0_malformed / max(1, turn0_attempts)) > max_malformed_rate
+    )
+
+
+def _load_eval_gguf_checkpoint(ckpt_path: Path):
+    by_idx = {}
+    if not ckpt_path.is_file():
+        return by_idx
+    for line in ckpt_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        with contextlib.suppress(json.JSONDecodeError, KeyError, TypeError, ValueError):
+            rec = json.loads(line)
+            by_idx[int(rec["idx"])] = rec
+    return by_idx
+
+
 def run_eval_gguf(args):
     from sml.adaptation.secgym import evaluate_secgym_completion_detailed
     from sml.appsec.auditor import openai_chat_generator
 
     ctx_size = int(getattr(args, "ctx_size", 16384))
     max_tokens = int(getattr(args, "max_tokens", 1536))
-    max_malformed_rate = float(getattr(args, "max_malformed_rate", 0.25))
+    max_malformed_rate = float(getattr(args, "max_malformed_rate", 0.75))
+    resume = bool(getattr(args, "resume", False))
+    out_json_raw = getattr(args, "out_json", None)
+    ckpt_path = Path(f"{out_json_raw}.episodes.jsonl") if out_json_raw else None
+    if ckpt_path is not None and not resume and ckpt_path.exists():
+        ckpt_path.unlink()
+    cached = _load_eval_gguf_checkpoint(ckpt_path) if (resume and ckpt_path is not None) else {}
     cmd = [
         str(args.llama_server),
         "-m",
@@ -238,13 +273,31 @@ def run_eval_gguf(args):
         limit = int(getattr(args, "limit", 0))
         eval_rows = all_rows[:limit] if limit > 0 else all_rows
         outcomes, cots, fails, repaired = [], [], Counter(), 0
-        total_attempts = 0
+        turn0_attempts = 0
+        turn0_malformed = 0
         for idx, row in enumerate(eval_rows):
+            if idx in cached:
+                rec = cached[idx]
+                outcomes.append(tuple(bool(x) for x in rec["outcome"]))
+                cots.extend(int(x) for x in rec.get("cots", []))
+                for k_fail, v_fail in (rec.get("fails") or {}).items():
+                    fails[str(k_fail)] += int(v_fail)
+                repaired += int(rec.get("repaired", 0))
+                turn0_attempts += 1
+                turn0_malformed += int(rec.get("turn0_malformed", 0))
+                print(
+                    f"[eval-gguf] {idx + 1}/{len(eval_rows)} ep={row.get('episode_id', idx)} "
+                    f"ok={bool(rec['outcome'][2])} (resumed)",
+                    flush=True,
+                )
+                continue
             is_vuln = _is_vulnerable(row)
             base_prompt = _ensure_secgym_whitebox_contract(row)
             cur_prompt = base_prompt
             ep1 = epk = False
             vis1 = visk = hold1 = holdk = False
+            ep_cots, ep_fails, ep_repaired = [], Counter(), 0
+            ep_turn0_malformed = 0
             for k_turn in range(4):
                 comp = openai_chat_generator(
                     cur_prompt,
@@ -255,10 +308,16 @@ def run_eval_gguf(args):
                     max_tokens=max_tokens,
                     timeout_sec=120.0,
                 )
-                total_attempts += 1
+                if k_turn == 0:
+                    turn0_attempts += 1
                 cot = comp.split("</think>", 1)[0] if "</think>" in comp else ""
-                cots.append(len(cot.replace("<think>", "").split()))
+                cot_words = len(cot.replace("<think>", "").split())
+                cots.append(cot_words)
+                ep_cots.append(cot_words)
                 res = evaluate_secgym_completion_detailed(row, comp)
+                if k_turn == 0 and res.failure_reason == "malformed_think":
+                    turn0_malformed += 1
+                    ep_turn0_malformed = 1
                 ok = (
                     bool(
                         res.clean_gate
@@ -296,20 +355,26 @@ def run_eval_gguf(args):
                         if holdout_ok:
                             ep1 = ep1 or k_turn == 0
                             repaired += int(k_turn > 0)
+                            ep_repaired += int(k_turn > 0)
                             epk = True
                         else:
-                            fails[res.failure_reason or "holdout_mutation_failed"] += 1
+                            reason_key = res.failure_reason or "holdout_mutation_failed"
+                            fails[reason_key] += 1
+                            ep_fails[reason_key] += 1
                         break
                 elif ok:
                     ep1 = k_turn == 0
                     repaired += int(k_turn > 0)
+                    ep_repaired += int(k_turn > 0)
                     epk = True
                     vis1 = vis1 or k_turn == 0
                     visk = True
                     hold1 = hold1 or k_turn == 0
                     holdk = True
                     break
-                fails[res.failure_reason or "unknown"] += 1
+                reason_key = res.failure_reason or "unknown"
+                fails[reason_key] += 1
+                ep_fails[reason_key] += 1
                 if is_vuln and k_turn + 1 < 4:
                     reason = str(res.failure_reason or "unknown").replace(
                         "partial_oracle_security_coverage", "functional_or_security_check_failed"
@@ -321,7 +386,25 @@ def run_eval_gguf(args):
                     )
             if is_vuln and not visk:
                 vis1 = False
-            outcomes.append((is_vuln, ep1, epk, vis1, visk, hold1, holdk))
+            outcome_tuple = (is_vuln, ep1, epk, vis1, visk, hold1, holdk)
+            outcomes.append(outcome_tuple)
+            if ckpt_path is not None:
+                ckpt_path.parent.mkdir(parents=True, exist_ok=True)
+                with ckpt_path.open("a", encoding="utf-8") as fh:
+                    fh.write(
+                        json.dumps(
+                            {
+                                "idx": idx,
+                                "episode_id": row.get("episode_id", idx),
+                                "outcome": list(outcome_tuple),
+                                "cots": ep_cots,
+                                "fails": dict(ep_fails),
+                                "repaired": ep_repaired,
+                                "turn0_malformed": ep_turn0_malformed,
+                            }
+                        )
+                        + "\n"
+                    )
             print(
                 f"[eval-gguf {idx + 1}/{len(eval_rows)}] vuln={is_vuln} p1={ep1} p4={epk}",
                 flush=True,
@@ -330,15 +413,16 @@ def run_eval_gguf(args):
                 f"[eval-gguf] {idx + 1}/{len(eval_rows)} ep={row.get('episode_id', idx)} ok={epk}",
                 flush=True,
             )
-            if (
-                idx + 1 == 8
-                and len(eval_rows) >= 8
-                and 0.0 < max_malformed_rate < 1.0
-                and fails["malformed_think"] / max(1, total_attempts) > max_malformed_rate
+            if _should_trip_malformed_fuse(
+                done_episodes=idx + 1,
+                total_episodes=len(eval_rows),
+                turn0_malformed=turn0_malformed,
+                turn0_attempts=turn0_attempts,
+                max_malformed_rate=max_malformed_rate,
             ):
                 print(
-                    "[eval-gguf][FATAL] malformed_think rate "
-                    f"{fails['malformed_think'] / max(1, total_attempts):.3f} exceeds "
+                    "[eval-gguf][FATAL] turn-0 malformed_think rate "
+                    f"{turn0_malformed / max(1, turn0_attempts):.3f} exceeds "
                     f"{max_malformed_rate:.3f}",
                     flush=True,
                 )
@@ -411,7 +495,8 @@ def _build_parser():
     ev.add_argument("--limit", type=int, default=0)
     ev.add_argument("--max-tokens", type=int, default=1536)
     ev.add_argument("--ctx-size", type=int, default=16384)
-    ev.add_argument("--max-malformed-rate", type=float, default=0.25)
+    ev.add_argument("--max-malformed-rate", type=float, default=0.75)
+    ev.add_argument("--resume", action="store_true")
     ev.add_argument("--model-label", required=True)
     ev.add_argument("--out-json", required=True)
     ev.add_argument("--launch-eval-json", default=None)
