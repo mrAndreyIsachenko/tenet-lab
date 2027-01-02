@@ -211,8 +211,7 @@ def test_tenet_quant_synthesizes_from_raw_hf_config_and_executes(
     argv_log = tmp_path / "argv_log.txt"
     recorder_bin = tmp_path / "record_quantize"
     recorder_bin.write_text(
-        "#!/bin/sh\n"
-        f"printf '%s\\n' \"$@\" > '{argv_log}'\n",
+        f"#!/bin/sh\nprintf '%s\\n' \"$@\" > '{argv_log}'\n",
         encoding="utf-8",
     )
     recorder_bin.chmod(0o755)
